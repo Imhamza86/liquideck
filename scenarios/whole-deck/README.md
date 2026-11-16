@@ -539,8 +539,10 @@ Build-a-key teaches start settlement, waiting and late ending on the recording
 test deck, a loaded past record, and guards for late reaction feedback.
 
 The curator distinguishes expectation-time consumption from post-success
-acknowledgement and names the current due-body write refusal. The designer
-owns registration and the separate late guard for due-caused reactions.
+acknowledgement. Dispatched due bodies can write their own source and ordinary
+kept data; writes and expected changes to another listed due source remain
+refused. The designer owns registration and the separate late guard for
+due-caused reactions.
 Teaching retains same-set exclusive supersession, detach's dropped-follow-on
 limit and the difference between memory restoration and persistence. The test
 deck records bodies and does not execute them. Earlier instrument entries and
@@ -560,3 +562,26 @@ quotes those executable definitions. Framework serving checks import the
 registration helper from the core root instead of a separate published subpath.
 Earlier instrument entries and study evidence retain their original bytes;
 these instruction changes apply to later runs.
+
+### Instrument change: 2026-11-16 — due writes and saved completion
+
+Deck-kit now teaches in-body acknowledgement after successful idempotent undo,
+with an executable helper and sentinel tests. Only a successfully saved marker
+changes what a later mount owes. The recording test deck still executes no body
+or acknowledgement; its served restart records test the recorded obligation.
+
+Dispatched bodies may write their owning source and ordinary kept data. Their
+waiting requests reserve no input position. A newer ordinary body write, or a
+press whose expected change targets the same source, can overtake those
+requests; cancellation restores eligible fields and aborts the piece's other
+open bodies even if group supersession already cancelled its continuations.
+A non-waiting body write can apply during retirement, while unavailable data,
+event handling and reentrant due checks refuse it without starting a kept read.
+The earlier obligations entry's obsolete blanket-refusal wording is corrected
+above. Other listed due sources and cross-piece conflict policy retain their
+stated limits.
+
+These teaching changes apply to later runs and make those results distinct from
+older baselines. Earlier instrument entries are preserved except for the named
+stale paragraph correction. Historical study evidence, grades and denominators
+are unchanged; no study is launched or rescored.

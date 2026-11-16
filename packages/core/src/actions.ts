@@ -67,7 +67,7 @@ export interface RunContext<Secret extends string> {
    * ends the take-back of this run's own expected change to it. A
    * property, like `after`.
    *
-   * Writes keep input order with presses and with each other. A write made
+   * Ordinary runs' writes keep input order with presses and with each other. A write made
    * while a press that came before it still waits, either a press of this
    * run's exclusive group or one that changes the same kept source, or while
    * an earlier write to the same kept source is still held, waits as well:
@@ -103,10 +103,38 @@ export interface RunContext<Secret extends string> {
    * behind, is never reported as an unhandled rejection, so it cannot end
    * the deck.
    *
-   * Due action bodies currently reject every write before evaluating `change`,
-   * with `Due action bodies cannot write kept data in this build.` and the
-   * ordinary dropped-write diagnostic. Their expected changes still apply
-   * at dispatch. Ordinary run writes retain the input ordering described above.
+   * A due action body may write its own source and ordinary kept sources.
+   * A write to another source listed in `dueSources` rejects before `change`
+   * runs. Due writes wait for loading, ordinary precedence and unfinished
+   * ordinary changes of that source, without reserving a place in input
+   * order or blocking a press or ordinary write. A newer ordinary write to
+   * the source can overtake a waiting request: it rejects, aborts the piece
+   * and cancels its remaining work. The ordinary change is validated against
+   * the fields that cancellation would restore, then applies after take-back;
+   * a refused ordinary change leaves the due piece intact. An older held
+   * ordinary write cannot overtake a request called after it.
+   * Ready requests keep call order within a piece; across pieces, scheduled moment then `dueSources` order decides.
+   * Physical saves remain serial, including saves begun by due work.
+   *
+   * Detach rejects every parked due request. An active, already-dispatched
+   * body may still make a write during retirement grace before release or
+   * final stop, only if it can apply without waiting. During that grace it
+   * cannot begin during event handling or an already-running due check;
+   * it rejects with `it would wait after this build detached` because it
+   * would need another admission turn. Unavailable data is refused before
+   * starting or retrying a kept read. A request still
+   * unapplied when its body settles or aborts rejects and cannot apply later.
+   * Each refusal logs
+   * `<due source>: what was due at <at>: <action>: its write of <kept source> was refused: <why>`.
+   * As with ordinary writes,
+   * fulfillment means the covering save settled; a failed save leaves the
+   * source stale and logs a storage warning rather than rejecting. Only a
+   * saved acknowledgement can prevent replay from the next loaded record.
+   * Late requests after final stop reject silently; they add no due outcomes
+   * to the deck's final report.
+   * Each waiting request separately logs
+   * `<due source>: what was due at <at>: <action>: its write of <kept source> is waiting: <why>`,
+   * naming its actual loading, ordinary press/write or operation blocker.
    *
    * @example
    * ```ts

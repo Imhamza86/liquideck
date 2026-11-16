@@ -108,3 +108,13 @@ records for its registration test; the designer owns that test with `src/deck.ts
 Choose consumption with the model's
 [Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
 rule, and hand back any limit it places on the required work.
+For required idempotent undo, use an in-body acknowledgement after external
+success, without an expectation that consumes it first. Back the body with
+sentinel tests and hand the designer acknowledged and still-owed restart
+records. Only a saved acknowledgement prevents replay; a refused write,
+failed save or missed retirement deadline can leave the undo owed again.
+Due bodies may write their own source and ordinary kept data. Another listed
+due source remains refused. A newer ordinary body write or an ordinary press
+whose expected change targets the same kept source may overtake a parked
+due request on that source. Overtaking rejects those requests and aborts the
+piece's other open bodies too.

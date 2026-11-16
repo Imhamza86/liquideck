@@ -99,3 +99,9 @@ belong to the curator. Read the model's
 [Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
 rule before promising required undo, and relay an unmet requirement rather
 than changing the curator's sources or actions.
+For post-success acknowledgement, test both curator-provided restart records:
+saved completion owes no ending, while still-owed data may end late. `workRun`
+does not execute the body's write. Explain replay after a failed or unsaved
+acknowledgement, and relay required body tests to the curator. An active
+dispatched body can acknowledge during retirement only with a non-waiting
+write before release or final stop; an unstarted follow-on cannot do that.

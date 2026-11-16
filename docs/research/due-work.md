@@ -1,11 +1,12 @@
 # Due work: reaching the moment without holding a press
 
-**Design, 2026-11-12; C1 authoring API implemented.** This answers #359,
+**Design, 2026-11-12; C1 admission and C2 body writes implemented.** This answers #359,
 including on-time performance: #353 closed unmerged, and `KeptSourceSpec.due`
 is absent at the frozen base `d4fa280`. C1 now uses the
 [authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
-The remaining [implementation slices](#9-implementation-slices), especially
-body writes and complete external-change scopes, retain their stated boundaries.
+C2 adds cancellable body writes, ordinary overtaking and non-waiting retirement
+writes. The remaining [implementation slices](#9-implementation-slices), especially
+complete external-change scopes, retain their stated boundaries.
 C1 proves software-path detach and final stop. Whether plugin restart or
 reinstall requests final stop before process loss remains unobserved; no
 final-stop diagnostic is promised for those device events until D records it.
@@ -213,7 +214,10 @@ provenance as unknown does not repair overwritten data.
 A write from a still-active, already-dispatched due body is allowed during the
 remaining grace if it can apply before release. It has the same non-reserving
 ordering and ordinary precedence as other due writes. If it would park, reject
-it immediately instead; detach never creates a new waiting due request. Parked
+it immediately instead; detach never creates a new waiting due request.
+During event handling or an already-running due check, a write needs another
+admission turn and is refused with the same would-wait reason. Unavailable
+data is refused before starting or retrying a kept read. Parked
 requests from before detach stay cancelled, even when their blockers clear.
 New due admissions, resolved effects and declared continuations remain disabled.
 An author puts the completion write in the dispatched body after success, not
@@ -256,8 +260,8 @@ not a promise that mounts, I/O and external calls eventually succeed.
 
 The interruption limit in §5 is consequently conditional on the chosen data
 shape. No stop-time restoration policy is needed merely to support the
-mark-after-success form. Its implementation starts once due-origin writes are
-available in C2; C1's explicit write refusal is documented in §9.
+mark-after-success form. C2 implements own-source acknowledgement and ordinary
+kept writes; the cross-source limit remains documented in §9.
 
 ### Lateness and deck-author tests
 
@@ -304,11 +308,14 @@ A due waiting write is absent from ordinary `heldWrites`, `contested`,
 `mustHold`, `blockedGroups` and `blockedKept`. It observes ordinary precedence
 without becoming precedence. A newer ordinary write to its source can overtake
 it: reject the due request, cancel its remaining piece and log the reason,
-rather than later overwriting newer input. Ready due requests keep call order
+rather than later overwriting newer input. Validate the ordinary change
+against the cancelled runs' restored fields before cancelling anything, and
+apply it after take-back. An invalid ordinary change leaves the piece intact;
+an older held ordinary write cannot overtake a newer due request. Ready due requests keep call order
 within a piece; across pieces use scheduled moment then due-list order.
 
-This changes the **due-origin** `RunContext.write` ordering contract and needs
-API approval. Ordinary runs retain their input-order contract. Serial physical
+This **due-origin** `RunContext.write` ordering contract is accepted and
+implemented in C2. Ordinary runs retain their input-order contract. Serial physical
 saves remain serial: an ordinary write can await storage I/O already in flight,
 including I/O initiated by due work. The guarantee concerns admission and input
 ordering, not preemption of filesystem operations.
@@ -813,7 +820,14 @@ successful dispatch is silent; failure and authority loss are separate outcomes.
 is waiting`, `the kept data of <name> is loading`, `an earlier ordinary change
 of <name> is pending`, `an external change of <name> has not settled`.
   Emit once per piece/reason;
-  continuation waits have their own deduplication. Before a source loads no
+  continuation waits have their own deduplication. Due-body write waits use
+  `<source>: what was due at <at>: <action>: its write of <name> is waiting: <why>`,
+  once per request and reason, independently of piece admission or other writes.
+  Their reasons name loading data, a waiting press of the exclusive group,
+  `an ordinary press changing <name> is waiting`,
+  `an ordinary write of <name> is waiting`, or the unfinished ordinary change
+  of that source. They do not claim that the blocker arrived earlier than the
+  request. Before a source loads no
   moment is knowable: emit only the ordinary loading state, not an invented
   source/moment line. Pure re-planning is not a new wait.
 - Before the first part begins, whole-piece reasons include `a complete
@@ -1128,11 +1142,12 @@ period where public behaviour contradicts teaching deferred to another PR.
 
 ## 8. Public API and later write contract
 
-**C1 authoring API.** C1 implements the source-local `due(data)` returning
+**Implemented authoring API.** C1 implements the source-local `due(data)` returning
 `DueWork` and the deck's `dueSources` registration, as recorded in
 [core's API report](../../packages/core/etc/core.api.md). This covers the
-discovery and admission surface below, not the later body-write contract. C1
-refuses all due-body kept writes.
+discovery and admission surface below. C2 implements the due-body write
+contract for the owning source and ordinary kept sources. Writes and expected
+changes to another listed due source remain refused pending C3.
 
 The core root also exports the supported registration check
 `assertDueSourceRegistration(deck, source)` for hosts that serve source data
@@ -1201,8 +1216,8 @@ The due API covers:
   attempt memory. An explicit DueWork-or-undefined return can break an inference
   cycle when the description's actions expect that source.
 - RunContext.write's due-origin ordering, overtaking/drop, cross-piece conflicts
-  and authority refusal. Normal write ordering is unchanged. C1 temporarily
-  refuses all due-origin writes explicitly; C2 enables the documented requests,
+  and authority refusal. Normal write ordering is unchanged. C2 implements
+  cancellable requests for own-source and ordinary kept writes,
   including non-waiting writes from active dispatched bodies during grace.
   Processed detach disables due admission and pending work. No new host
   readiness permit, authored member or public stop signature is proposed.
@@ -1212,7 +1227,12 @@ The due API covers:
 - nextDue includes future due moments; equality/past dispatch at event end;
   advanceTo uses the endpoint. Wake/frame queries do not execute perform.
 - MountOptions.log adds §5's forms and memory-versus-persistence qualification.
-  No new public save-success API or automatic retry mechanism is proposed.
+  No new public save-success API or automatic retry mechanism is added.
+  Refused requests use `<source>: what was due at <at>: <action>: its write of <name> was refused: <why>`,
+  including `a newer ordinary write overtook it`, `this build detached` and
+  `it would wait after this build detached` (including an event or due check
+  already in progress). A refused grace write starts no kept read or retry. Overtaking cancels the remaining
+  piece with `the remaining work was cancelled after <action>'s overtaken write`.
 - The test deck adds no member. Fired exposes pure late choice; workRun settles
   recorded bodies but does not execute them. Served restart data tests the
   record contract, while plugin tests prove file-backed ownership and recovery.
@@ -1231,8 +1251,8 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | A. Contain settlement reporting           | Throwing logger/fallback cannot strand a kept load/save, queued press or independent source. Existing public mounted-deck tests demonstrate failure before and progress after. Useful without due work.                                                                                                                                                                                                                                                                                                                                                                                                                | Diagnostic containment acceptance                                                       |
 | B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on #301's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; #369 decision; #301 counter/report/detach request; kept persistence/#347; no due API |
-| C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission, cancel never-begun pieces and refuse body writes. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                                       | B; #301; due API/admission and discovery (adopted by C1)                                |
-| C2. Permit non-blocking due writes        | Replace C1's explicit refusal with separate cancellable requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                           | C1; due-write ordering acceptance                                                       |
+| C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission and cancel never-begun pieces; C2 owns body-write handling. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                              | B; #301; due API/admission and discovery (adopted by C1)                                |
+| C2. Permit non-blocking due writes        | Admit separate cancellable due-body requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                                               | C1; due-write ordering acceptance                                                       |
 | C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection. Tests pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection and past-next recurrence/restart. This delivers the full scope policy in §4; until then C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input.                                                                                                           | C2; net-scope and conflict-policy acceptance                                            |
 | D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, failed/deadline saves, dropped required continuations, serialized successive pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                 | C3; C1/C2 host controls; interruption-policy acceptance                                 |
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                             | C1–D and applicable API/design/teaching acceptance                                      |
@@ -1309,16 +1329,16 @@ The reaction push hand-over (#301) and B retain their respective protocol change
 or due-only host readiness permit is added.
 
 **C1 consumes the replacement boundaries and adds due controls.** On processed
-detach, disable due admission, cancel never-begun pieces and refuse due body
-writes. Hold the existing detach reply across T: no old due admission or candidate
+detach, disable due admission and cancel never-begun pieces. C2 owns the
+body-write boundary described below. Hold the existing detach reply across T: no old due admission or candidate
 commit. Block before processed detach and let T's wake run first: old due may
 start while the candidate remains uncommitted. Use B's post-retirement read and
 #301's fallback without reimplementing their shell work. Drain deferred ordinary
 results before due admission. Attribute due take-back diagnostics to B's covering
 save outcome. Notify the reaction hand-over when the loaded record's first due check settles,
 including no work, replay, failure/refusal and the non-admission outcomes stated
-in §5. C1's tests prove that integration, not another reaction comparator. Its
-intermediate body-write refusal remains explicit; C2 adds that capability.
+in §5. C1's tests prove that integration, not another reaction comparator. C2
+adds the cancellable body requests described below.
 
 **C2 permits writes from dispatched bodies and cancels pending requests.** Detach
 rejects every already-parked request. An already-dispatched body may apply its
@@ -1328,12 +1348,17 @@ new admissions or continuations start. Test success-before-write, saved E with
 no successor replay, and failed/deadline saves with U replay. Until C3 supplies
 cross-piece scopes, C1/C2 refuse due-origin expected changes or writes to another
 listed due source. C2 permits the piece's own source and ordinary non-due kept
-sources. C1 refuses all body writes; its cross-source expectation check closes
-the same interim gap.
+sources. C2 preserves C1's cross-source expectation check and refuses body
+writes to those same listed sources before their change callback runs. An
+ordinary change settling during grace still reconciles the open owning piece
+before its write can apply; this never derives or admits successor work or
+adds a new could-not-be-worked-out planning warning after detach.
 
 **C3 enables cross-piece changes** with the attribution, net comparison and
-conflict tests in §4, replacing that explicit interim refusal. C1/C2 can wait
-more conservatively but must not cancel on an intermediate ordinary write or
+conflict tests in §4, replacing that explicit interim refusal. C3 must also decide
+how another due piece's expected change or body write overtakes a parked
+request on ordinary kept data; C2 applies overtaking only to ordinary changes.
+C1/C2 can wait more conservatively but must not cancel on an intermediate ordinary write or
 add any ordinary input barrier. Each slice ships its actual limited contract
 and teaching. D adds complete file-backed evidence for gates already required
 and wired in B, the reaction push hand-over (#301) and C1/C2; it does not postpone ordinary persistence
@@ -1502,8 +1527,8 @@ The [hand-over contract](#hand-over-dependencies) fixes the composition for
 C1/C2 and the D/E integration evidence. C1 adopted and implements the
 source-local `due(data)` / `DueWork`, `dueSources`, and
 `assertDueSourceRegistration` discovery and admission surface in §8. This does
-not settle the later body-write and complete external-change contracts; their
-acceptance remains with the owning slices.
+not settle the complete external-change contract. C2 implements the accepted
+body-write ordering; C3 retains ownership of cross-source scopes and conflicts.
 
 Limits that remain:
 
@@ -1535,6 +1560,6 @@ Limits that remain:
   Initial late choices are testable on the test deck, but body and later-stage
   timing need helper tests. A read that never succeeds supplies no invented
   deadline. App quit has no promised final log or save completion.
-- C1 implements the authoring API described in §8. The remaining slices and
+- C1/C2 implement the authoring API and limited body-write contract in §8. The remaining slices and
   their stated contracts are not established by that implementation; this note
   does not claim real installation, hardware or external-service validation.

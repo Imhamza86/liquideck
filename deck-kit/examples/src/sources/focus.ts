@@ -34,6 +34,27 @@ export const focus = defineKeptSource({
   },
 });
 
+/**
+ * Alternative ending for a focus mode that owes required, idempotent undo.
+ * Use this as the end action's body without a consuming expected change.
+ * A saved marker suppresses another ending after restart; failed undo or an
+ * unsaved marker leaves the loaded record free to repeat the undo.
+ */
+export async function endFocusAfterUndo(
+  turnOff: () => Promise<void>,
+  {
+    write,
+  }: {
+    readonly write: (
+      source: typeof focus,
+      change: (data: FocusRecord) => FocusRecord,
+    ) => Promise<void>;
+  },
+): Promise<void> {
+  await turnOff();
+  await write(focus, (timer) => ({ ...timer, ended: true }));
+}
+
 /** What the timer is doing at a moment. Done lasts 30 s after the end. */
 export type FocusStatus = "stopped" | "running" | "paused" | "done";
 

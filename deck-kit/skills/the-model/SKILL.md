@@ -618,16 +618,21 @@ From [`test/focus-due.test.ts`](../../examples/test/focus-due.test.ts):
 /** A completed marker is an entry even when the source's due plan omitted old feedback. */
 const unconditionalEndedChime = reaction({
   name: "ended chime",
-  read: view => view.data(focus).value?.ended === true ? "ended" : undefined,
+  read: (view) =>
+    view.data(focus).value?.ended === true ? "ended" : undefined,
   enter: chime(),
 });
 
 /** Optional feedback guards its own entry with the same clock used by due selection. */
 const timelyEndedChime = reaction({
   name: "timely ended chime",
-  read: view => {
+  read: (view) => {
     const timer = view.data(focus).value;
-    return timer?.ended === true && timer.endsAt !== undefined && view.now.getTime() - timer.endsAt.getTime() <= 1000 ? "ended" : undefined;
+    return timer?.ended === true &&
+      timer.endsAt !== undefined &&
+      view.now.getTime() - timer.endsAt.getTime() <= 1000
+      ? "ended"
+      : undefined;
   },
   enter: chime(),
 });
@@ -650,18 +655,67 @@ while keeping the timestamp for the elapsed display.
 That expectation-time marker can lose optional feedback after abort, an unsaved
 failure take-back or a push after the end begins but before its chime follow-on begins. It is
 not durable completion of a required action that reverses an earlier change.
-Such an action, if safe to repeat, should mark completion after all required
-external steps succeed; a failed acknowledgement
-can replay the external work. Due action bodies cannot write kept
-data, so do not promise post-success kept acknowledgement from a due body.
-Do not present `whenWorked` acknowledgement as a substitute: a push can drop it.
-Use separate obligations or externally recorded completion for independent
-required steps, and report this version's limit to the user.
+For required undo that is safe to repeat, put the acknowledgement in the
+dispatched body after all required external steps succeed. For example, when
+focus also turns on Do Not Disturb, replace the optional end above with this
+body and omit its consuming `expect`:
+
+From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
+
+```ts
+/**
+ * Alternative ending for a focus mode that owes required, idempotent undo.
+ * Use this as the end action's body without a consuming expected change.
+ * A saved marker suppresses another ending after restart; failed undo or an
+ * unsaved marker leaves the loaded record free to repeat the undo.
+ */
+export async function endFocusAfterUndo(
+  turnOff: () => Promise<void>,
+  {
+    write,
+  }: {
+    readonly write: (
+      source: typeof focus,
+      change: (data: FocusRecord) => FocusRecord,
+    ) => Promise<void>;
+  },
+): Promise<void> {
+  await turnOff();
+  await write(focus, (timer) => ({ ...timer, ended: true }));
+}
+```
+
+Pass the action's context and the integration's idempotent undo function to
+`endFocusAfterUndo`, without a consuming expected change. Its tests supply
+a sentinel undo function, with no live integration.
+Those tests prove no write before success, no write after failed undo, and
+one acknowledgement after success. `workRun` never executes that body or its
+write. A separate test starts from an acknowledged saved record and proves
+that it owes no ending; it does not prove how the marker was saved.
+
+Only a saved acknowledgement prevents the next mount's replay. `write`
+fulfills when its covering save settles, even if storage failed; failure
+marks the source stale and logs a warning. A refused write rejects. Failure,
+a missed retirement deadline or abrupt termination can leave the record
+owing another undo, even after external success. Use an idempotent undo.
+Do not move the acknowledgement to `whenWorked`: a push can drop that
+unstarted follow-on. Independent required steps need their own obligations
+or externally recorded completion.
 
 A due piece's expected changes may change its own source or ordinary kept data.
 An expected change to another listed due source is refused before any effect of
-that set runs. Each obligation keeps its own admission boundary. Due bodies
-still refuse all kept writes.
+that set runs. A dispatched due body may write its own source or ordinary
+kept data, but a write to another listed due source rejects before its change
+callback runs. Its waiting writes reserve no place ahead of ordinary input.
+A newer ordinary body write, or an ordinary press whose expected change
+targets that same kept source, can overtake a parked due write. Only requests
+to that source are overtaken; overtaking rejects them and cancels the
+piece's remaining work, including its other open bodies. That ordinary change applies after the
+cancelled piece's fields are taken back, so a cancelled consumption marker
+cannot return through an unrelated edit. An older held ordinary write does
+not overtake a newer due request. Ready writes keep call order within
+a piece; across pieces, scheduled moment then `dueSources` order decides.
+Storage saves still run serially.
 
 #### One current moment
 
@@ -681,6 +735,12 @@ an earlier build tried an action is not proof that it completed.
 
 After the new build takes over, the old build starts no new due work or
 follow-on. Work it already started may finish while the old build is retiring.
+Detach rejects every parked due write. An active dispatched body can still
+write during the remaining grace, before release or final stop, only when the
+write can apply without waiting. A request that would wait rejects and cannot
+apply later when its blocker clears. Calls made while the deck is handling
+an event or already checking due work are refused too: they would need
+another admission turn. A refused grace write starts no kept read or retry.
 At final stop, an open body's completion is unknown; its known follow-ons are
 logged as not performed.
 

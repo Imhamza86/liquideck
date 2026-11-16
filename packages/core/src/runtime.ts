@@ -48,8 +48,9 @@
  * - **Due work.** Explicitly registered kept sources describe one owed
  *   moment. Pure planning is refreshed at admission; unavailable prerequisites
  *   reserve no input order. Selected actions share ordinary dispatch,
- *   expected changes and exclusive supersession, but their bodies cannot
- *   write kept data. Attempt memory belongs only to this mount.
+ *   expected changes and exclusive supersession. Body writes wait separately
+ *   from input and are rejected when overtaken or cancelled. Attempt memory
+ *   belongs only to this mount.
  * - **UI state.** One value per state definition (each definition belongs
  *   to the deck or to one showing of a container), with its lifetime:
  *   until changed, until it expires, or until its container closes.
@@ -266,7 +267,8 @@ export interface MountOptions {
    *   `<source>: what was due at <at> selected no effects; not repeated in this mount`;
    * - a settled piece whose record still owes that moment:
    *   `<source>: what was due at <at> is still due after its actions settled; not repeated in this mount`;
-   * - invalid or throwing obligation descriptions, once per data version and reason:
+   * - invalid or throwing obligation descriptions while admission is enabled,
+   *   once per data version and reason (retirement comparisons add no planning warning):
    *   `<source>: what is due could not be worked out: <why>`;
    * - due failure, alongside the ordinary failed-run line, with each expected
    *   kept source's observed field restoration:
@@ -281,11 +283,28 @@ export interface MountOptions {
    *   `<source>: what was due at <at>: <action> was interrupted after dispatch because the deck stopped; completion is unknown`;
    * - a throwing due logger, reported best-effort to the default error sink:
    *   `<source>: due work reporting failed: <why>`.
+   * - a refused due-body write, once per request, before application (late
+   *   requests after final stop reject silently, preserving the final report):
+   *   `<source>: what was due at <at>: <action>: its write of <name> was refused: <why>`.
+   *   Reasons include `a newer ordinary write overtook it`, `this build detached`,
+   *   `it would wait after this build detached`, `the deck stopped`,
+   *   `its run has ended`, the abort/cancellation reason, a read/shape failure,
+   *   or `<name> is another listed due source`. Overtaking also cancels the piece:
+   *   `<source>: what was due at <at> was not performed: the remaining work was cancelled after <action>'s overtaken write`.
+   *   The would-wait reason includes unavailable data, ordinary precedence,
+   *   and calls made during event handling or an already-running due check:
+   *   none may wait for another admission turn during retirement;
+   * - a due-body write waiting, once per request and reason:
+   *   `<source>: what was due at <at>: <action>: its write of <name> is waiting: <why>`.
+   *   Reasons are `the kept data of <name> is loading`,
+   *   `a press of its exclusive group is waiting`,
+   *   `an ordinary press changing <name> is waiting`,
+   *   `an ordinary write of <name> is waiting`, or
+   *   `an external change of <name> has not settled`.
    *
    * Due moments use scheduled ISO UTC milliseconds; part names are action
    * names, `a message` or `showing <page>`. Lines contain no kept values.
-   * Due body writes use the ordinary dropped-write form with the reason
-   * `Due action bodies cannot write kept data in this build.`
+   * Write waits are reported independently of admission and sibling requests.
    *
    * If the logger throws, the deck makes one best-effort report to the
    * console's error stream and continues. A failure of that stream is also
@@ -995,6 +1014,24 @@ interface HeldWrite {
   readonly drop: (why: Error) => void;
 }
 
+/**
+ * An unapplied due write observes ordinary precedence but never contributes
+ * to it. Its event number only detects overtaking; ready requests use their
+ * piece's scheduled moment, registration order and then call order.
+ */
+interface DueWrite {
+  readonly run: Run;
+  readonly piece: DuePiece;
+  readonly state: SourceState;
+  readonly calledAt: number;
+  /** A request reports each blocker once, independently of its piece and sibling writes. */
+  readonly waits: Set<string>;
+  /** Apply once, removing cancellation subscriptions before starting the covering save. */
+  apply(): void;
+  /** Reject without applying, releasing the shared-load subscription immediately. */
+  refuse(why: string): void;
+}
+
 /** One run as the deck holds it. */
 interface Run {
   readonly target: ActionTarget;
@@ -1455,6 +1492,10 @@ class Running {
   private operation: Operation | undefined;
   /** Due checks may synchronously trigger reaction reads, but never recursively plan. */
   private checkingDue = false;
+  /** Parked due writes are deliberately absent from the ordinary input walk. */
+  private readonly dueWrites: DueWrite[] = [];
+  /** Applying a write may notify reactions synchronously, without re-entering this walk. */
+  private checkingDueWrites = false;
 
   constructor(spec: DeckSpec, options: MountOptions) {
     this.hostNow = options.now ?? (() => this.clock);
@@ -2750,7 +2791,7 @@ class Running {
       return description;
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      if (entry.version !== state.kept?.writes || entry.failure !== why) this.log(`${entry.source.name}: what is due could not be worked out: ${why}`);
+      if (!this.retired && (entry.version !== state.kept?.writes || entry.failure !== why)) this.log(`${entry.source.name}: what is due could not be worked out: ${why}`);
       entry.failure = why;
       return undefined;
     } finally { entry.version = state.kept?.writes ?? -1; }
@@ -2758,10 +2799,14 @@ class Running {
 
   /** Cancel pending authority without claiming any already-dispatched effect was undone. */
   private cancelDue(piece: DuePiece, why: string, abort = true): void {
-    if (piece.cancelled !== undefined) return;
-    piece.cancelled = why;
-    this.dueLog(piece, `was not performed: ${why}`);
-    for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why);
+    if (piece.cancelled === undefined) {
+      piece.cancelled = why;
+      this.dueLog(piece, `was not performed: ${why}`);
+      for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why);
+    }
+    // Withdrawing continuations and aborting dispatched bodies are separate
+    // responsibilities. A later overtaken write must still end the open
+    // siblings of a piece whose group supersession already cancelled its parts.
     if (abort) for (const run of this.held) {
       if (run.operation.due !== piece || run.status !== "open") continue;
       this.supersede(run, why);
@@ -2770,6 +2815,7 @@ class Running {
 
   /** Lifecycle boundaries withdraw reached work; future descriptions belong to the next mount. */
   private cancelDueAdmissions(cause: "detach" | "stop"): void {
+    for (const request of [...this.dueWrites]) request.refuse(cause === "detach" ? "this build detached" : "the deck stopped");
     const reachedAt = this.retiredAt ?? this.clock;
     for (const entry of this.dueEntries.values()) {
       const piece = entry.piece;
@@ -2919,7 +2965,7 @@ class Running {
 
   /** Event-end admission uses only current data and the clock walk's endpoint. */
   private checkDueWork(): void {
-    if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.retired || this.stopped || this.dueEntries.size === 0) return;
+    if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.stopped || this.dueEntries.size === 0) return;
     this.checkingDue = true;
     try {
       // Derive all descriptions first so independent pieces dispatch by time,
@@ -2928,6 +2974,11 @@ class Running {
         const state = this.sourceStates.get(entry.source);
         if (state?.kept?.status !== "loaded") continue;
         const piece = entry.piece;
+        // Retirement withdraws admission, not ordinary source precedence over
+        // a dispatched body. Reconcile only its still-open piece; deriving a
+        // successor or reporting a settled recurrence belongs to an active deck.
+        if (this.retired && (piece?.begun !== true || piece.cancelled !== undefined
+          || ((piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0))) continue;
         if (!this.externalChange(entry.source, piece)) {
           const finished = piece?.begun === true && (piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0;
           if (piece?.begun !== true || entry.dirtyExternal || finished) {
@@ -2943,6 +2994,11 @@ class Running {
               continue;
             }
             if (moved && !finished) this.cancelDue(piece, "a complete external change moved or removed its moment");
+            if (this.retired) {
+              entry.dirtyExternal = false;
+              entry.externalMoment = undefined;
+              continue;
+            }
             if (finished || moved || piece?.cancelled !== undefined) entry.piece = undefined;
             if (finished && !entry.dirtyExternal && next !== undefined) {
               if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
@@ -2961,6 +3017,11 @@ class Running {
           }
         }
       }
+      // Reconcile the final ordinary value before a released own write can
+      // consume its marker. Otherwise that acknowledgement could be mistaken
+      // for the ordinary operation's final change.
+      this.checkDueWrites();
+      if (this.retired) return;
       const entries = [...this.dueEntries.values()].sort((one, other) => (one.piece?.at ?? Infinity) - (other.piece?.at ?? Infinity));
       for (const entry of entries) {
         const piece = entry.piece;
@@ -3146,9 +3207,11 @@ class Running {
     const { hasPayload, payload } = doPayload(effect);
     const superseded = target.group.exclusive ? [...this.held].filter((run) => run.target.group === target.group && run.status === "open") : [];
     // Each change applies to what is kept once the runs this press
-    // supersedes are taken back, and is checked before anything is
-    // superseded or written: a press refused here leaves everything as it was.
-    const after = new Map(this.takeBackWrites(superseded).map(({ state, value }) => [state, value]));
+    // supersedes or overtakes are taken back, and is checked before anything
+    // is cancelled or written: a refused press leaves everything as it was.
+    const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
+    const overtaken = operation.due === undefined ? this.dueRunsOvertaken(kept, arrivedAt, superseded) : [];
+    const after = new Map(this.takeBackWrites([...superseded, ...overtaken]).map(({ state, value }) => [state, value]));
     const values = new Map<SourceState, unknown>();
     for (const { source, change } of expected) {
       const state = this.sourceState(source);
@@ -3169,6 +3232,9 @@ class Running {
       this.supersede(each);
     }
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
+    // Complete the validated cancellations before any expected source is
+    // written. A piece can have expected fields on several of these sources.
+    for (const state of values.keys()) if (operation.due === undefined) this.overtakeDueWrites(state, arrivedAt);
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController(), operation };
     for (const [state, next] of values) {
       const hold = state.kept;
@@ -3355,7 +3421,7 @@ class Running {
   }
 
   /**
-   * A run's `write`: apply a change to what is kept at that moment, keep it,
+   * An ordinary run's `write`: apply a change to what is kept at that moment, keep it,
    * and end the run's own take-back of that kept source. A write is held
    * while a press or write that came before it still waits (see
    * `mustHold`), and applied in input order once nothing ahead of it waits.
@@ -3364,7 +3430,8 @@ class Running {
    * has stopped, or when held behind a press of its run's exclusive group
    * that is then performed.
    *
-   * Every rejection of a write, dropped or failed, is logged once and
+   * Due-origin writes delegate before entering this input-order path.
+   * Every rejection of an ordinary write, dropped or failed, is logged once and
    * marked handled before it is raised: code that awaits the write still
    * sees it, and a write nothing awaits (a callback, a timer, a write the
    * run never awaited) never surfaces as an unhandled rejection, which
@@ -3372,11 +3439,7 @@ class Running {
    */
   private writeKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run): Promise<void> {
     if (run.operation.due !== undefined) {
-      const error = new Error("Due action bodies cannot write kept data in this build.");
-      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${error.message}`);
-      const refused: Promise<void> = Promise.reject(error);
-      void refused.catch(() => undefined);
-      return refused;
+      return this.writeDueKept(source, change, run, run.operation.due);
     }
     this.touchOperation(run.operation, source);
     const calledAt = this.nextInOrder();
@@ -3418,12 +3481,16 @@ class Running {
         fail(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
         return;
       }
-      const next = this.keptChange(state, state.value, change);
+      // Validate against the same restored fields that cancellation will
+      // keep. Invalid changes leave the due piece and its requests untouched.
+      const after = new Map(this.takeBackWrites(this.dueRunsOvertaken([state], calledAt)).map(({ state: restored, value }) => [restored, value]));
+      const next = this.keptChange(state, after.has(state) ? after.get(state) : state.value, change);
       if ("refused" in next) {
         fail(new Error(`${source.name}: ${next.refused}`));
         return;
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
+      this.overtakeDueWrites(state, calledAt);
       void this.keepValue(state, next.value).then(() => { resolve(); });
       if (!this.stopped) this.notify();
     };
@@ -3440,6 +3507,147 @@ class Running {
     run.operation.pending += 1;
     const tracked = written.finally(() => { this.endOperation(run.operation); });
     void tracked.catch(() => undefined);
+    return tracked;
+  }
+
+  /** An applied newer ordinary change must never be overwritten by an older parked due request. */
+  private overtakeDueWrites(state: SourceState, calledAt: number): void {
+    for (const request of [...this.dueWrites]) {
+      if (request.state !== state || request.calledAt >= calledAt || !this.dueWrites.includes(request)) continue;
+      request.refuse("a newer ordinary write overtook it");
+      this.cancelDue(request.piece, `the remaining work was cancelled after ${request.run.action}'s overtaken write`);
+    }
+  }
+
+  /**
+   * Preview the runs an ordinary change will cancel, in actual take-back
+   * order. Group supersession happens first; runs it already supersedes must
+   * not contribute a second restoration. Other open siblings still belong
+   * to overtaking, even when their piece's parts were cancelled earlier.
+   * This preview performs no writes or
+   * cancellation, so a refused ordinary change leaves existing work intact.
+   */
+  private dueRunsOvertaken(states: readonly SourceState[], calledAt: number, superseded: readonly Run[] = []): readonly Run[] {
+    const cancelled = new Set(superseded);
+    const pieces = new Set<DuePiece>();
+    for (const state of states) for (const request of this.dueWrites) {
+      if (request.state === state && request.calledAt < calledAt && !cancelled.has(request.run)) pieces.add(request.piece);
+    }
+    return [...pieces].flatMap(piece => [...this.held].filter(run => run.operation.due === piece && run.status === "open" && !cancelled.has(run)));
+  }
+
+  /** Current prerequisites only: due requests never reserve a source or propagate ordinary blockers. */
+  private dueWriteWait(request: DueWrite): string | undefined {
+    const { run, state } = request;
+    if (state.kept?.status === "loading") return `the kept data of ${state.source.name} is loading`;
+    if (run.target.group.exclusive && this.waitingPresses.some(press => press.target.group === run.target.group)) return "a press of its exclusive group is waiting";
+    if (this.waitingPresses.some(press => press.kept.includes(state))) return `an ordinary press changing ${state.source.name} is waiting`;
+    if (this.heldWrites.some(held => held.state === state)) return `an ordinary write of ${state.source.name} is waiting`;
+    if ([...this.operations].some(operation => operation.due === undefined && operation.pending > 0 && operation.sources.has(state.source))) return `an external change of ${state.source.name} has not settled`;
+    return undefined;
+  }
+
+  /** Ready requests are ordered among themselves only; waiting requests never hold ordinary input. */
+  private checkDueWrites(): void {
+    if (this.checkingDueWrites || this.eventDepth > 0 || this.stopped) return;
+    this.checkingDueWrites = true;
+    try {
+      const listed = [...this.dueEntries.keys()];
+      const ordered = [...this.dueWrites].sort((one, other) => one.piece.at - other.piece.at
+        || listed.indexOf(one.piece.entry.source) - listed.indexOf(other.piece.entry.source) || one.calledAt - other.calledAt);
+      for (const request of ordered) {
+        if (!this.dueWrites.includes(request)) continue;
+        if (request.run.controller.signal.aborted || request.piece.cancelled !== undefined || request.run.status !== "open") {
+          request.refuse(request.piece.cancelled ?? "its run has ended");
+          continue;
+        }
+        const why = this.dueWriteWait(request);
+        if (why === undefined) request.apply();
+        else if (this.retired) request.refuse("it would wait after this build detached");
+        else if (!request.waits.has(why)) {
+          request.waits.add(why);
+          this.dueLog(request.piece, `${request.run.action}: its write of ${request.state.source.name} is waiting: ${why}`, true);
+        }
+      }
+    } finally { this.checkingDueWrites = false; }
+  }
+
+  /**
+   * A due body owns cancellable requests, not positions in input order. Once
+   * applied, a request joins the existing serial save path; fulfillment still
+   * means the covering save settled, not that persistence succeeded.
+   */
+  private writeDueKept(source: Source<unknown>, change: (data: unknown) => unknown, run: Run, piece: DuePiece): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    void promise.catch(() => undefined);
+    const subscription: { request?: DueWrite } = {};
+    const refuse = (why: string | Error) => {
+      remove();
+      // Final stop owns the last due outcome. Late body callbacks lose
+      // authority without extending that already-published report.
+      if (!this.stopped) this.dueLog(piece, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`, true);
+      reject(why instanceof Error ? why : new Error(why));
+    };
+    const aborted = () => { refuse(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted"); };
+    // The callback subscribes to the shared read, not the storage operation.
+    // Removing it on cancellation prevents a later read from reviving authority.
+    const loaded = () => { queueMicrotask(() => { this.settleStep(() => { this.notify(); }); }); };
+    const remove = () => {
+      const request = subscription.request;
+      if (request === undefined) return;
+      const index = this.dueWrites.indexOf(request);
+      if (index >= 0) this.dueWrites.splice(index, 1);
+      const waiting = request.state.kept?.waiting;
+      const indexOfLoad = waiting?.indexOf(loaded) ?? -1;
+      if (waiting !== undefined && indexOfLoad >= 0) waiting.splice(indexOfLoad, 1);
+      run.controller.signal.removeEventListener("abort", aborted);
+    };
+    if (this.stopped || run.controller.signal.aborted || run.status !== "open" || piece.cancelled !== undefined) {
+      refuse(this.stopped ? "the deck stopped" : piece.cancelled ?? "its run has ended");
+      return promise;
+    }
+    let state: SourceState;
+    try {
+      if (source !== piece.entry.source && this.dueEntries.has(source)) throw new Error(`${source.name} is another listed due source`);
+      // Grace may use already-loaded data, but cannot discover a source or
+      // retry its failed load merely to reject a write that would wait.
+      if (this.retired && this.sourceStates.get(source)?.kept?.status !== "loaded") {
+        if (sourceInternals(source).kind !== "kept") throw new TypeError(`${source.name} is not a kept source; read and write take a kept source.`);
+        assertListedDue(this.spec.dueSources ?? [], source);
+        refuse("it would wait after this build detached");
+        return promise;
+      }
+      state = this.keptState(source);
+    } catch (error) {
+      refuse(error instanceof Error ? error : String(error));
+      return promise;
+    }
+    const request: DueWrite = { run, piece, state, calledAt: this.nextInOrder(), waits: new Set(), refuse, apply: () => {
+      remove();
+      if (state.kept?.status !== "loaded") { refuse(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`); return; }
+      const next = this.keptChange(state, state.value, change);
+      if ("refused" in next) { refuse(`${source.name}: ${next.refused}`); return; }
+      for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
+      void this.keepValue(state, next.value).then(() => { resolve(); });
+      if (!this.stopped) this.notify();
+    } };
+    subscription.request = request;
+    this.touchOperation(run.operation, source);
+    run.operation.pending += 1;
+    const tracked = promise.finally(() => { this.endOperation(run.operation); });
+    void tracked.catch(() => undefined);
+    this.dueWrites.push(request);
+    run.controller.signal.addEventListener("abort", aborted, { once: true });
+    this.whenLoaded(state, loaded);
+    // Grace permits only a non-waiting application from this active body.
+    // Otherwise one microtask batches ready calls across independently dispatched pieces.
+    if (this.retired) {
+      this.checkDueWork();
+      // A reentrant event cannot leave a new grace request parked either.
+      if (this.dueWrites.includes(request)) request.refuse("it would wait after this build detached");
+    }
+    else queueMicrotask(() => { this.settleStep(() => { this.notify(); }); });
     return tracked;
   }
 

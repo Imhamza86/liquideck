@@ -341,21 +341,24 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * waiting or an unavailable required read does not. Recovery makes a fresh
    * admission check eligible. A new mount derives work only from its loaded record,
    * so unchanged owed work can run again. There is no automatic retry or
-   * exactly-once external completion. A due action body's `write` rejects
-   * with an Error, `Due action bodies cannot write kept data in this build.`,
-   * and logs a dropped write without changing the data. An uncaught
-   * rejection fails the run. Expected changes may change this source or ordinary kept
-   * data; targeting another source in `dueSources` refuses the entire set.
+   * exactly-once external completion. A due body may acknowledge successful
+   * work with its own source's `write`; only a saved acknowledgement changes
+   * what a restart owes. {@link RunContext.write} describes the non-reserving
+   * waits, ordinary overtaking and retirement-grace limits. Body writes and
+   * expected changes may change this source or ordinary kept data. A body
+   * write to another source in `dueSources` rejects before its callback;
+   * an expected change targeting one refuses the entire set.
    * Ordinary failure take-back still works. Retiring or stopping discards
    * unstarted reached work, but future descriptions produce no missed-work
    * diagnostic; the next mount derives them from its loaded record.
    *
-   * If `due` throws or returns a malformed description, the deck logs
+   * While admitting due work, if `due` throws or returns a malformed description, the deck logs
    * `<source>: what is due could not be worked out: <why>` once per data
    * version and reason, and admits no work from that description. Later
    * data can correct it. A throwing `perform` or refused effects instead
    * logs a not-performed reason and consumes the source/moment's attempt.
    * These failures do not throw to the caller of `mountDeck`.
+   * Retirement compares only already-begun work and adds no new planning-failure warning.
    *
    * Annotate the return `DueWork | undefined` when its actions expect this
    * source, to break the source/action inference cycle.

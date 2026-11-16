@@ -4,6 +4,17 @@ import { action, defineActions, defineDeck, defineKeptSource, defineSource, page
 import { serving, startDeck } from "../src/index.js";
 
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("recorded due work repetition %i", () => {
+it("workRun does not execute an acknowledgement, while a saved acknowledged record owes no work", async () => {
+  let writes = 0;
+  const owed = defineKeptSource({ name: "owed", shape: { at: "date", done: "boolean" }, initial: { at: new Date("2026-11-12T18:30"), done: false }, due: (data): DueWork | undefined => data.done ? undefined : { at: data.at, perform: () => end() } });
+  const { end } = defineActions({ end: action(async (_payload, { write }) => { writes += 1; await write(owed, data => ({ ...data, done: true })); }) });
+  const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [owed], pages: [page("home", [])] });
+  const unchanged = await startDeck(definition, { at: "2026-11-12T18:50" }); await unchanged.workRun(end);
+  expect(writes).toBe(0); expect((await unchanged.read(owed)).value?.done).toBe(false);
+  expect(unchanged.logged.some(line => line.includes("is still due after its actions settled"))).toBe(true);
+  const acknowledged = await startDeck(definition, { at: "2026-11-12T18:50", data: [serving(owed, { at: new Date("2026-11-12T18:30"), done: true })] });
+  expect(acknowledged.fired).toEqual([]); expect(writes).toBe(0);
+});
 it("selects only the late ending from a loaded record, and workRun records its acknowledgement", async () => {
   let bodies = 0;
   const focus = defineKeptSource({ name: "focus", shape: { "end?": "date", ended: "boolean" }, initial: { end: undefined, ended: false },
