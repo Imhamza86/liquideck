@@ -17,17 +17,15 @@
  * with the reason, so the deck's kept sources read as unavailable and
  * nothing is written anywhere.
  *
- * During a push two builds of the deck run at once, so the files have one
- * holder at a time, the build the shell has committed. A worker's files start
- * unheld: reads wait until the shell hands them over with `hold`. At the next
- * commitment the shell tells the predecessor to `release`; from then on its
- * writes are refused, which its deck logs as a save that failed, and the
- * successor is handed the files only once the predecessor's saves already
- * under way have finished. So the successor loads the predecessor's last kept
- * value, and nothing the predecessor does afterwards overwrites it. A
- * predecessor stopped mid-save can leave a save's temporary file behind; the
- * next holder removes such files when it is handed the folder, before it
- * reads or writes, since only the holder writes there.
+ * During a push, the predecessor retains file access while its accepted work
+ * and core-coalesced saves drain within the host's retirement deadline. The
+ * candidate's reads wait for `hold`. At release, core is stopped first, this
+ * store refuses new writes, and issued saves settle before it answers. The
+ * worker then reports the serialized revisions for the successor's reads.
+ * A bounded unconfirmed release can permit an old write to land later; the
+ * shell reports that exposure and withholds trustworthy profile provenance.
+ * Temporary files are swept only after confirmed revocation: an unconfirmed
+ * writer may still own a temporary file needed by its issued save.
  */
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -64,10 +62,12 @@ export interface KeptFiles {
   /**
    * This worker's build is now the committed one: once any stray temporary
    * files of a save cut short are removed, reads proceed and writes are saved.
+   * @param sweepFiles - False when revocation is unconfirmed: temporary files
+   * may still belong to an old issued save and must not be deleted.
    */
-  hold(): void;
+  hold(sweepFiles: boolean): void;
   /**
-   * Another build is now committed: refuse writes from now on, then resolve
+   * Retirement and its core drain ended: refuse writes from now on, then resolve
    * once the saves already under way have finished.
    */
   release(): Promise<void>;
@@ -152,12 +152,13 @@ export function keptFiles(folder: string | Error): KeptFiles {
 
   return {
     storage,
-    hold() {
+    hold(sweepFiles: boolean) {
       if (state !== "waiting") return;
       state = "holding";
       // A predecessor stopped mid-save leaves its temporary file; only the
       // holder writes here, so any such file is stray once it is handed over.
-      void sweep(folder).then(markReady, markReady);
+      if (sweepFiles) void sweep(folder).then(markReady, markReady);
+      else markReady();
     },
     async release() {
       const held = state !== "waiting";

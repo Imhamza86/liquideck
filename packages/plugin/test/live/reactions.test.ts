@@ -9,7 +9,7 @@ import { Worker } from "node:worker_threads";
 import { emulateStreamDeckApp, profileLayout, type AppListeners } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDeck } from "../../src/pack/pack-deck.js";
-import { startShell } from "../../src/live/shell.js";
+import { DeckWorker, startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import type { ProfileKey } from "../../src/live/live-folder.js";
 import { useTemporaryHome } from "../temporary-home.js";
@@ -35,7 +35,7 @@ function holdGrace(): void {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const deadline = setTimeout;
   const cancelDeadline = clearTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) => args[1] === 1_000 ? deadline(...args) : nativeTimer(...args));
+  vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) => (typeof args[1] === "number" && args[1] > 250 && args[1] <= 1_000) ? deadline(...args) : nativeTimer(...args));
   vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancelDeadline(timer); nativeClear(timer); });
 }
 /** Await observable state rather than assuming a worker's startup speed. */
@@ -863,7 +863,7 @@ it("refuses waiting and later presses when predecessor termination cannot be con
     const deadline = setTimeout;
     const cancel = clearTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) =>
-      args[1] === 1_000 || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
+      (typeof args[1] === "number" && args[1] > 250 && args[1] <= 1_000) || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
     vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancel(timer); nativeClear(timer); });
     current.barrier.hold = false; current.barrier.result.resolve(undefined);
     expect((await pushed).code).toBe(0);
@@ -919,6 +919,7 @@ it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecess
   await writeFile(p.deckModule, source("old", p.input, p.output, { noRetireReply: true, presses: true }));
   const current = await start(p);
   const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const stops = vi.spyOn(DeckWorker.prototype, "stop");
   const ended = Promise.withResolvers<number>();
   const called = Promise.withResolvers<undefined>();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep the native receiver while withholding the join receipt.
@@ -937,7 +938,7 @@ it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecess
     const deadline = setTimeout;
     const cancel = clearTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation((...args: Parameters<typeof setTimeout>) =>
-      args[1] === 1_000 || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
+      (typeof args[1] === "number" && args[1] > 250 && args[1] <= 1_000) || args[1] === 10_000 ? deadline(...args) : nativeTimer(...args));
     vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => { cancel(timer); nativeClear(timer); });
     current.barrier.hold = false; current.barrier.result.resolve(undefined);
     expect((await pushed).code).toBe(0);
@@ -953,6 +954,8 @@ it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecess
     const predecessor = stopPosts()[0];
     expect(predecessor).toBeDefined();
     const previousStops = stopPosts().filter(worker => worker === predecessor).length;
+    const joins = () => stops.mock.contexts.filter(owner => owner instanceof DeckWorker && owner.worker === predecessor).length;
+    const previousJoins = joins();
     if (outcome === "confirmed") ended.resolve(0);
     const failures = () => current.logs.filter(line => line.includes("predecessor termination could not be confirmed"));
     expect(failures()).toHaveLength(1);
@@ -964,13 +967,13 @@ it.each(["confirmed", "unconfirmed"] as const)("retries an unconfirmed predecess
       expect(current.logs).toContain("[info] COMMIT:candidate");
       expect(current.logs).toContain("[warn] the reaction mode: starting fresh on push: the predecessor did not reply within its grace");
     } else {
-      await until(() => { expect(stopPosts().filter(worker => worker === predecessor)).toHaveLength(previousStops + 1); });
+      await until(() => { expect(joins()).toBe(previousJoins + 1); });
+      expect(stopPosts().filter(worker => worker === predecessor)).toHaveLength(previousStops);
       current.app.tap({ row: 0, column: 0 });
       expect(current.logs.filter(line => line.startsWith("The queued keyUp was not delivered because the reaction hand-over failed:"))).toHaveLength(1);
-      // Count join deadlines after this stop, even if the push answer arrived late.
-      const retryStopIndex = messages.mock.contexts.findLastIndex((worker, index) =>
-        worker === predecessor && (messages.mock.calls[index]?.[0] as { type?: string }).type === "stop");
-      const retryStopOrder = messages.mock.invocationCallOrder[retryStopIndex] ?? 0;
+      // A retry joins the same native result without a second stop request.
+      const retryStopIndex = stops.mock.contexts.findLastIndex(owner => owner instanceof DeckWorker && owner.worker === predecessor);
+      const retryStopOrder = stops.mock.invocationCallOrder[retryStopIndex] ?? 0;
       const timerCalls = vi.mocked(setTimeout).mock;
       await until(() => {
         expect(timerCalls.calls.filter(([, delay], index) =>

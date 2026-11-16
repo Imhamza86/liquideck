@@ -19,7 +19,7 @@ import { renameSync, watch } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { ReactionHistoryUnavailableCause, ReactionHistory } from "@liquideck/core";
+import type { KeptReceipt, ReactionHistoryUnavailableCause, ReactionHistory } from "@liquideck/core";
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "@liquideck/stream-deck-app";
 import { PROTOCOL, PROFILE_RECOVERY, buildId, profileDifference, readCurrent, readJson, writeCurrent, writeJson, type BuildInfo, type LiveStatus, type PushRequest, type PushResponse, type ShellConfig } from "./live-folder.js";
 import { BuildPruner } from "./build-storage.js";
@@ -77,17 +77,11 @@ const RUN_SETTLE_MS = 1_000;
 const RUN_REPORT_MS = 10;
 
 /**
- * Milliseconds a committed replacement waits for its retired predecessor to
- * let go of the kept-data files, finishing the saves it already started. An
- * unresponsive predecessor must not keep its successor's kept sources from
- * loading. A retired predecessor is stopped at its one-second run grace,
- * and its exit usually ends this wait sooner. The bound is reached when its
- * thread has not exited by then, as while it is blocked in a synchronous
- * call that stopping cannot cut short: the files are then handed over before
- * that thread exits, though it runs no more deck code once stopped. A
- * predecessor that had already failed at commitment is not asked and not
- * held to this bound: its files are handed over once its retirement has
- * joined its thread, or given up, which can take up to about ten seconds.
+ * Cleanup bound from the release request, after the one-second retirement
+ * drain ends. It grants no further body writes or queued saves. If neither
+ * release nor native termination is confirmed, reads proceed with unknown
+ * profile provenance while the old native join remains owned. An already
+ * failed predecessor instead uses its ten-second native join bound.
  */
 const RELEASE_MS = 2_000;
 
@@ -105,8 +99,8 @@ const NO_APPEARANCES = `No installed slots have appeared; the installed profile 
 class ProfileEvidenceError extends Error {}
 
 
-/** A worker with bounded lifecycle barriers; all exits release outstanding waiters. */
-class DeckWorker {
+/** A worker with bounded lifecycle barriers; all exits release outstanding waiters. @internal */
+export class DeckWorker {
   readonly worker: Worker;
   readonly mounted: Promise<void>;
   private readonly barriers = new Map<WorkerAnswer, { resolve: () => void; reject: (error: Error) => void }>();
@@ -118,14 +112,31 @@ class DeckWorker {
   private readonly log: (line: string) => void;
   /** A bounded caller may time out, but ownership of the native termination promise is never discarded. */
   private termination: Promise<number> | undefined;
+  /** Concurrent history/storage cleanup shares one stop request and its 250 ms bound. */
+  private gracefulStop: Promise<void> | undefined;
   /** Correlation advances per sample so an earlier idle reply cannot retire work queued since then. */
   private nextRunReport = 0;
   /** At most one fresh scalar sample is outstanding; no cached count authorizes retirement. */
-  private runReport: { readonly id: number; readonly take: (count: number) => void } | undefined;
+  private runReport: { readonly id: number; readonly take: (count: number, pending: boolean, saving: boolean) => void } | undefined;
   /** Notify the shell only for an unexpected first failure, never for its own stop. */
   private readonly failed: (error: Error, source: DeckWorker) => void;
   /** A retire reply owns its deadline independently of kept-file release. */
   private retired: { readonly take: (history: ReactionHistory) => void; readonly fail: () => void } | undefined;
+
+  /** One host deadline starts at the first retire request, before history waiting. */
+  private retirementAt: number | undefined;
+  /** Timer expiry is authoritative across host wall-clock adjustments. */
+  private retirementExpired = false;
+  /** One predecessor owns one deadline diagnostic, independent of later queries. */
+  private retirementWarning = false;
+  /** Duplicate retirement requests share the original history decision and deadline. */
+  private history: Promise<ReactionHistory | ReactionHistoryUnavailableCause> | undefined;
+  /** A release reply proves issued saves settled; native termination separately fences an unreachable writer. */
+  private revoked = false;
+  private releaseReply: { readonly take: (receipt: KeptReceipt | "unknown") => void; readonly fail: (error: Error) => void } | undefined;
+  /** Late confirmation remains observable after a caller's bounded cleanup wait. */
+  private confirmRevocation: () => void = () => undefined;
+  readonly revocation = new Promise<void>(resolve => { this.confirmRevocation = resolve; });
 
   constructor(path: string, options: ShellOptions, workerEnvironment: () => NodeJS.ProcessEnv, take: (message: FromWorker, source: DeckWorker) => void, failed: (error: Error, source: DeckWorker) => void) {
     this.failed = failed;
@@ -141,12 +152,16 @@ class DeckWorker {
         Atomics.notify(clock, 0);
       }
       else if (message.type === "retired") this.retired?.take(message.history);
+      else if (message.type === "released") {
+        this.confirmFilesRevoked();
+        this.releaseReply?.take(message.receipt);
+      }
       else if (message.type === "failed") this.fail(new Error(message.reason));
       else if (isWorkerAnswer(message.type)) this.barriers.get(message.type)?.resolve();
       else if (message.type === "openRuns") {
         const report = this.runReport;
         if (report === undefined) return;
-        if (report.id === message.id) report.take(message.count);
+        if (report.id === message.id) report.take(message.count, message.pending, message.saving);
       }
       else take(message, this);
     });
@@ -171,6 +186,7 @@ class DeckWorker {
     if (this.failure !== undefined) return;
     this.failure = error;
     this.retired?.fail();
+    this.releaseReply?.fail(error);
     this.lifecycle.abort(error);
     for (const barrier of this.barriers.values()) barrier.reject(error);
     if (!this.stopping) this.failed(error, this);
@@ -209,8 +225,10 @@ class DeckWorker {
    * @returns Retired history or the cause of its absence.
    */
   async retire(shutdown: AbortSignal): Promise<ReactionHistory | ReactionHistoryUnavailableCause> {
+    if (this.history !== undefined) return this.history;
+    this.retirementAt ??= Date.now();
     if (!this.healthy) return "failed";
-    return new Promise(resolve => {
+    this.history = new Promise(resolve => {
       const end = (handover: ReactionHistory | ReactionHistoryUnavailableCause): void => {
         if (this.retired === undefined) return;
         clearTimeout(deadline);
@@ -219,6 +237,7 @@ class DeckWorker {
         resolve(handover);
       };
       const deadline = setTimeout(() => {
+        this.retirementExpired = true;
         this.log("The replaced deck did not answer retirement within its grace; successor reactions are starting fresh.");
         end("timeout");
       }, RUN_SETTLE_MS);
@@ -229,27 +248,64 @@ class DeckWorker {
       try { this.send({ type: "retire" }); }
       catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
     });
+    return this.history;
   }
 
   /** Hand this already-committed generation the deck's kept-data files: its kept sources load now. */
-  hold(): void {
+  hold(receipt: KeptReceipt | "unknown", inherited: boolean, confirmed: boolean): void {
     if (!this.healthy) return;
-    try { this.send({ type: "hold" }); }
+    try { this.send({ type: "hold", receipt, inherited, confirmed }); }
     catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
   }
 
   /**
-   * Take this deck's kept-data files after retirement without aborting requested
-   * work. This resolves once saves already under way have
-   * finished, or after a bounded wait. It never rejects; a predecessor that
-   * cannot answer is logged, and its successor holds the files regardless.
+   * Revoke file access after draining or reaching the retirement deadline.
+   * The worker stops core before waiting for issued storage operations. A
+   * successful answer carries their final revision evidence; timeout supplies
+   * no receipt and does not itself prove revocation.
+   * @returns Confirmed source evidence, or explicit unknown when no receipt arrived.
    */
-  async release(): Promise<void> {
+  async release(): Promise<KeptReceipt | "unknown"> {
     try {
-      const released = this.wait("released", RELEASE_MS);
-      this.send({ type: "release" });
-      await released;
-    } catch (error) { this.log(`The replaced deck did not confirm it let go of its kept data: ${error instanceof Error ? error.message : String(error)}`); }
+      return await new Promise<KeptReceipt | "unknown">((resolve, reject) => {
+        let finished = false;
+        let refusal = this.failure;
+        const finish = (receipt: KeptReceipt | "unknown", error?: Error): void => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          this.releaseReply = undefined;
+          if (error === undefined) resolve(receipt);
+          else reject(error);
+        };
+        const timer = setTimeout(() => { finish("unknown", refusal ?? new Error("The deck worker did not answer released.")); }, RELEASE_MS);
+        // A failure is not revocation. Keep the release bound unless a real
+        // reply or successful native join proves this writer can no longer save.
+        this.releaseReply = { take: receipt => { finish(receipt); }, fail: error => { refusal = error; } };
+        void this.revocation.then(() => { finish("unknown", refusal); });
+        try { this.send({ type: "release" }); }
+        catch (error) { refusal = error instanceof Error ? error : new Error(String(error)); }
+      });
+    } catch (error) {
+      this.log(`The replaced deck did not confirm it let go of its kept data: ${error instanceof Error ? error.message : String(error)}`);
+      return "unknown";
+    }
+  }
+
+  /** Confirmed release or successful native termination fences this writer; a timed-out join does neither. */
+  get filesRevoked(): boolean { return this.revoked; }
+
+  /** File provenance is invalidated after an uncertain writer finally stops, without rewriting held values. */
+  invalidateKeptReceipt(): void {
+    if (!this.healthy) return;
+    try { this.send({ type: "invalidateKeptReceipt" }); }
+    catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+  }
+
+  /** Notify late-confirmation owners once, independently of bounded lifecycle waiters. */
+  private confirmFilesRevoked(): void {
+    this.revoked = true;
+    this.confirmRevocation();
   }
 
   /** Replaying is separate from mounting: a bad mount never touches the device. */
@@ -260,71 +316,75 @@ class DeckWorker {
   }
 
   /**
-   * Give retired executions a fixed grace before stop and worker disposal.
-   * Every sample crosses
-   * the same ordered port as old input, so queued presses and serial actions
-   * cannot hide behind a cached zero. Missing or invalid reports consume the
-   * remaining grace; failure and shutdown end the opportunity immediately.
-   * The same grace covers letting go of the kept-data files: with `letGo`,
-   * the generation is settled only once it has no open runs and `letGo` has
-   * settled, so a save it had under way can finish before worker disposal. The grace
-   * stays the bound: a generation whose loop is blocked, or whose save takes
-   * longer than the grace, is still terminated when it ends, which cuts that
-   * save short and can leave its temporary file for the next holder to
-   * remove.
-   *
-   * @param shutdown - Ends the grace at once.
-   * @param letGo - Resolves once the generation has let go of the kept-data
-   * files; settled already when it holds none.
+   * Drain accepted work and covering saves within the original retire deadline.
+   * Ordered samples include core queues, so a zero execution count cannot
+   * dispose a coalesced save. History waiting and later samples never reset
+   * the budget; failure and shutdown cancel it immediately.
+   * @param shutdown - Ends the drain at once.
+   * @returns Whether an ordered report proved all accepted work settled.
    */
-  async settle(shutdown: AbortSignal, letGo: Promise<void> = Promise.resolve()): Promise<void> {
-    if (this.failure !== undefined || this.stopping || shutdown.aborted) return;
-    await new Promise<void>(resolve => {
+  async settle(shutdown: AbortSignal): Promise<boolean> {
+    if (this.failure !== undefined || this.stopping || shutdown.aborted) return false;
+    this.retirementAt ??= Date.now();
+    const retirementAt = this.retirementAt;
+    if (this.retirementExpired || retirementAt + RUN_SETTLE_MS <= Date.now()) {
+      this.drainDeadline(true);
+      return false;
+    }
+    return new Promise<boolean>(resolve => {
       let finished = false;
-      let idle = false;
-      let releasedFiles = false;
+      // An unanswered report cannot certify that the core has no save queued.
+      let saving = true;
       let poll: ReturnType<typeof setTimeout> | undefined;
-      const end = (): void => {
+      const end = (drained = false): void => {
         if (finished) return;
         finished = true;
         clearTimeout(deadline);
         clearTimeout(poll);
         this.runReport = undefined;
-        this.lifecycle.signal.removeEventListener("abort", end);
-        shutdown.removeEventListener("abort", end);
-        resolve();
+        this.lifecycle.signal.removeEventListener("abort", cancelled);
+        shutdown.removeEventListener("abort", cancelled);
+        resolve(drained);
+      };
+      const cancelled = (): void => {
+        if (this.retirementExpired) this.drainDeadline(saving);
+        end();
       };
       const deadline = setTimeout(() => {
-        this.log("The replaced deck did not settle within its one-second grace; stopping it.");
+        this.drainDeadline(saving);
         end();
-      }, RUN_SETTLE_MS);
+      }, Math.max(0, retirementAt + RUN_SETTLE_MS - Date.now()));
       const sample = (): void => {
         const id = ++this.nextRunReport;
-        this.runReport = { id, take: count => {
+        this.runReport = { id, take: (count, pending, saves) => {
           this.runReport = undefined;
-          if (!Number.isSafeInteger(count) || count < 0) {
+          if (!Number.isSafeInteger(count) || count < 0 || typeof pending !== "boolean" || typeof saves !== "boolean") {
             this.log("The deck worker returned an invalid open-run report; waiting for the retirement deadline.");
             return;
           }
-          if (count === 0) {
-            idle = true;
-            if (releasedFiles) end();
-          }
+          // Pending accepted work can queue a save between this sample and
+          // stop. Only complete quiescence proves there is no covering save.
+          saving = saves || pending || count > 0;
+          if (count === 0 && !pending && !saving) end(true);
           else poll = setTimeout(sample, RUN_REPORT_MS);
         } };
         try { this.send({ type: "openRuns", id }); }
         catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
       };
-      this.lifecycle.signal.addEventListener("abort", end, { once: true });
-      shutdown.addEventListener("abort", end, { once: true });
-      const letGoSettled = (): void => {
-        releasedFiles = true;
-        if (idle) end();
-      };
-      void letGo.then(letGoSettled, letGoSettled);
+      this.lifecycle.signal.addEventListener("abort", cancelled, { once: true });
+      shutdown.addEventListener("abort", cancelled, { once: true });
       if (this.lifecycle.signal.aborted || shutdown.aborted) end();
       else sample();
     });
+  }
+
+  /** Expiry ends admission once; absent reports cannot certify that no save remains. */
+  private drainDeadline(saving: boolean): void {
+    this.retirementExpired = true;
+    if (this.retirementWarning) return;
+    this.retirementWarning = true;
+    if (saving) this.log("kept data: save drain reached the retirement deadline; some accepted changes may not have been saved");
+    this.log("The replaced deck did not settle within its one-second grace; stopping it.");
   }
 
   /**
@@ -363,12 +423,8 @@ class DeckWorker {
     });
   }
 
-  /**
-   * Stop immediately and join the memoized native result within each caller's
-   * bound. A join timeout leaves that result pending; the lifecycle owner must
-   * retain this worker for later joins, independently of thread exit.
-   */
-  async stop(): Promise<void> {
+  /** Stop core once; concurrent history/storage cleanup shares this acknowledgement bound. */
+  private async requestStop(): Promise<void> {
     this.stopping = true;
     this.lifecycle.abort(new Error("The deck worker stopped."));
     try {
@@ -376,7 +432,20 @@ class DeckWorker {
       this.send({ type: "stop" });
       await stopped;
     } catch { /* A crashed or unresponsive deck still must be terminated. */ }
-    this.termination ??= this.worker.terminate();
+  }
+
+  /**
+   * Join the shared stop/native result within each caller's bound, without a
+   * second stop delay. A timeout retains the native result for later joins;
+   * neither timeout nor an observed exit substitutes for successful joining.
+   */
+  async stop(): Promise<void> {
+    this.gracefulStop ??= this.requestStop();
+    await this.gracefulStop;
+    if (this.termination === undefined) {
+      this.termination = this.worker.terminate();
+      void this.termination.then(() => { this.confirmFilesRevoked(); }, () => undefined);
+    }
     const termination = this.termination;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { reject(new Error("The retired deck worker did not terminate within 10 seconds.")); }, 10_000);
@@ -426,6 +495,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   let preparing: Preparation | undefined;
   /** Retirement stays owned by the serialized lifecycle and by shutdown, including a failed termination attempt. */
   const retiring = new Set<DeckWorker>();
+  /** One cleanup attempt is shared by history and file hand-over; only a later retry starts another caller bound. */
+  const joins = new Map<DeckWorker, { readonly result: Promise<void>; failed: boolean }>();
+  /** Old writers whose late saves can still overwrite this profile, including across later pushes. */
+  const uncertainWriters = new Set<DeckWorker>();
   /** An invalid post-commit slot is a fault of the accepted generation, never a rollback to its retired predecessor. */
   let profileFault: { readonly worker: DeckWorker; readonly id: string; readonly reason: string } | undefined;
   /** The accepted worker remains alive on profile refusal; restored evidence must earn a fresh replay acknowledgement. */
@@ -709,11 +782,66 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     }
   }
 
-  /** Own retirement before joining; failed joins retain the same worker/result for shutdown, and refused candidates get no settlement grace. */
-  async function retire(worker: DeckWorker): Promise<void> {
+  /** Share this cleanup attempt; a failed result remains owned until a later explicit retry. */
+  async function joinWorker(worker: DeckWorker, retryFailed = false): Promise<void> {
     retiring.add(worker);
-    try { await worker.stop(); retiring.delete(worker); }
+    const previous = joins.get(worker);
+    if (previous !== undefined && (!retryFailed || !previous.failed)) return previous.result;
+    const result = worker.stop();
+    const join = { result, failed: false };
+    joins.set(worker, join);
+    void result.then(() => {
+      if (joins.get(worker) === join) joins.delete(worker);
+      retiring.delete(worker);
+    }, () => { join.failed = true; });
+    await result;
+  }
+
+  /** Refused candidates receive no settlement grace; cleanup failures remain owned and reported. */
+  async function retire(worker: DeckWorker): Promise<void> {
+    try { await joinWorker(worker); }
     catch (error) { options.log(`Failed to retire a retired deck worker: ${String(error)}`); }
+  }
+
+  /**
+   * File access stays with accepted predecessor work through the fixed drain.
+   * Cleanup cannot add a second drain interval. A bounded caller may hand over
+   * without revocation, while the same native result remains owned across pushes.
+   */
+  async function releaseKept(worker: DeckWorker, history: Promise<ReactionHistory | ReactionHistoryUnavailableCause | undefined>): Promise<{ readonly receipt: KeptReceipt | "unknown"; readonly cleanup: Promise<void> }> {
+    retiring.add(worker);
+    // Sample accepted work while history is in flight, but never dispose a
+    // zero-run worker before its frontier arrives. Both waits spend one budget.
+    const settlement = worker.healthy ? worker.settle(shutdown.signal) : Promise.resolve(false);
+    await history;
+    const failed = !worker.healthy;
+    let receipt: KeptReceipt | "unknown" = "unknown";
+    let cleanup: Promise<void>;
+    if (failed) { cleanup = retire(worker); await cleanup; }
+    else {
+      const drained = await settlement;
+      const released = worker.release();
+      // Release is ordered before stop; both prevent further core writes.
+      // Issued saves can finish during cleanup but no queued save may start.
+      const stopping = drained ? undefined : retire(worker);
+      receipt = await released;
+      cleanup = stopping ?? retire(worker);
+    }
+    if (!worker.filesRevoked) {
+      options.log("kept data: previous worker did not confirm release; handing over with unconfirmed saves");
+      uncertainWriters.add(worker);
+      void worker.revocation.then(() => {
+        uncertainWriters.delete(worker);
+        // Confirmation forbids later old writes, but cannot certify a successor
+        // save made before it. Resume evidence only from later successful saves.
+        if (uncertainWriters.size !== 0) return;
+        // During replay active can be the candidate while accepted is still
+        // its predecessor. Both must discard pre-confirmation evidence; an
+        // already-captured receipt must not revalidate the candidate on hold.
+        for (const generation of new Set([active, accepted, preparing?.worker, committing?.worker])) generation?.invalidateKeptReceipt();
+      });
+    }
+    return { receipt: worker.filesRevoked && uncertainWriters.size === 0 ? receipt : "unknown", cleanup };
   }
 
   /**
@@ -881,8 +1009,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const isCommitted = (): boolean => committed;
     /** This attempt replays the accepted worker in place rather than staging a candidate. */
     let reacknowledging = false;
-    /** The retired predecessor letting go of the kept-data files, from commitment on. */
-    let released: Promise<void> | undefined;
+    /** The predecessor draining accepted saves, then releasing its kept-data files. */
+    let released: ReturnType<typeof releaseKept> | undefined;
     /** Entry authority is joined with retirement and kept-file ownership before lifecycle work ends. */
     let entryReady: Promise<void> | undefined;
     try {
@@ -958,17 +1086,12 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           preparing = undefined;
           committed = true;
           retired = undefined;
-          // From commitment, the predecessor's kept-data writes are refused.
-          // A predecessor that already failed cannot answer; its files are
-          // handed over once its retirement has joined its thread, so a
-          // save it had issued cannot land after the successor's first read;
-          // a join that gives up, after about ten seconds, hands them over
-          // regardless.
-          // Absence is a cold start. A failed generation is a push without
-          // trusted history and must not poison a new load's provenance.
+          // Entry authority moves immediately after retirement answers. File
+          // access stays with accepted old work until its covering saves settle
+          // or the same retirement deadline ends; release then carries evidence.
           const history = previous === undefined ? Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause | undefined>(undefined)
             : previous.healthy ? previous.retire(shutdown.signal) : Promise.resolve<ReactionHistory | ReactionHistoryUnavailableCause>("failed");
-          if (previous !== undefined) released = previous.healthy ? previous.release() : retire(previous);
+          if (previous !== undefined) released = releaseKept(previous, history);
           const pending: NonNullable<typeof committing> = { worker: mounting, inputs: stage.inputs, refusal: undefined, retry: undefined };
           committing = pending;
           entryReady = history.then(async handover => {
@@ -982,7 +1105,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
                 const unconfirmed = unconfirmedTermination;
                 if (unconfirmed !== undefined) {
                   retiring.add(unconfirmed);
-                  await unconfirmed.stop();
+                  await joinWorker(unconfirmed, true);
                   retiring.delete(unconfirmed);
                   unconfirmedTermination = undefined;
                 }
@@ -1104,33 +1227,25 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // starts before the grace wait so shutdown can cancel it and join cleanup.
     // Post-commit cleanup never retires the active worker: only a predecessor
     // this activation retired is retired, never one re-acknowledged in place.
-    // Kept data has one holder, the committed generation. It is handed over
-    // only once the predecessor's saves under way have finished, so the
-    // successor loads the predecessor's last kept value. The predecessor's
-    // grace runs meanwhile: letting go of files does not wait on its runs.
+    // File readiness is independent of reaction commitment and ordinary input.
+    // The successor reads only after the predecessor's bounded drain/release;
+    // an unconfirmed old writer makes the entire profile's evidence unknown.
     const committedCandidate = isCommitted() ? candidate : undefined;
     const handOver = committedCandidate === undefined ? undefined : (async () => {
-      await released;
-      if (active === committedCandidate) committedCandidate.hold();
+      const release = await released;
+      const receipt = release?.receipt ?? "unknown";
+      if (active === committedCandidate) committedCandidate.hold(uncertainWriters.size === 0 ? receipt : "unknown", previous !== undefined, uncertainWriters.size === 0);
     })();
     if (isCommitted() && predecessorRetired && previous !== undefined) {
-      retiring.add(previous);
-      // The predecessor's grace also waits for it to let go of the files, so
-      // a save it had under way finishes before worker disposal. The deck
-      // has retired while its requested work continues. A predecessor that
-      // is blocked, or whose save outlasts the grace, is stopped and terminated, leaving
-      // its temporary file; the successor removes that file when it is handed
-      // the folder, and loads the value kept before the save.
-      await previous.settle(shutdown.signal, released);
-      // A healthy worker's bounded retire reply is still authoritative even
-      // after its runs settle. Disposal must not turn that reply into failure.
+      // History and storage progress independently; releaseKept owns the one
+      // retirement deadline and the native cleanup result for this predecessor.
       await entryReady;
-      // A failed hand-over already spent this join's bound. Retain ownership
-      // for shutdown or a later push instead of starting another wait here.
-      if (previous !== unconfirmedTermination) await retire(previous);
     }
     await handOver;
     await entryReady;
+    // Reads proceed at the release bound, while serialized lifecycle work
+    // still joins the original cleanup attempt before processing another push.
+    await (await released)?.cleanup;
     if (isCommitted() && active === candidate) {
       const obsolete = [...acceptedBuilds].filter(known => known !== latestAcceptedBuild && known !== previousAcceptedBuild);
       for (const removed of await pruner.prune(obsolete)) acceptedBuilds.delete(removed);
@@ -1253,7 +1368,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       transmission.stop();
       const failures: unknown[] = [];
       for (const worker of retiring) {
-        try { await worker.stop(); retiring.delete(worker); }
+        try { await joinWorker(worker, true); }
         catch (error) { options.log(`Failed to stop an owned deck worker: ${String(error)}`); failures.push(error); }
       }
       if (failures.length > 0) throw new AggregateError(failures, "Shell shutdown could not reclaim every owned worker.");

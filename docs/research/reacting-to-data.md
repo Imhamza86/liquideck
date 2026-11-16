@@ -269,7 +269,7 @@ the repeats caused by a local dismissal resetting. On the meeting deck, Done
 can make the old item absent; pushing during that meeting can then set both
 lights again. The cheaper rule would absorb that on value as its new starting
 point and avoid that repeat. History retains the transition at :22 above at
-the cost of that repeat, the compiler and host contracts below, protocol 10's
+the cost of that repeat, the compiler and host contracts below, protocol 11's
 shell reinstall and all seven push limits. If avoiding repeated light changes
 after Done matters more than recovering entries within the calendar's
 60-second polling gap, the cheaper rule is the better choice for that need.
@@ -409,9 +409,18 @@ push. A waiting reaction logs once per source. Equal cached data stays usable
 after a failed refresh; differing cached data waits for another report. These
 rules reduce staggered-poll errors, subject to the limits below.
 
-Kept data adds a storage-order requirement. The host must wait for the old
-writer's saves to finish before allowing the new build to load files. Retire
-returns history but does not drain saves. A carried read compares only after
+Kept data adds a storage-order requirement. The predecessor retains file access
+through retirement and the covering-save drain, including accepted queues and
+saves coalesced in core. The host shares one second from its first retire
+request across history waiting, work and saves; zero open runs cannot bypass
+a queued save. It then stops new writes and releases the files before allowing
+the successor to read. Retirement freezes reaction history immediately;
+release supplies separate saved-revision receipts bound to the loaded JSON.
+Failed saves settle without retrying. A deadline or unconfirmed release is
+logged, and an unconfirmed old writer makes the profile's provenance unknown
+across later pushes. Late confirmation invalidates possibly overwritten save
+evidence without automatically rewriting held values; only a later successful
+save establishes new evidence. A carried read compares only after
 its required kept loads succeed and have comparable applied revisions. Older
 saved data, an unprovable revision, a changed shape or an omitted kept dependency
 can instead establish a fresh starting point, logged by cause. These starting
@@ -560,7 +569,7 @@ The two designs can reuse the same mechanisms when due work is built:
 - both log a refusal in the same form as a run's follow-on effects.
 
 The [due-work proposal](due-work.md) waits outside input order before entering
-an externally busy group and waits for kept reads after the proposed retirement
+an externally busy group and waits for kept reads after the built retirement
 drain. Within an admitted set it retains ordinary exclusive-group supersession.
 A reaction caused by a due change is still an ordinary press: it may supersede
 another press in its exclusive group. A late restart end is a change after the
@@ -812,13 +821,17 @@ prepared decks on app slots.
 
 ### `@liquideck/plugin` and `@liquideck/simulator`
 
-The plugin's shell/worker protocol carries a retire request and history reply,
-commit with history, and commit with an unavailable-history cause. Protocol 10
-requires reinstalling a shell from an older protocol. The shell serializes
-activations, retires the old reaction authority and separately drains its kept
-writer before opening new kept reads. The public kept-file store supplies the
-retry query through `KeptStore`. Reactions add no simulator command or authoring
-member: the simulator mounts committed, and a page reload starts fresh.
+The plugin's shell/worker protocol carries retirement requests, history and
+settlement replies, release receipts and receipt invalidation, plus commitment
+with history or an unavailable-history cause. Protocol 11 requires reinstalling
+a shell from an older protocol. The shell serializes activations and retires the
+old reaction authority, then waits for accepted work and covering saves until
+they settle or one second passes from the first retire request. The predecessor
+stops before releasing its files; the successor receives the receipt before its
+first kept read. Available reactions and ordinary successor input do not wait
+for kept-file access. The public kept-file store supplies the retry query
+through `KeptStore`. Reactions add no simulator command or authoring member:
+the simulator mounts committed, and a page reload starts fresh.
 
 ### Teaching and placement
 
@@ -900,9 +913,11 @@ their entry order as well as presses.
     if those contracts are pursued.
 
 The push contract uses item/time plus kept revisions, with the bounded recovery
-and named fresh fallbacks described in §4. The proposed retirement/save-drain
-timing and writes from already-dispatched bodies would compose with that
-comparison; they are not additional open questions about the reaction API.
+and named fresh fallbacks described in §4. The built retirement drain allows
+already-dispatched bodies and their covering saves to settle before file
+release, within the shared one-second deadline. The release receipt then binds
+loaded kept values to saved revisions; these are part of the hand-over rather
+than additional open questions about the reaction API.
 
 ## Limits
 

@@ -7,9 +7,9 @@
  *   `~/.local/state/liquideck/<profile name>/<name>.json`, holding the data
  *   and only the data; what survives a restart, a replug, a push and a
  *   reinstall; a renamed profile starts fresh and leaves the old folder on
- *   disk; the push hand-over, in which the predecessor's writes after
- *   commitment are dropped and logged and the successor shows what the
- *   predecessor last kept.
+ *   disk; the push hand-over, in which accepted work and covering saves
+ *   retain file access until drained or stopped, and what a fresh shell
+ *   can load when restart interrupts that hand-over.
  * - §6: data outside the shape starts from `initial`, is logged, and is set
  *   aside as `<name>.set-aside.json` at the first write.
  *
@@ -17,16 +17,18 @@
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { packDeck } from "../../src/pack/pack-deck.js";
 import type { ProfileKey } from "../../src/live/live-folder.js";
 import { pushDeck } from "../../src/live/push.js";
 import { startShell } from "../../src/live/shell.js";
 import { useTemporaryHome } from "../temporary-home.js";
+import { freezeRetirement } from "./retirement-clock.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
@@ -34,7 +36,7 @@ useTemporaryHome();
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
 const ts = String.raw;
 
@@ -226,6 +228,31 @@ async function text(path: string): Promise<string | undefined> {
   return existsSync(path) ? readFile(path, "utf8") : undefined;
 }
 
+/**
+ * Leave one real worker alive while its native join remains unconfirmed.
+ * Other workers terminate normally. Cleanup joins the actual thread once
+ * the caller has opened any file gate, and all callers share that result.
+ */
+function delayTermination(worker: Worker) {
+  const joined = Promise.withResolvers<number>();
+  const started = Promise.withResolvers<undefined>();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The saved native method is called with its actual worker receiver.
+  const terminate = Worker.prototype.terminate;
+  vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    if (this !== worker) return terminate.call(this);
+    started.resolve(undefined);
+    return joined.promise;
+  });
+  let finished: Promise<void> | undefined;
+  return {
+    started: started.promise,
+    finish(): Promise<void> {
+      finished ??= terminate.call(worker).then(code => { joined.resolve(code); });
+      return finished;
+    },
+  };
+}
+
 it("keeps the data, and only the data, as JSON in ~/.local/state/liquideck/<profile name>/<name>.json, written at the press", async () => {
   const p = await keptProject();
   const running = await install(p);
@@ -328,25 +355,23 @@ it("drops and logs a write a run left behind after it worked, and the deck keeps
   expect(running.logs.filter((line) => line.includes("exited") || line.includes("Unhandled") || line.includes("failed"))).toEqual([]);
 }, 30_000);
 
-it("hands kept data over at a push: a write in the predecessor after commitment is dropped and logged, and the successor shows the predecessor's last kept value", async () => {
+it("keeps an ordinary snooze written by an accepted run during retirement before the successor loads", async () => {
   const p = await keptProject();
   const running = await install(p);
   await shows(running.app, "count 0");
-  // The predecessor's run writes 100 and stays open, waiting to write 200.
+  // The two numbers model the prior and snoozed moment without a due source.
+  // The accepted run writes 100 and stays open, waiting to write 200.
   running.app.tap({ row: 0, column: 1 });
   await shows(running.app, "count 100");
   await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}'); });
+  freezeRetirement();
   await writeFile(p.deckModule, deckSource("pushed", p.release));
   expect((await pushDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName: "kept-deck", timeoutMs: 10_000 })).code).toBe(0);
-  // The successor loads only once it holds the kept data, which is after the
-  // predecessor has let go of it.
-  await shows(running.app, "pushed 100");
-  // The retired predecessor's run still settles during retirement.
-  // Its later kept write is refused because ownership has moved.
+  await shows(running.app, "pushed loading");
   await writeFile(p.release, "");
-  await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: another build of the deck holds its kept data now"); });
-  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":100}');
-  expect(image(running.app, 0)).toContain(">pushed 100<");
+  await shows(running.app, "pushed 200");
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":200}');
+  expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
 }, 30_000);
 
 it("hands over a save under way at the push: the successor loads it once it is kept, and no temporary file is left", async () => {
@@ -631,3 +656,199 @@ it.each<[string, HomeFor, string]>([
   expect(await readdir(target)).toEqual([]);
   expect(existsSync(join(p.state, "kept-deck"))).toBe(false);
 }, 30_000);
+
+
+it("keeps core-coalesced saves behind a zero-run push while independent successor input proceeds", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("count", p.release, { holdSavesUntil: saved }));
+  const running = await install(p);
+  await shows(running.app, "count 0");
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 0 });
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "count 3");
+  freezeRetirement();
+  const successor = deckSource("pushed", p.release)
+    .replace('leaveBehind: action((_: undefined, { write }) => {', 'leaveBehind: action((_: undefined, { write }) => { console.info("ORDINARY_INPUT");');
+  await writeFile(p.deckModule, successor);
+  expect((await push(p)).code).toBe(0);
+  await shows(running.app, "pushed loading");
+  running.app.tap({ row: 0, column: 4 });
+  await until(() => { expect(running.logs).toContain("[info] ORDINARY_INPUT"); });
+  expect(image(running.app, 0)).toContain(">pushed loading<");
+  await writeFile(saved, "");
+  await shows(running.app, "pushed 3");
+  expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":3}');
+  expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
+}, 30_000);
+
+
+it("forwards unknown profile evidence across pushes until a late old save finally releases", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  running.app.tap({ row: 0, column: 0 });
+  await shows(running.app, "old 1");
+  await until(async () => { expect((await readdir(join(p.state, "kept-deck"))).some(name => name.endsWith(".tmp"))).toBe(true); });
+  // Preserve a genuinely live old writer, including its issued rename. The
+  // native result remains owned even after the host's bounded join expires.
+  const nativeJoin = Promise.withResolvers<number>();
+  const terminating = Promise.withResolvers<undefined>();
+  const holdIndex = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "hold");
+  const oldWorker = messages.mock.contexts[holdIndex];
+  expect(oldWorker).toBeDefined();
+  messages.mockClear();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the saved native method with its actual worker receiver during cleanup.
+  const terminate = Worker.prototype.terminate;
+  vi.spyOn(Worker.prototype, "terminate").mockImplementation(function(this: Worker) {
+    if (this !== oldWorker) return terminate.call(this);
+    terminating.resolve(undefined); return nativeJoin.promise;
+  });
+  try {
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release));
+    expect((await push(p)).code).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await terminating.promise;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 1");
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 2");
+    await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":2}'); });
+    // The second push follows the failed bounded native join, while the
+    // original result and live writer are still owned by the shell.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await writeFile(p.deckModule, deckSource("again", p.release));
+    expect((await push(p)).code).toBe(0);
+    await shows(running.app, "again 2");
+    const holds = messages.mock.calls.map(([message]: readonly [unknown, ...unknown[]]) => message)
+      .filter((message): message is { readonly type: string; readonly confirmed: boolean; readonly receipt: unknown } => typeof message === "object" && message !== null && "type" in message && message.type === "hold" && "confirmed" in message && "receipt" in message);
+    expect(holds).toHaveLength(2);
+    expect(holds.every(message => !message.confirmed && message.receipt === "unknown")).toBe(true);
+    expect(running.logs).toContain("kept data: previous worker did not confirm release; handing over with unconfirmed saves");
+    // A late rename can still replace newer data. Confirmation does not resave
+    // held memory or issue a false receipt for the overwritten successor save.
+    await writeFile(saved, "");
+    await until(async () => { expect(await text(join(p.state, "kept-deck/count.json"))).toBe('{"n":1}'); });
+    await until(() => { expect(messages.mock.calls.some(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "invalidateKeptReceipt")).toBe(true); });
+    expect(image(running.app, 0)).toContain(">again 2<");
+    if (oldWorker !== undefined) nativeJoin.resolve(await terminate.call(oldWorker));
+    vi.restoreAllMocks(); vi.useRealTimers();
+    await running.shell.stop();
+    const restarted = await start(p, running.stageDir, running.deck);
+    await shows(restarted.app, "again 1");
+  } finally {
+    await writeFile(saved, "");
+    if (oldWorker !== undefined) nativeJoin.resolve(await terminate.call(oldWorker));
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);
+
+it("starts a fresh shell without the old ownership record after an unconfirmed shutdown", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  const firstHold = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "hold");
+  const oldWorker = messages.mock.contexts[firstHold];
+  if (!(oldWorker instanceof Worker)) throw new Error("The first build must hold the files before accepting a save.");
+  const nativeJoin = delayTermination(oldWorker);
+  const folder = join(p.state, "kept-deck");
+  const file = join(folder, "count.json");
+  try {
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "old 1");
+    await until(async () => { expect((await readdir(folder)).filter(name => name.endsWith(".tmp"))).toHaveLength(1); });
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release));
+    expect((await push(p)).code).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await nativeJoin.started;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    running.app.tap({ row: 0, column: 0 });
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 2");
+    await until(async () => { expect(await text(file)).toBe('{"n":2}'); });
+    expect(messages.mock.calls.map(([message]: readonly [unknown, ...unknown[]]) => message)).toContainEqual({ type: "hold", receipt: "unknown", inherited: true, confirmed: false });
+    expect(running.logs).toContain("kept data: previous worker did not confirm release; handing over with unconfirmed saves");
+    // Expire the first join, then the shutdown retry, keeping the same old
+    // worker and its genuine pending rename alive across the new shell.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await until(() => { expect(running.logs.some(line => line.includes("Failed to retire a retired deck worker:") && line.includes("did not terminate within 10 seconds"))).toBe(true); });
+    const joinTimers = () => vi.mocked(setTimeout).mock.calls.filter(([, ms]) => ms === 10_000).length;
+    const beforeShutdown = joinTimers();
+    const stopped = expect(running.shell.stop()).rejects.toThrow("Shell shutdown could not reclaim every owned worker.");
+    // Shutdown first joins pending filesystem lifecycle work. Do not move its
+    // native-join clock until that work has actually registered the retry.
+    await until(() => { expect(joinTimers()).toBeGreaterThan(beforeShutdown); });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await stopped;
+    expect((await readdir(folder)).filter(name => name.endsWith(".tmp"))).toHaveLength(1);
+    messages.mockClear();
+    const restarted = await start(p, running.stageDir, running.deck);
+    await shows(restarted.app, "pushed 2");
+    // The new shell has neither inherited history nor an uncertainty record.
+    // It authorizes the first holder's sweep even with the old join outstanding.
+    expect(messages.mock.calls.map(([message]: readonly [unknown, ...unknown[]]) => message)).toContainEqual({ type: "hold", receipt: "unknown", inherited: false, confirmed: true });
+    expect(await readdir(folder)).toEqual(["count.json"]);
+    expect(restarted.logs.filter(line => line.includes("unconfirmed saves"))).toEqual([]);
+    await writeFile(saved, "");
+    await until(() => { expect(running.logs.some(line => line.includes("count: could not be kept:") && line.includes("ENOENT"))).toBe(true); });
+    expect(await text(file)).toBe('{"n":2}');
+    expect(image(restarted.app, 0)).toContain(">pushed 2<");
+  } finally {
+    await writeFile(saved, "");
+    await nativeJoin.finish();
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);
+
+it("restarts during the retirement drain with only the issued save, refusing the core-queued save", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  const firstHold = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => typeof message === "object" && message !== null && "type" in message && message.type === "hold");
+  const oldWorker = messages.mock.contexts[firstHold];
+  if (!(oldWorker instanceof Worker)) throw new Error("The first build must hold the files before accepting a save.");
+  const nativeJoin = delayTermination(oldWorker);
+  const file = join(p.state, "kept-deck/count.json");
+  try {
+    for (let tap = 0; tap < 3; tap += 1) running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "old 3");
+    await until(async () => { expect((await readdir(join(p.state, "kept-deck"))).some(name => name.endsWith(".tmp"))).toBe(true); });
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release));
+    expect((await push(p)).code).toBe(0);
+    await shows(running.app, "pushed loading");
+    const stopped = running.shell.stop();
+    await nativeJoin.started;
+    await until(() => { expect(running.logs).toContain("[warn] count: could not be kept: the deck stopped before its queued save"); });
+    // Stop has refused the queued value 3. Permit the already-issued value 1
+    // to reach disk before native termination; shutdown adds no drain grace.
+    await writeFile(saved, "");
+    await until(async () => { expect(await text(file)).toBe('{"n":1}'); });
+    await nativeJoin.finish();
+    await stopped;
+    expect(running.logs).not.toContain("kept data: save drain reached the retirement deadline; some accepted changes may not have been saved");
+    vi.restoreAllMocks(); vi.useRealTimers();
+    const restarted = await start(p, running.stageDir, running.deck);
+    await shows(restarted.app, "pushed 1");
+    expect(await text(file)).toBe('{"n":1}');
+  } finally {
+    await writeFile(saved, "");
+    await nativeJoin.finish();
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);

@@ -179,42 +179,157 @@ overwrites it. See [question 4](#10-open-questions-for-the-product-lead).
 | Simulator page | Run by the page | In memory for the page's life ([question 3](#10-open-questions-for-the-product-lead)) |
 | Test deck | Recorded, never run | In memory for the test |
 
-**Push hand-over.** The shell mounts the new build while the old one is still
-attached, and commits only on the new build's "running" acknowledgement.
-Before that the new worker receives no input, so it never writes. The old
-worker may still write until it is detached. So kept data has one holder at a
-time, the attached generation:
+**Push hand-over.** The candidate mounts and replays without file access.
+Kept-dependent controls show loading; presses that change kept data wait,
+`expected`, until it loads. The shell commits the candidate's visible surface
+on its running acknowledgement and stops forwarding input to its predecessor.
+The predecessor's retirement reply freezes reaction history immediately;
+commitment, available reactions and ordinary successor input do not wait for
+kept files.
 
-1. The candidate reads what is kept when it mounts, so its replay draws real
-   data.
-2. At commitment, the shell detaches the predecessor, and from then on the
-   predecessor's writes are dropped and logged.
-3. The new holder reads the files again. Any value that changed since step 1
-   redraws its controls.
+The predecessor retains file access while its accepted presses, runs and
+covering saves settle. One second from the shell's first retire request covers
+history waiting, accepted queues, issued saves and saves still queued or
+coalesced in core. A zero open-run count alone cannot finish this drain. It
+finishes early when all accepted work and saves settle, including failures;
+a failed save is reported normally and is not automatically retried.
 
-**As built, the candidate waits instead of reading twice.** A build's kept
-data starts unheld, and its reads wait until the shell hands it the files at
-commitment, after the predecessor has finished the saves it had under way.
-So only one build ever reads or writes the files, and no second read is
-needed, but a push shows loading briefly: keys that read a kept source replay
-with no value, and a press that changes one waits, `expected`, until the data
-has loaded. The predecessor's one-second grace also waits for it to let go,
-so a save it had under way finishes before it is stopped. The grace stays the
-bound: a predecessor that cannot answer, or whose save outlasts the grace, is
-stopped when it ends, which cuts that save short and can leave its temporary
-file. One blocked in a synchronous call, which stopping cannot cut short, is
-handed over from at the shell's two-second bound, before its thread exits. The shell logs it, and the successor takes the files, removes any such
-temporary file before it reads, and loads the value kept before the save.
+The deadline diagnostic also covers unsettled accepted work and unanswered
+ordered reports, even when the last report had no save pending. An accepted run
+or queued press can still create its covering save before stop; an earlier
+save-free sample cannot certify quiescence.
 
-A refused candidate never held anything, so the running deck's kept data is
-untouched. This is the one part of the design that needs a shell change. It is
-also the one that goes wrong silently if skipped: a predecessor's last sun tick
-would be lost or overwritten.
+After draining, or at that same deadline, release stops core before refusing
+new storage writes and waiting for issued operations. No new queued save or
+body write starts during cleanup. A confirmed release supplies a separate
+source-bound receipt naming the revision and digest actually saved; it can
+identify an older file after a failed save. Reaction history is not that
+receipt. The successor receives the receipt before its first kept read. An
+untouched source forwards inherited evidence unchanged, even through an
+unread or failed-read intermediate build. File ownership alone supplies no
+revision evidence. The data files still contain only authored JSON.
 
-**Proposed retirement hand-over.** The [due-work
-design](due-work.md#hand-over-dependencies) proposes retaining predecessor file
-access through accepted work and a bounded covering-save drain before release.
-This is not built; the built hand-over above does not provide that drain.
+The existing cleanup bounds remain separate: 250 ms for stop, two seconds from
+an unanswered release request, and ten seconds for a native termination join.
+A failed predecessor uses the native join bound before hand-over. A timed-out
+join stays owned for later cleanup; it does not certify revocation or a saved
+revision. An unconfirmed release can let an old save overwrite successor data,
+so the shell logs that exposure and keeps the whole profile's provenance
+unknown across later pushes until release or termination is confirmed. Only
+confirmed revocation permits sweeping a cut-short save's temporary file; an
+unconfirmed writer's temporary files remain available to it.
+
+Late confirmation does not rewrite successor memory to disk. It invalidates
+save evidence that an old writer could have overwritten; a successful save
+after confirmation can establish trustworthy source evidence again. There is
+no automatic repair: an overwritten newer value stays lost on restart unless
+ordinary work saves it again. This choice avoids silently overwriting another
+accepted value with held memory. A narrower alternative would resave only a
+source whose saved evidence was invalidated and whose held revision is newer
+than its last observed file revision. In the isolated case where old E replaces
+successor F, that restores F and preserves a future end stored in F across a
+restart. The chosen rule leaves E on disk, so that end can be lost permanently
+if nothing saves F again.
+
+That guard still compares with the last observation, not necessarily the final
+file. Consider a source with `endsAt` and an independent `note`: the successor
+holds `{ endsAt: 40, note: 0 }`, while an already accepted predecessor body
+eventually saves `{ endsAt: 20, note: 7 }`. Resaving the successor's whole source
+recovers its end at 40 but discards the accepted annotation. The same replay
+could restore an obligation that a late predecessor result had marked consumed.
+Plain JSON files contain no revision or field ownership to decide that merge.
+Restricting repair to invalidated sources reduces its reach but cannot resolve
+which fields should win. The added save can fail too, and no replay can recover
+held memory already lost with the process before confirmation.
+
+The deciding difference is an announced loss versus a silent replacement.
+The narrower resave needs a merge contract that plain JSON cannot supply;
+without it, replay could silently replace another accepted value. In this E/F
+hand-over, no-resave loses at most F, the one owed value at stake. Late
+confirmation now names the affected source at warning level in the normal
+deck log:
+
+```text
+focus: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed
+```
+
+The user can inspect that source's saved value and redo the intended change.
+Confirmation still changes only evidence and emits the warning; it does not
+write held data back. This visible, recoverable loss is preferred to silently
+choosing a replacement without a merge contract. Within
+one shell, unconfirmed writers remain owned across pushes. A fresh shell loses
+that bookkeeping; it cannot prove that an older writer stopped merely by
+loading the file.
+
+A refused candidate never held the files, so it leaves the running deck's
+kept data alone. The holder and receipt agreement requires protocol 11 and a
+shell reinstall; changing the deck build cannot update an installed shell.
+
+**Retirement across lifetimes.** These cases concern the storage underlying
+an owed record, not execution of a due end. The restart tests use ordinary
+kept counts, actual temporary JSON files and real workers on the emulated app.
+Native termination is deliberately held to keep an issued rename observable;
+that does not establish that a real process restart leaves a writer alive.
+
+| Event                                  | Storage state                                                                                                 | Evidence                                                                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | Specified follow-up test below; not run. The ordinary replug test does not establish this combined case.                                           |
+| Restart while ownership is unconfirmed | A fresh shell has no prior uncertainty record or inherited receipt and permits sweeping old temporary saves.  | The conditional fresh-shell test below preserves a real old rename across failed shutdown; physical writer survival is unproven.                   |
+| Restart mid-drain                      | Explicit stop refuses core-queued saves. Issued saves may finish; restart loads only what reached disk.       | The controlled restart test below proves the issued save survives while the queued save is refused. Abrupt process loss is not covered.            |
+| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | Specified follow-up test below; not run. The settled take-back reinstall test does not establish unconfirmed ownership or physical writer fencing. |
+
+[Plugin kept-source tests](../../packages/plugin/test/live/kept-sources.test.ts)
+include `starts a fresh shell without the old ownership record after an
+unconfirmed shutdown`. Count starts at 0; old save 1 is held at rename. One
+second ends retirement, then the two-second release bound admits the successor
+with explicit unknown evidence. It loads 0 and saves 2. Both the first native
+join and the shutdown retry fail while the old temporary file remains live.
+A fresh shell shows `pushed 2` with a first-holder message that has no inherited
+receipt and permits sweeping that temporary file. Opening the old rename gate
+then fails with `ENOENT`; disk stays 2. Unknown provenance is not persisted
+across shell instances, and this sweep does not prove that the old writer died.
+
+The same file's `restarts during the retirement drain with only the issued
+save, refusing the core-queued save` starts with issued save 1 held at rename
+and count 3 core-queued. The pushed build shows loading while the one-second
+host budget is frozen at retirement. `shell.stop()` cancels that drain without
+spending another grace, stops core and logs the queued-save refusal. The test
+lets issued save 1 finish before joining the worker; restart shows `pushed 1`
+from disk, while 3 was refused. This is an explicit software stop: abrupt
+process loss before the issued save finishes promises no final save or log.
+Physical restart and reinstall callback order and completion of
+operating-system writes remain unobserved. If reinstall actually reclaims every
+old worker, the new shell loads stored JSON as a new local history and may sweep
+stranded temporary files. No durable fence records an unconfirmed join for it.
+
+**Specified follow-up test: replug with unconfirmed ownership — not run.**
+At `2026-11-15T10:00:00.000Z`, start with stored count 0. Hold the predecessor's
+issued save 1 at rename and keep its native join unconfirmed. After the
+one-second retirement and two-second release bounds, the successor loads 0
+with unknown provenance, accepts two increments and saves 2. At four seconds,
+replug the emulated app without replacing its shell or worker. Expect the
+same `pushed 2` picture, no action or save caused by replug, unchanged unknown
+provenance and the old temporary save still present. Replug alone must not
+emit the late-confirmation warning. Then permit the old rename and confirm
+release: disk becomes 1 while the picture remains `pushed 2`, and a normal
+warning names `count` and says the held data was not resaved. This case is
+tracked separately; it is a specification, not execution evidence.
+
+**Specified follow-up test: reinstall with unconfirmed ownership — not run.**
+At `2026-11-15T10:00:00.000Z`, use the same stored count 0, old rename of 1 and
+unconfirmed native join; the successor has saved 2 after the bounded hand-over.
+At four seconds, begin shell shutdown while that join remains unconfirmed.
+Let its bounded retry fail, then remove the installed bundle, pack a build
+labelled `reinstalled` under the same profile and temporary home and start a
+fresh shell. Expect
+`reinstalled 2` from the stored JSON, no inherited uncertainty or pending
+invalidation, and no action or repair save caused by reinstall. In the emulated
+case that deliberately keeps the old worker alive, the new first holder's
+sweep removes its temporary save; opening the old rename gate then logs
+`count: could not be kept:` with `ENOENT` and leaves disk at 2. The real app's
+reinstall callbacks and whether that old operating-system write survives are
+still unproven. This separately tracked specification has not been run and
+does not claim safe physical writer fencing.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -1028,14 +1143,22 @@ No new member. The changed meanings:
 
 ### `@liquideck/plugin` and `@liquideck/stream-deck-app`
 
-No public API. The worker passes `kept: keptFiles(profileName)`, an internal
-`KeptStore` over the folder above, to `liveWorld`. The shell carries the
-holder hand-over (§3) through the worker protocol, which is internal.
-`PROTOCOL` goes up, because an older shell cannot hand over kept data, so an
-installed shell must be reinstalled.
+The plugin adds no public API. `HostedDeck` in stream-deck-app relays core's
+named `RetirementReport`, with its sampled `KeptReceipt`, and the
+`receiveKeptReceipt` and `invalidateKeptReceipt` operations for hosts. The worker
+passes `kept: keptFiles(profileName)`, an internal `KeptStore` over the folder
+above, to `liveWorld`. The shell carries the holder hand-over (§3) through the
+worker protocol, which is internal.
+Protocol 11 requires reinstalling the shell: an older shell cannot wait for
+core-queued covering saves or forward the saved-revision receipts.
 
-The [due-work hand-over proposal](due-work.md#hand-over-dependencies) describes
-further retirement and saved-revision responsibilities.
+Protocol 11 adds ordered accepted-work/save-pending reports to `openRuns`,
+the required `receipt` field on `released`, and required `receipt`, `inherited`
+and `confirmed` fields on `hold` before reads proceed. Late writer confirmation invalidates earlier file evidence through
+`invalidateKeptReceipt`. Receipt delivery uses explicit `"unknown"` for
+unconfirmed provenance. Invalidation also covers a receipt delivered later,
+without changing held data or dispatching a repair save. The [hand-over contract](due-work.md#hand-over-dependencies)
+separates these storage receipts from retirement's reaction frontier.
 
 ### Elsewhere, when it lands
 
@@ -1129,6 +1252,20 @@ clarifications. The owed-work question remains a separate proposal.
   kept files. They do not establish the physical device and app observations
   still owed there. Those observations concern §3's lifecycle claims; the
   field comparison itself is runtime logic.
-- **Proposed retirement drain.** The [due-work hand-over
-  design](due-work.md#hand-over-dependencies) still needs implementation and
-  emulated proof of covering-save drain and retirement-time file release.
+- **Retirement drain.** The [due-work hand-over
+  design](due-work.md#hand-over-dependencies) is built: the predecessor retains
+  file access until accepted work and covering saves settle or one second passes
+  from the first retire request, then stops before releasing the files. Core's
+  `kept-retirement.test.ts` and the plugin's `kept-sources.test.ts`,
+  `kept-provenance.test.ts` and `retirement.test.ts` prove queued and coalesced
+  saves, source-bound receipts and bounded release under emulation. They do not
+  establish physical app or operating-system release and overwrite timing.
+  The device observation that would settle those claims is a push over actual
+  kept files with a worker deliberately blocked during a save: timestamp the
+  retire request, stop acknowledgement, release reply and native join, inspect
+  the file and its temporary save at the 250 ms, two-second and ten-second
+  bounds, then unblock it and check for a later rename or overwrite. Repeat
+  with a loaded host to observe the one-second drain. These are proposed
+  observations, not runs or authorization to use the device. No later slice
+  relies on these unobserved physical bounds; software uses the timers to
+  bound waiting, not to prove that an old write stopped.

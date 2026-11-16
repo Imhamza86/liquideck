@@ -73,4 +73,4 @@ export { STREAM_DECK_PLUS_XL, deviceFacts, type DeviceFacts, type DeviceType } f
 export { MissingSecretError, type SecretStore } from "./secret-store.js";
 export * from "./draw/index.js";
 
-export { type ReactionHistory, type ReactionHistoryUnavailableCause } from "./reaction-history.js";
+export { type RetirementReport, type KeptReceipt, type ReactionHistory, type ReactionHistoryUnavailableCause } from "./reaction-history.js";

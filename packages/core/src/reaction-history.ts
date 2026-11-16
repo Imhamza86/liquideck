@@ -16,6 +16,73 @@ export interface ReactionHistory {
   readonly [historyBrand]: never;
 }
 
+/** The private key separates storage receipts from reaction comparison history. */
+declare const keptReceiptBrand: unique symbol;
+
+/**
+ * Storage evidence scoped to one profile, with no kept values. The host obtains
+ * it from the predecessor's {@link RetirementReport.receipt} and forwards it
+ * unchanged to the successor's {@link MountedDeck.receiveKeptReceipt} in the
+ * same profile. Structured cloning preserves the token across workers; it is
+ * not author-maintained data or a persistence format.
+ *
+ * A host may rely on it only when sampled after the predecessor stopped and its
+ * issued storage operations settled under confirmed release. A sample taken
+ * while work can still write is not a release receipt. Unconfirmed ownership
+ * requires explicit `"unknown"` delivery instead.
+ *
+ * To bind a loaded value to the receipt's saved revision, the successor must
+ * successfully validate the kept load, match the source's storage name and
+ * match the digest of its JSON storage form to the receipt's digest (or match
+ * the absent-file identity). The source's receipt must name a saved revision,
+ * remain valid and have no save pending. Refused or reset loads cannot bind.
+ * This establishes which kept revision was loaded, not whether an action's
+ * work in the world succeeded.
+ *
+ * @public
+ */
+export interface KeptReceipt {
+  /** Runtime-owned evidence, never authored or persisted in the data file. */
+  readonly [keptReceiptBrand]: never;
+}
+
+/**
+ * One ordered sample a host reads to decide when to stop a retiring deck and
+ * release its kept files. The host shares one second (1000 ms) from its first
+ * call to {@link MountedDeck.retire} between history waiting and this drain.
+ * Zero open runs alone does not mean settled: queued presses, held writes and
+ * saves count too. See {@link RetirementReport.pending} and
+ * {@link RetirementReport.saving} for the settlement conditions.
+ *
+ * A settled failure is no promise of durability.
+ *
+ * @public
+ */
+export interface RetirementReport {
+  /**
+   * Whether an admitted press, held write, unsettled action execution or covering
+   * save remains. Includes {@link RetirementReport.saving}: a pending save always
+   * makes this true. After retirement and once the host stops forwarding input,
+   * false means accepted work and saves have settled, so the host may stop the
+   * deck and release its files. Settlement includes failure; it does not promise
+   * that every held value was saved.
+   */
+  readonly pending: boolean;
+  /**
+   * Whether an issued or core-queued save may still replace a file. True implies
+   * {@link RetirementReport.pending}; false alone does not mean accepted work has
+   * settled, since a pending press or action may still produce a save. Both false
+   * means the retirement drain is settled under `pending`'s input boundary.
+   */
+  readonly saving: boolean;
+  /**
+   * Sampled storage evidence. Take a fresh sample after stop and confirmed store
+   * release, with issued operations settled, before forwarding it to a successor.
+   * Earlier samples cannot be promoted into receipts merely by waiting.
+   */
+  readonly receipt: KeptReceipt;
+}
+
 /**
  * Why expected history was unavailable. `failed` means the predecessor
  * failed before answering {@link MountedDeck.retire}; `timeout` means the host
@@ -48,7 +115,8 @@ export interface KeptRevision {
  * Source persistence evidence at retirement, independently of an earlier
  * reaction reading. A fulfilled save names the revision actually serialized,
  * even if memory advanced while it was pending. Pending saves leave the final
- * file revision unproven. This report neither drains saves nor transfers files.
+ * file revision unproven. Retirement samples this report immediately; the host
+ * drains accepted work and obtains a separate storage receipt at release.
  * Source names are scoped by the host's profile/storage namespace.
  * A build that has not successfully loaded or written a source forwards its
  * inherited report intact, including sources it never read. Without inherited
@@ -65,6 +133,8 @@ export interface KeptRevisionReport {
   readonly saved: KeptRevision | undefined;
   /** An outstanding save can still replace the confirmed saved revision; inherited with the rest of an untouched report. */
   readonly saving: boolean;
+  /** Identity of the serialized saved data, present only in a storage receipt. */
+  readonly digest?: string | undefined;
 }
 
 /**
@@ -154,4 +224,21 @@ export function snapshotOf(history: ReactionHistory): ReactionSnapshot {
   const snapshot = decodeHistory(history);
   if (snapshot === undefined) throw new TypeError("Unrecognised reaction history.");
   return snapshot;
+}
+
+
+/** Put source-bound storage evidence in its own cloneable envelope. @internal */
+export function keptReceiptOf(reports: readonly KeptRevisionReport[]): KeptReceipt {
+  return { version: 1, kept: reports } as unknown as KeptReceipt;
+}
+
+/** Recognize a storage receipt without accepting reaction history as file evidence. @internal */
+export function decodeKeptReceipt(receipt: unknown): readonly KeptRevisionReport[] | undefined {
+  try {
+    if (!record(receipt) || receipt["version"] !== 1 || !Array.isArray(receipt["kept"])) return undefined;
+    const reports: unknown[] = receipt["kept"];
+    if (!reports.every(part => record(part) && typeof part["name"] === "string" && revision(part["held"]) && revision(part["saved"])
+      && typeof part["saving"] === "boolean" && (part["digest"] === undefined || (typeof part["digest"] === "string" && /^[a-f0-9]{64}$/u.test(part["digest"]))))) return undefined;
+    return reports as readonly KeptRevisionReport[];
+  } catch { return undefined; }
 }

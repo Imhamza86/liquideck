@@ -217,6 +217,9 @@ describe("the expected change is the write (§4)", () => {
     await flush();
     running.perform(resetFocus());
     running.perform(startFocus({ endsAt: ENDS }));
+    // Stop no longer dispatches queued saves. Establish the saved expected
+    // change first so this case isolates post-stop take-back behavior.
+    await flush();
     running.stop();
     recording.runs[1]?.fail("stopped");
     await flush();

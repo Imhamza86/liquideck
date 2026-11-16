@@ -14,12 +14,12 @@ import type { DeckDescription } from "@liquideck/core";
 /** The shell/worker contract, including installed slot settings. Changing it requires a shell reinstall.
  * Installed appearances must carry their generated profile key as well as a
  * physical page index. Earlier fixed shells cannot learn this validation, fresh
- * open-run reports, bounded retirement or the hand-over of kept data between
+ * accepted-work/save drain reports, release receipts or kept-file hand-over between
  * a push's two builds, or commitment of an uncommitted deck, merely by replacing deck code.
  *
  * @internal
  */
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
 /** Recovery for a retained generated profile; an update install cannot establish replacement.
  *
