@@ -139,6 +139,10 @@ export interface MountOptions {
    * - kept data that no longer fits its kept source's shape, which the deck
    *   resets:
    *   `<kept source>: what was kept does not fit its shape (<violations>); starting from its initial value`;
+   * - each kept source this deck holds, when the host confirms that an
+   *   unconfirmed predecessor has released its files
+   *   ({@link MountedDeck.invalidateKeptReceipt}):
+   *   `<kept source>: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed`;
    * - an action not performed, whether a press, `perform`, what a run
    *   resolves to or a follow-on fired it, because its change targets kept
    *   data that could not be read, or its change to kept data throws or falls outside
@@ -436,9 +440,10 @@ export interface MountedDeck {
   /**
    * The host calls this once a predecessor whose file ownership was unconfirmed
    * is confirmed released or terminated. That predecessor may have overwritten
-   * this deck's saves before confirmation. Sources without a successful save by
-   * this deck after this call report no saved revision in
-   * {@link RetirementReport.receipt}.
+   * this deck's saves before confirmation. A warning names each locally known
+   * kept source so its saved value can be checked and the change redone if
+   * needed. Sources without a successful save by this deck after this call
+   * report no saved revision in {@link RetirementReport.receipt}.
    *
    * The host may call this before any predecessor receipt arrives; saved evidence
    * in later deliveries is invalidated too. Held values stay unchanged and no
@@ -1851,7 +1856,7 @@ class Running {
     for (const state of this.sourceStates.values()) this.bindKept(state);
   }
 
-  /** Confirmation changes evidence, never held data; future receipt delivery cannot undo it. */
+  /** Confirmation warns per source and changes evidence, never held data; future receipt delivery cannot undo it. */
   private invalidateKeptReceipt(): void {
     if (this.stopped) return;
     this.storageInvalidated = true;
@@ -1865,6 +1870,7 @@ class Running {
       hold.saved = undefined;
       hold.savedDigest = undefined;
       this.bindKept(state);
+      this.log(`${state.source.name}: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed`);
     }
   }
 

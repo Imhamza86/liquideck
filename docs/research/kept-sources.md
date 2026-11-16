@@ -242,12 +242,21 @@ Restricting repair to invalidated sources reduces its reach but cannot resolve
 which fields should win. The added save can fail too, and no replay can recover
 held memory already lost with the process before confirmation.
 
-Neither alternative preserves every accepted value. No overwrite frequency is
-established here, so rarity is not the deciding argument. The chosen boundary
-is that confirmation changes evidence, while only admitted deck work writes
-data. It accepts the lost-F end rather than silently replacing another accepted
-value or reviving consumed work through a storage-lifecycle notification.
-Changing that rule would require an explicit merge or replay contract. Within
+The deciding difference is an announced loss versus a silent replacement.
+The narrower resave needs a merge contract that plain JSON cannot supply;
+without it, replay could silently replace another accepted value. In this E/F
+hand-over, no-resave loses at most F, the one owed value at stake. Late
+confirmation now names the affected source at warning level in the normal
+deck log:
+
+```text
+focus: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed
+```
+
+The user can inspect that source's saved value and redo the intended change.
+Confirmation still changes only evidence and emits the warning; it does not
+write held data back. This visible, recoverable loss is preferred to silently
+choosing a replacement without a merge contract. Within
 one shell, unconfirmed writers remain owned across pushes. A fresh shell loses
 that bookkeeping; it cannot prove that an older writer stopped merely by
 loading the file.
@@ -262,12 +271,12 @@ kept counts, actual temporary JSON files and real workers on the emulated app.
 Native termination is deliberately held to keep an issued rename observable;
 that does not establish that a real process restart leaves a writer alive.
 
-| Event                                  | Storage state                                                                                                 | Evidence                                                                                                                                                                                                |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | Existing worker/slot path; the ordinary replug test proves no reload without uncertainty. No combined test is claimed.                                                                                  |
-| Restart while ownership is unconfirmed | A fresh shell has no prior uncertainty record or inherited receipt and permits sweeping old temporary saves.  | The conditional fresh-shell test below preserves a real old rename across failed shutdown; physical writer survival is unproven.                                                                        |
-| Restart mid-drain                      | Explicit stop refuses core-queued saves. Issued saves may finish; restart loads only what reached disk.       | The controlled restart test below proves the issued save survives while the queued save is refused. Abrupt process loss is not covered.                                                                 |
-| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | The existing take-back reinstall test below covers a settled failure. With an unconfirmed native join, safe sweeping and absence of later old writes remain unproven; no new reinstall test is claimed. |
+| Event                                  | Storage state                                                                                                 | Evidence                                                                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | Specified follow-up test below; not run. The ordinary replug test does not establish this combined case.                                           |
+| Restart while ownership is unconfirmed | A fresh shell has no prior uncertainty record or inherited receipt and permits sweeping old temporary saves.  | The conditional fresh-shell test below preserves a real old rename across failed shutdown; physical writer survival is unproven.                   |
+| Restart mid-drain                      | Explicit stop refuses core-queued saves. Issued saves may finish; restart loads only what reached disk.       | The controlled restart test below proves the issued save survives while the queued save is refused. Abrupt process loss is not covered.            |
+| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | Specified follow-up test below; not run. The settled take-back reinstall test does not establish unconfirmed ownership or physical writer fencing. |
 
 [Plugin kept-source tests](../../packages/plugin/test/live/kept-sources.test.ts)
 include `starts a fresh shell without the old ownership record after an
@@ -292,6 +301,35 @@ Physical restart and reinstall callback order and completion of
 operating-system writes remain unobserved. If reinstall actually reclaims every
 old worker, the new shell loads stored JSON as a new local history and may sweep
 stranded temporary files. No durable fence records an unconfirmed join for it.
+
+**Specified follow-up test: replug with unconfirmed ownership — not run.**
+At `2026-11-15T10:00:00.000Z`, start with stored count 0. Hold the predecessor's
+issued save 1 at rename and keep its native join unconfirmed. After the
+one-second retirement and two-second release bounds, the successor loads 0
+with unknown provenance, accepts two increments and saves 2. At four seconds,
+replug the emulated app without replacing its shell or worker. Expect the
+same `pushed 2` picture, no action or save caused by replug, unchanged unknown
+provenance and the old temporary save still present. Replug alone must not
+emit the late-confirmation warning. Then permit the old rename and confirm
+release: disk becomes 1 while the picture remains `pushed 2`, and a normal
+warning names `count` and says the held data was not resaved. This case is
+tracked separately; it is a specification, not execution evidence.
+
+**Specified follow-up test: reinstall with unconfirmed ownership — not run.**
+At `2026-11-15T10:00:00.000Z`, use the same stored count 0, old rename of 1 and
+unconfirmed native join; the successor has saved 2 after the bounded hand-over.
+At four seconds, begin shell shutdown while that join remains unconfirmed.
+Let its bounded retry fail, then remove the installed bundle, pack a build
+labelled `reinstalled` under the same profile and temporary home and start a
+fresh shell. Expect
+`reinstalled 2` from the stored JSON, no inherited uncertainty or pending
+invalidation, and no action or repair save caused by reinstall. In the emulated
+case that deliberately keeps the old worker alive, the new first holder's
+sweep removes its temporary save; opening the old rename gate then logs
+`count: could not be kept:` with `ENOENT` and leaves disk at 2. The real app's
+reinstall callbacks and whether that old operating-system write survives are
+still unproven. This separately tracked specification has not been run and
+does not claim safe physical writer fencing.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows

@@ -1395,13 +1395,16 @@ directions below are not additional settled recovery rules.
    this conflict within each source, introduces another fallible save and
    cannot recover held memory lost before confirmation.
 
-   Both choices can lose an accepted value. There is no measured overwrite
-   frequency on which to claim a lower expected loss. The deciding rule is
-   that storage confirmation changes evidence; admitted deck work, rather
-   than that notification, writes data. Keep stored JSON as the restart
-   boundary, accepting the lost-F end instead of silently replacing another
-   accepted value or reviving consumed work. A merge or replay policy would
-   need its own accepted contract; this comparison does not select one.
+   The deciding difference is visibility. A narrower replay still needs a
+   merge contract that plain JSON cannot express, so it could silently replace
+   another accepted value. In this E/F case, no-resave loses at most F, the one
+   owed value at stake. Late confirmation now emits a warning in the normal
+   deck log naming the source: it says a previous build may have overwritten
+   its saved data, that held data was not resaved, and to check the saved value
+   and redo the change if needed. The user can therefore recover the intended
+   change without an automatic whole-source replacement choosing for them.
+   Keep confirmation as an evidence change with that warning, and keep writes
+   as admitted deck work. No merge or automatic replay contract is introduced.
    The ordinary file-backed lifecycle tests cover old E
    replacing successor F, forwarding uncertainty, late confirmation, restart,
    and later successful/failed saves. No due call or repair gate is added.

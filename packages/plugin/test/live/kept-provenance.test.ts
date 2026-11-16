@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { action, defineActions, defineKeptSource, key, liveWorld, mountDeck, STREAM_DECK_PLUS_XL, at, defineDeck, page } from "@liquideck/core";
 import { afterEach, expect, it, vi } from "vitest";
+import { deckLog, routeConsole } from "../../src/deck-console.js";
 import { keptFiles } from "../../src/live/kept-files.js";
 
 /** Gate the actual old rename; successor replacements and reads remain real filesystem operations. */
@@ -28,6 +29,33 @@ const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 
 async function ready(assertion: () => void | Promise<void>): Promise<void> {
   await expect.poll(async () => { await assertion(); return true; }).toBe(true);
 }
+
+it("warns with the source name when late release invalidates a potentially overwritten save", async () => {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const { log, write } = deckLog(logger);
+  const restore = routeConsole(console, write);
+  const saves: string[] = [];
+  const running = mountDeck(deck, { at: new Date(0), log, world: liveWorld({ kept: {
+    read: () => Promise.resolve('{"endsAt":10}'),
+    write: (_name, text) => { saves.push(text); return Promise.resolve(); },
+  } }) });
+  try {
+    running.receiveKeptReceipt("unknown");
+    await ready(() => { expect(running.read(focus).value).toEqual({ endsAt: 10 }); });
+    running.perform(snooze(40));
+    await ready(() => { expect(running.retirement.pending).toBe(false); });
+    expect(logger.warn).not.toHaveBeenCalled();
+    // Confirmation cannot certify that this successful save survived the old
+    // writer. Its warning must reach the normal deck logger, not only debug.
+    running.invalidateKeptReceipt();
+    expect(logger.warn).toHaveBeenCalledWith("focus: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed");
+    expect(running.read(focus).value).toEqual({ endsAt: 40 });
+    expect(saves).toEqual(['{"endsAt":40}']);
+  } finally {
+    running.stop();
+    restore();
+  }
+});
 
 it.each(["works", "fails"] as const)("does not invent repair after an old save overwrites a newer snooze; the later save %s", async outcome => {
   const root = await mkdtemp(join(tmpdir(), "kept-provenance-"));
