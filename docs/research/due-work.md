@@ -1186,16 +1186,16 @@ The cost is moving the obligation away from the source's shape and
 that authors must share or repeat. The two-member recommendation keeps a
 source's scheduling meaning beside its data definition and lets each deck list
 that source directly. It pays for that locality with two edits and a possible
-use-time refusal. The single-registration shape is a live API alternative;
-C1's API review must accept that cost or replace the recommendation, rather
-than treating the naming table as the whole API decision.
+use-time refusal. The single-registration shape remains an API alternative.
+C1 adopted and implements the two-member recommendation with that cost,
+including the surface beyond the naming table.
 
 Due work relies on the [hand-over dependencies](#hand-over-dependencies),
 which land independently of due API acceptance. C1 uses those existing boundaries
 without adding a due-only host readiness permit or transferring due-attempt
 history.
 
-The due API acceptance must cover:
+The due API covers:
 
 - due descriptions, pure reevaluation, source/moment identity and terminal/no-op
   attempt memory. An explicit DueWork-or-undefined return can break an inference
@@ -1221,8 +1221,8 @@ The due API acceptance must cover:
 ## 9. Implementation slices
 
 Each row describes a slice with a public behavioural counterexample and its
-stated acceptance. C1 uses the API accepted by its 2026-11-16 review; later
-contracts still need their stated acceptance before implementation. Every row
+stated acceptance. C1 uses the API it adopted and implements; later contracts
+still need their stated acceptance before implementation. Every row
 ships matching TSDoc, package changeset where needed, relevant examples and
 teaching; later teaching work is integration coverage, not permission to leave
 an intermediate contract undocumented. No hidden execution trigger is needed.
@@ -1231,7 +1231,7 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | A. Contain settlement reporting           | Throwing logger/fallback cannot strand a kept load/save, queued press or independent source. Existing public mounted-deck tests demonstrate failure before and progress after. Useful without due work.                                                                                                                                                                                                                                                                                                                                                                                                                | Diagnostic containment acceptance                                                       |
 | B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on #301's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; #369 decision; #301 counter/report/detach request; kept persistence/#347; no due API |
-| C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission, cancel never-begun pieces and refuse body writes. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                                       | B; #301; due API/admission and discovery acceptance                                     |
+| C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission, cancel never-begun pieces and refuse body writes. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                                       | B; #301; due API/admission and discovery (adopted by C1)                                |
 | C2. Permit non-blocking due writes        | Replace C1's explicit refusal with separate cancellable requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                           | C1; due-write ordering acceptance                                                       |
 | C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection. Tests pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection and past-next recurrence/restart. This delivers the full scope policy in §4; until then C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input.                                                                                                           | C2; net-scope and conflict-policy acceptance                                            |
 | D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, failed/deadline saves, dropped required continuations, serialized successive pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                 | C3; C1/C2 host controls; interruption-policy acceptance                                 |
@@ -1499,10 +1499,11 @@ reopen those contracts.
    the C3-owned question above before accepting this limit. C3–E wait on it.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
-C1/C2 and the D/E integration evidence. C1's 2026-11-16 API review accepted
-the source-local `due(data)` / `DueWork` and `dueSources` discovery and admission
-surface in §8. That review does not settle the later body-write and complete
-external-change contracts; their acceptance remains with the owning slices.
+C1/C2 and the D/E integration evidence. C1 adopted and implements the
+source-local `due(data)` / `DueWork`, `dueSources`, and
+`assertDueSourceRegistration` discovery and admission surface in §8. This does
+not settle the later body-write and complete external-change contracts; their
+acceptance remains with the owning slices.
 
 Limits that remain:
 
