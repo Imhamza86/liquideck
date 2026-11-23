@@ -467,16 +467,16 @@ export interface MountedDeck {
    * Already requested ordinary runs, their returned effects and `whenWorked`
    * follow-ons, and admitted presses keep settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
-   * once {@link MountedDeck.retirement} reports no pending work or the host's
-   * shared retirement/drain deadline passes. Zero `openRuns` alone excludes
+   * once {@link MountedDeck.retirement} reports no pending work or the
+   * retirement deadline stated there passes. Zero `openRuns` alone excludes
    * queued saves and is insufficient for file hand-over.
    * The usual refusal and failure logs still apply.
    *
    * The returned token continues reaction history through {@link MountedDeck.commit};
    * it freezes comparison history immediately. The host then drains accepted
-   * work and covering saves through {@link MountedDeck.retirement} within one
-   * deadline measured from this request. Stop fences new writes before storage
-   * release supplies a separate receipt for the next deck's kept reads.
+   * work and covering saves through {@link MountedDeck.retirement} within the
+   * retirement deadline, measured from this request. Stop fences new writes before storage
+   * release supplies a separate {@link KeptReceipt} for the next deck's kept reads.
    * Retirement is permanent. Repeated calls, including after stop, return the
    * same token, and commitment cannot resume this deck.
    *
@@ -484,17 +484,19 @@ export interface MountedDeck {
    */
   retire(): ReactionHistory;
   /**
-   * Each read takes a fresh settlement sample, ordered after the host's last
+   * Where this deck's retirement drain stands: a fresh {@link RetirementReport}
+   * at each read, saying whether accepted work and covering saves remain, with
+   * what the deck has saved so far. Each read is ordered after the host's last
    * forwarded input. Pending includes accepted queues, unsettled executions and
    * covering saves, including saves still coalesced in core. Save failure settles
    * the drain without promising persistence or retrying.
    *
-   * The host allows one second (1000 ms) from its first call to
-   * {@link MountedDeck.retire}, including history waiting and the save drain.
-   * It stops forwarding input, then stops this deck when the drain settles or
-   * that deadline passes, before releasing its files. Core does not enforce
-   * this deadline. Reading before `retire()` samples current work and saves;
-   * it does not retire the deck, freeze history or start a deadline.
+   * **The retirement deadline.** The host allows one second (1000 ms) from its
+   * first call to {@link MountedDeck.retire}, including history waiting and the
+   * save drain. It stops forwarding input, then stops this deck when the drain
+   * settles or that deadline passes, before releasing its files. Core does not
+   * enforce this deadline. Reading before `retire()` samples current work and
+   * saves; it does not retire the deck, freeze history or start a deadline.
    */
   readonly retirement: RetirementReport;
   /**

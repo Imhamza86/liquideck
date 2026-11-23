@@ -20,24 +20,54 @@ export interface ReactionHistory {
 declare const keptReceiptBrand: unique symbol;
 
 /**
- * Storage evidence scoped to one profile, with no kept values. The host obtains
- * it from the predecessor's {@link RetirementReport.receipt} and forwards it
- * unchanged to the successor's {@link MountedDeck.receiveKeptReceipt} in the
- * same profile. Structured cloning preserves the token across workers; it is
- * not author-maintained data or a persistence format.
+ * A retiring deck's record of what it last saved for each of its kept sources:
+ * the revision it held, the revision it saved and a digest of the saved file,
+ * never the kept values. A host carries it from one deck to the next deck of
+ * the same profile at a push, so the next deck knows which saved revision it
+ * loads. The token is opaque: the host never reads, builds or persists it.
  *
- * A host may rely on it only when sampled after the predecessor stopped and its
- * issued storage operations settled under confirmed release. A sample taken
- * while work can still write is not a release receipt. Unconfirmed ownership
- * requires explicit `"unknown"` delivery instead.
+ * The host's contract:
  *
- * To bind a loaded value to the receipt's saved revision, the successor must
- * successfully validate the kept load, match the source's storage name and
- * match the digest of its JSON storage form to the receipt's digest (or match
- * the absent-file identity). The source's receipt must name a saved revision,
- * remain valid and have no save pending. Refused or reset loads cannot bind.
- * This establishes which kept revision was loaded, not whether an action's
+ * - Take it from the predecessor's {@link RetirementReport.receipt} only after
+ *   {@link MountedDeck.stop}, once the predecessor's store has confirmed that
+ *   it released the files and its issued saves have settled. Only that sample
+ *   is a release receipt; one taken while the predecessor can still write is
+ *   not, and waiting does not make it one.
+ * - Deliver it unchanged to the successor's {@link MountedDeck.receiveKeptReceipt}
+ *   before the successor's first kept read, and only within the same profile.
+ *   Structured cloning preserves it across workers.
+ * - When release is unconfirmed, or no receipt arrived, deliver `"unknown"`
+ *   instead. A host that later confirms that release calls
+ *   {@link MountedDeck.invalidateKeptReceipt} on the successor.
+ * - Never write it into a kept data file or keep it across shells: a fresh
+ *   shell's first deck starts with no receipt.
+ *
+ * With it, the successor ties a kept value it loads to the saved revision only
+ * when the load is valid, the source's name matches, the loaded JSON matches
+ * the receipt's digest (or both record an absent file), and the receipt names
+ * a saved revision with no save pending. Refused or reset loads are not tied.
+ * The receipt says which kept revision was loaded, not whether an action's
  * work in the world succeeded.
+ *
+ * @example
+ * A host's release step at a push, once the predecessor's drain has settled
+ * or the retirement deadline ({@link MountedDeck.retirement}) has passed:
+ * ```ts
+ * import type { KeptReceipt, MountedDeck } from "@liquideck/core";
+ *
+ * async function handOverKeptData(
+ *   predecessor: MountedDeck,
+ *   successor: MountedDeck,
+ *   releaseFiles: () => Promise<boolean>,
+ * ): Promise<void> {
+ *   predecessor.stop();
+ *   // Resolves true once the predecessor's store confirms release, with its
+ *   // issued saves settled; false when that confirmation did not arrive.
+ *   const released = await releaseFiles();
+ *   const receipt: KeptReceipt | "unknown" = released ? predecessor.retirement.receipt : "unknown";
+ *   successor.receiveKeptReceipt(receipt);
+ * }
+ * ```
  *
  * @public
  */
@@ -47,9 +77,10 @@ export interface KeptReceipt {
 }
 
 /**
- * One ordered sample a host reads to decide when to stop a retiring deck and
- * release its kept files. The host shares one second (1000 ms) from its first
- * call to {@link MountedDeck.retire} between history waiting and this drain.
+ * One sample of a deck's retirement drain: whether accepted work and covering
+ * saves remain, and what the deck has saved so far. A host reads it through
+ * {@link MountedDeck.retirement} to decide when to stop a retiring deck and
+ * release its kept files, within the retirement deadline stated there.
  * Zero open runs alone does not mean settled: queued presses, held writes and
  * saves count too. See {@link RetirementReport.pending} and
  * {@link RetirementReport.saving} for the settlement conditions.
@@ -76,9 +107,13 @@ export interface RetirementReport {
    */
   readonly saving: boolean;
   /**
-   * Sampled storage evidence. Take a fresh sample after stop and confirmed store
-   * release, with issued operations settled, before forwarding it to a successor.
-   * Earlier samples cannot be promoted into receipts merely by waiting.
+   * What this deck had saved for each kept source when the sample was taken,
+   * as a {@link KeptReceipt}. It is a release receipt, which a host may forward
+   * to a successor, only when sampled after {@link MountedDeck.stop} and the
+   * store's confirmed release, with issued saves settled. A sample taken
+   * earlier records saved evidence while work can still write; it is not a
+   * release receipt and waiting does not make it one. {@link KeptReceipt}
+   * states the host's contract.
    */
   readonly receipt: KeptReceipt;
 }
