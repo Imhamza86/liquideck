@@ -302,7 +302,7 @@ due work from the loaded value on the first check (`:2977`, `:2991`), with an
 empty per-mount set of attempted moments (`:2737`). A moment that is already
 past is admitted at once (`:3030`) and logged as began late (`:3260`), so the
 end replays, as [due-work §10 question
-7](due-work.md#10-open-questions-and-limits) describes for late admission
+3](due-work.md#10-open-questions-and-limits) describes for late admission
 after a restart. This is read from the code and has not been executed: no test
 restores an old record under a fresh shell.
 

@@ -1541,7 +1541,7 @@ reopen those contracts.
    gone silently. [Kept sources](kept-sources.md#limits) records this as a
    known limit. A late save by an unconfirmed old build can also restore a due
    record from before an end that already ran; a fresh shell then loads it and
-   admits that end late again (question 7), so the end replays. This is read
+   admits that end late again (question 3), so the end replays. This is read
    from the code and not executed. Open: accept it for owed records, or keep
    the uncertainty record across shells so a later shell can warn. No
    recommendation yet: the kept-sources note's "accepted for now" was decided
