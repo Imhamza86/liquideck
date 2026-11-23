@@ -94,27 +94,48 @@ pnpm run test:focused:plugin shell.test --maxWorkers=2
 
 Each first runs `nx run-many --targets=build` for the package, which also
 builds its workspace dependencies (the plugin's are core, `secrets` and
-`stream-deck-app`) with their own unchanged `build` scripts. Nx keeps a cache on
-this machine only (`nx.json` sets `neverConnectToCloud`; there is no remote
-cache): Nx 24 puts it in `~/.nx/<repository id>/cache`, shared by every
-worktree of this repository for that user, and its workspace data in `.nx/`,
-which git ignores. It replays a build whose inputs it has seen before instead
-of running `tsc` and API Extractor again. The inputs are the package's `src/`, `package.json`,
-`tsconfig.build.json`, `api-extractor*.json` and `etc/*.api.md`; the root
-`tsconfig.base.json`, `api-extractor.base.json`, `pnpm-lock.yaml` and
-`pnpm-workspace.yaml`; every installed dependency's version; the Node version;
-and its dependencies' declarations and manifests. The outputs it caches and
-restores are `dist/`, `types/`, the package's `temp/` and its doc model in
-`temp/api/`. The build writes no tracked file.
+`stream-deck-app`). Each build target (`packages/<name>/project.json`)
+deletes that package's `dist/`, `types/`, `temp/` and doc model in
+`temp/api/`, then runs the package's own unchanged `build` script, so a file
+left by a deleted source never reaches the cache. Nx keeps a cache on this
+machine only (`nx.json` sets `neverConnectToCloud`; there is no remote cache):
+Nx 24 puts it in `~/.nx/<repository id>/cache`, shared by every worktree of
+this repository for that user, and its workspace data in `.nx/`, which git
+ignores. It replays a build whose inputs it has seen before instead of running
+`tsc` and API Extractor again. The inputs are the package's `src/`,
+`package.json`, `tsconfig.build.json`, `api-extractor*.json` and
+`etc/*.api.md`; the root `tsconfig.base.json`, `api-extractor.base.json`,
+`pnpm-lock.yaml` (which pins every installed dependency) and
+`pnpm-workspace.yaml`; the Node version; and its dependencies' declarations
+and manifests. The outputs it caches and restores are `dist/`, `types/`, the
+package's `temp/` and its doc model in `temp/api/`. The build writes no
+tracked file. If a replayed build ever looks wrong, `pnpm exec nx reset`
+empties the cache and the next run builds from scratch.
 
-The entry point then records digests of those packages' inputs and `dist/`
-in `temp/prebuilt/` and runs `vitest run --project <package>` with
+The build runs API Extractor as `pnpm run build` does, so a focused run fails
+when a package's public API no longer matches its committed
+`etc/<name>.api.md`. When you change a public API on purpose, run
+`pnpm --filter <package> fix:api-report` and commit the report (see
+[Changing a public API](#changing-a-public-api)).
+
+The entry point digests those packages' build inputs before Nx runs and
+again after it succeeds, and stops if they differ: a file changed during the
+build. Otherwise it records the first digest and one of each `dist/` in
+`temp/prebuilt/`, and runs `vitest run --project <package>` with
 `LIQUIDECK_TEST_PREBUILT` set. With it set, Vitest's global setup builds
 nothing: it fails the run if any selected project is not the named package,
-or if the package or a dependency changed after that build. Without it, the
-global setup decides by modification times across every package, and a build
-Nx restored keeps its original times while unrelated packages stay unbuilt,
-so it would rebuild the whole workspace. Other arguments go to Vitest.
+or if the package or a dependency changed after the stamp was written.
+Without it, the global setup decides by modification times across every
+package, and a build Nx restored keeps its original times while unrelated
+packages stay unbuilt, so it would rebuild the whole workspace. Other
+arguments go to Vitest, except `--project`, `--root` and `--config`, which
+would select other projects or configuration and are refused.
+
+Nx hashes the files in the working tree, committed or not, but not the ones
+`.gitignore` hides, and its unanchored patterns (`logs`, `out`, `dist`,
+`coverage`, `*.local.*`, `*.log`) match inside `src/` too, where `tsc` still
+compiles them. The entry point refuses to run while any such file sits under
+the `src/` of a package it builds; rename it or use `pnpm run check`.
 
 Use the focused path while iterating on a change confined to one of these
 packages:
@@ -133,12 +154,18 @@ touches anything shared, run the full `pnpm run check`: the root or a package's
 `pnpm-workspace.yaml`, an `etc/*.api.md` report, `scripts/`, another package,
 an example or fixture, `deck-kit/`, or docs. Core is used by every other
 package, so a core change that reaches its public API or runtime behaviour
-needs the full check too. Count new and uncommitted files: Nx hashes the files
-on disk, not what git has committed, so they are part of the build and the
-tests either way, and a new file outside `src/` or `test/` is a reason for the
-full check. The focused run also skips lint, the package type checks
-(`check:types` covers `test/`) and the API report check; run
-`pnpm --filter <package> check` for those.
+needs the full check too. New and uncommitted files count: they are part of
+the build and the tests either way, and a new file outside `src/` or `test/`
+is a reason for the full check. The focused run skips lint and the package
+type checks (`check:types` covers `test/`); run `pnpm --filter <package> check`
+for those.
+
+Two more limits. A focused run rebuilds only its package and that package's
+dependencies, and a later `pnpm test` judges each package by its own sources,
+so it does not rebuild, and so does not type-check, packages such as the
+simulator against the new core; `pnpm run check` still does. And a focused run does
+not take `temp/test-build.lock`, so do not run one at the same time as
+`pnpm test` (or another focused run) in the same worktree.
 
 ## Running a deck
 

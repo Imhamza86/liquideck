@@ -3,12 +3,13 @@
  * it covers include their workspace dependencies, and a run whose record is
  * missing or out of date, or that selects other projects, is refused.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { assertPrebuilt, unready, withDependencies, workspacePackages, writeStamps } from "./prebuilt.ts";
+import { assertPrebuilt, gitignoredSources, inputDigests, unready, withDependencies, workspacePackages, writeStamps } from "./prebuilt.ts";
 
 import { TemporaryDirectories } from "./temp-dirs.ts";
 
@@ -36,6 +37,11 @@ function pkg(dir: string, deps: readonly string[] = []): void {
   write(join(base, "api-extractor.json"), "{}");
   write(join(base, "src/index.ts"), "export {};");
   write(join(base, "dist/index.js"), "export {};");
+}
+
+/** Record `built` as just built, with no change during the build. */
+function stampNow(built: ReturnType<typeof withDependencies>): void {
+  writeStamps(stamps, built, shared, inputDigests(built, shared));
 }
 
 beforeEach(() => {
@@ -66,18 +72,18 @@ describe("unready", () => {
   const plugin = (): ReturnType<typeof withDependencies> => withDependencies(["@t/plugin"], workspacePackages(packages));
 
   it("accepts packages as their recorded build left them", () => {
-    writeStamps(stamps, plugin(), shared);
+    stampNow(plugin());
     expect(unready(stamps, plugin(), shared)).toEqual([]);
   });
 
   it("is untouched by packages outside the selection, built or not", () => {
-    writeStamps(stamps, plugin(), shared);
+    stampNow(plugin());
     rmSync(join(packages, "simulator/dist"), { recursive: true });
     expect(unready(stamps, plugin(), shared)).toEqual([]);
   });
 
   it("refuses a package with no record", () => {
-    writeStamps(stamps, withDependencies(["@t/core"], workspacePackages(packages)), shared);
+    stampNow(withDependencies(["@t/core"], workspacePackages(packages)));
     expect(unready(stamps, plugin(), shared)).toEqual([
       "@t/plugin: no record of a build by the focused entry point",
       "@t/secrets: no record of a build by the focused entry point",
@@ -87,20 +93,20 @@ describe("unready", () => {
   it.each(["src/index.ts", "src/new.ts", "package.json", "tsconfig.build.json", "api-extractor.json"])(
     "refuses a dependency whose %s changed after the build",
     (file) => {
-      writeStamps(stamps, plugin(), shared);
+      stampNow(plugin());
       write(join(packages, "core", file), file === "package.json" ? '{"name":"@t/core","version":"2.0.0"}' : "changed");
       expect(unready(stamps, plugin(), shared)).toEqual(["@t/core: its sources or build configuration changed after it was built"]);
     },
   );
 
   it("refuses every package when a shared input changed", () => {
-    writeStamps(stamps, plugin(), shared);
+    stampNow(plugin());
     write(shared[0] ?? "", '{"changed":true}');
     expect(unready(stamps, plugin(), shared)).toHaveLength(3);
   });
 
   it("refuses a package whose dist/ changed or went away", () => {
-    writeStamps(stamps, plugin(), shared);
+    stampNow(plugin());
     write(join(packages, "secrets/dist/index.js"), "changed");
     rmSync(join(packages, "core/dist"), { recursive: true });
     expect(unready(stamps, plugin(), shared)).toEqual([
@@ -110,25 +116,43 @@ describe("unready", () => {
   });
 
   it("does not depend on modification times, so a restored build with an older time is accepted", () => {
-    writeStamps(stamps, plugin(), shared);
+    stampNow(plugin());
     write(join(packages, "core/src/index.ts"), "export {};");
+    expect(unready(stamps, plugin(), shared)).toEqual([]);
+  });
+
+  it("refuses to record, and records nothing, when a source changed while the build ran", () => {
+    const before = inputDigests(plugin(), shared);
+    write(join(packages, "core/src/index.ts"), "export const editedDuringTheBuild = 1;");
+    expect(() => { writeStamps(stamps, plugin(), shared, before); }).toThrow("@t/core changed while it was built");
+    expect(existsSync(stamps)).toBe(false);
+  });
+
+  it("records the digest taken before the build, so an edit made during it is caught later too", () => {
+    const before = inputDigests(plugin(), shared);
+    stampNow(plugin());
+    write(join(packages, "core/src/index.ts"), "export const editedAfter = 1;");
+    expect(() => { writeStamps(stamps, plugin(), shared, before); }).toThrow("changed while it was built");
+    write(join(packages, "core/src/index.ts"), "export {};");
+    writeStamps(stamps, plugin(), shared, before);
     expect(unready(stamps, plugin(), shared)).toEqual([]);
   });
 
   it("refuses to record a package that has no build", () => {
     rmSync(join(packages, "core/dist"), { recursive: true });
-    expect(() => { writeStamps(stamps, plugin(), shared); }).toThrow("@t/core has no dist/index.js");
+    expect(() => { stampNow(plugin()); }).toThrow("@t/core has no dist/index.js");
+    expect(existsSync(stamps)).toBe(false);
   });
 });
 
 describe("assertPrebuilt", () => {
   it("passes a run that selects only the recorded packages", () => {
-    writeStamps(stamps, withDependencies(["@t/plugin"], workspacePackages(packages)), shared);
+    stampNow(withDependencies(["@t/plugin"], workspacePackages(packages)));
     expect(() => { assertPrebuilt(["@t/plugin"], ["@t/plugin"], packages, stamps, shared); }).not.toThrow();
   });
 
   it("refuses a run that selects a project the variable does not name", () => {
-    writeStamps(stamps, withDependencies(["@t/plugin"], workspacePackages(packages)), shared);
+    stampNow(withDependencies(["@t/plugin"], workspacePackages(packages)));
     expect(() => { assertPrebuilt(["@t/plugin"], ["@t/plugin", "workspace"], packages, stamps, shared); }).toThrow(
       "does not cover the selected Vitest project(s) workspace",
     );
@@ -139,10 +163,41 @@ describe("assertPrebuilt", () => {
   });
 
   it("names every package that is not ready", () => {
-    writeStamps(stamps, withDependencies(["@t/plugin"], workspacePackages(packages)), shared);
+    stampNow(withDependencies(["@t/plugin"], workspacePackages(packages)));
     write(join(packages, "core/src/index.ts"), "export const changed = 1;");
     expect(() => { assertPrebuilt(["@t/plugin"], ["@t/plugin"], packages, stamps, shared); }).toThrow(
       /says these packages are built, but they are not ready:\n {2}@t\/core: its sources/,
     );
+  });
+});
+
+describe("gitignoredSources", () => {
+  /** Run git in `root`, failing the test if it fails. */
+  const git = (...args: string[]): void => {
+    const result = spawnSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd: root, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  };
+
+  beforeEach(() => {
+    git("init", "-q");
+    write(join(root, ".gitignore"), "logs\n*.local.*\n");
+  });
+
+  it("finds nothing when .gitignore hides no source", () => {
+    expect(gitignoredSources(root, withDependencies(["@t/plugin"], workspacePackages(packages)))).toEqual([]);
+  });
+
+  it("names ignored files under the packages' src/, untracked or tracked, and nothing outside them", () => {
+    write(join(packages, "core/src/logs/format.ts"), "export {};");
+    write(join(packages, "plugin/src/settings.local.ts"), "export {};");
+    write(join(packages, "secrets/src/kept.local.ts"), "export {};");
+    write(join(packages, "simulator/src/logs/ignored.ts"), "export {};");
+    write(join(packages, "core/test/logs/fixture.ts"), "export {};");
+    git("add", "-f", "packages/secrets/src/kept.local.ts");
+    expect(gitignoredSources(root, withDependencies(["@t/plugin"], workspacePackages(packages)))).toEqual([
+      "packages/core/src/logs/format.ts",
+      "packages/plugin/src/settings.local.ts",
+      "packages/secrets/src/kept.local.ts",
+    ]);
   });
 });

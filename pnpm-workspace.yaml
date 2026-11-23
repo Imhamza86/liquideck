@@ -11,8 +11,10 @@ minimumReleaseAgeExclude:
   - '@rushstack/ts-command-line@5.3.18'
   - eslint@10.14.0
 # esbuild ships its binary as an optional platform package; its install script
-# only double-checks that, so it is not needed. Nx's install script only warms
-# its daemon, which nothing here uses.
+# only double-checks that, so it is not needed.
 allowBuilds:
   esbuild: false
+  # Nx's install script checks that the platform is supported and updates the
+  # Nx Cloud client when the workspace uses Nx Cloud, which this one never does
+  # (nx.json). An unsupported platform still fails at the first nx command.
   nx: false

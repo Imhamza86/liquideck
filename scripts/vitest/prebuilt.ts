@@ -7,14 +7,21 @@
  * restore them from its local cache. A restored file keeps the modification
  * time it had when it was first built, and packages outside the selection
  * stay unbuilt, so the modification-time rule in `needs-build.ts` would call
- * the workspace stale and rebuild all of it. Instead, once Nx has succeeded,
- * the entry point records a digest of each package's build inputs and of its
- * `dist/`. It then runs Vitest with `LIQUIDECK_TEST_PREBUILT` naming the
- * selection, and the global setup checks that every recorded digest still
+ * the workspace stale and rebuild all of it. Instead, the entry point digests
+ * each package's build inputs before Nx runs and again once it has
+ * succeeded; if they differ, a file changed during the build and the run
+ * stops. Otherwise it records that pre-build digest with a digest of the
+ * package's `dist/`, and runs Vitest with `LIQUIDECK_TEST_PREBUILT` naming the
+ * selection. The global setup checks that every recorded digest still
  * matches. Anything missing or changed fails the run loudly; nothing is
  * skipped silently and nothing is built.
+ *
+ * Nx does not hash files `.gitignore` hides, though `tsc` compiles them, so
+ * the entry point also refuses to run when any sits under a package's `src/`
+ * (`gitignoredSources`).
  */
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -102,13 +109,22 @@ function digest(base: string, paths: readonly string[]): string {
   return hash.digest("hex");
 }
 
-/** What the stamp of `pkg` would record now. */
-function currentStamp(pkg: WorkspacePackage, sharedInputs: readonly string[]): Stamp {
-  return {
-    name: pkg.name,
-    inputs: digest(pkg.dir, packageInputs(pkg.dir, sharedInputs)),
-    dist: digest(pkg.dir, [join(pkg.dir, "dist")]),
-  };
+/** A digest of the build inputs of `pkg` as they are now. */
+function inputDigest(pkg: WorkspacePackage, sharedInputs: readonly string[]): string {
+  return digest(pkg.dir, packageInputs(pkg.dir, sharedInputs));
+}
+
+/** A digest of the `dist/` of `pkg` as it is now. */
+function distDigest(pkg: WorkspacePackage): string {
+  return digest(pkg.dir, [join(pkg.dir, "dist")]);
+}
+
+/**
+ * The digest of each package's build inputs as they are now, by name. Take
+ * it before the build starts and pass it to {@link writeStamps} afterwards.
+ */
+export function inputDigests(packages: readonly WorkspacePackage[], sharedInputs: readonly string[]): Map<string, string> {
+  return new Map(packages.map((pkg) => [pkg.name, inputDigest(pkg, sharedInputs)]));
 }
 
 /** Where the stamp of `pkg` is kept under `stampDir`. */
@@ -117,17 +133,50 @@ function stampPath(stampDir: string, pkg: WorkspacePackage): string {
 }
 
 /**
- * Record, for each of `packages`, digests of its build inputs and its `dist/`.
- * Call it only once their build has just succeeded.
+ * Record, for each of `packages`, the digest of its build inputs taken
+ * before its build and a digest of its `dist/`. Call it only once their
+ * build has just succeeded.
  *
  * @param stampDir - The directory the stamps are written to; created if missing.
+ * @param before - Each package's input digest from {@link inputDigests}, taken before the build started.
+ * @throws Error, writing no stamp, when a package's inputs changed while it was built, so its `dist/` may be older than its sources, or when it has no build.
  */
-export function writeStamps(stampDir: string, packages: readonly WorkspacePackage[], sharedInputs: readonly string[]): void {
+export function writeStamps(
+  stampDir: string,
+  packages: readonly WorkspacePackage[],
+  sharedInputs: readonly string[],
+  before: ReadonlyMap<string, string>,
+): void {
+  const changed = packages.filter((pkg) => before.get(pkg.name) !== inputDigest(pkg, sharedInputs)).map((pkg) => pkg.name);
+  if (changed.length > 0) {
+    throw new Error(`The sources or build configuration of ${changed.join(", ")} changed while it was built, so its build may be stale. Run the focused test again.`);
+  }
+  const unbuilt = packages.filter((pkg) => !existsSync(join(pkg.dir, "dist", "index.js"))).map((pkg) => pkg.name);
+  if (unbuilt.length > 0) throw new Error(`${unbuilt.join(", ")} has no dist/index.js after its build.`);
   mkdirSync(stampDir, { recursive: true });
   for (const pkg of packages) {
-    if (!existsSync(join(pkg.dir, "dist", "index.js"))) throw new Error(`${pkg.name} has no dist/index.js after its build.`);
-    writeFileSync(stampPath(stampDir, pkg), `${JSON.stringify(currentStamp(pkg, sharedInputs), null, 2)}\n`);
+    const stamp: Stamp = { name: pkg.name, inputs: before.get(pkg.name) ?? "", dist: distDigest(pkg) };
+    writeFileSync(stampPath(stampDir, pkg), `${JSON.stringify(stamp, null, 2)}\n`);
   }
+}
+
+/**
+ * The files under each package's `src/` that `.gitignore` hides, relative to
+ * `root`: untracked and ignored, or tracked and matching an ignore pattern.
+ * Nx leaves them out of its hash, but `tsc` compiles them, so a cached build
+ * would not change when they do.
+ *
+ * @param root - The repository root.
+ * @throws Error when git cannot list them.
+ */
+export function gitignoredSources(root: string, packages: readonly WorkspacePackage[]): string[] {
+  const paths = packages.map((pkg) => relative(root, join(pkg.dir, "src")));
+  const list = (mode: string): string[] => {
+    const result = spawnSync("git", ["ls-files", mode, "--ignored", "--exclude-standard", "--", ...paths], { cwd: root, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(`git ls-files failed, so ignored files under src/ cannot be ruled out:\n${result.stderr}`);
+    return result.stdout.split("\n").filter((line) => line !== "");
+  };
+  return [...new Set([...list("--others"), ...list("--cached")])].sort();
 }
 
 /**
@@ -139,9 +188,8 @@ export function unready(stampDir: string, packages: readonly WorkspacePackage[],
     const path = stampPath(stampDir, pkg);
     if (!existsSync(path)) return [`${pkg.name}: no record of a build by the focused entry point`];
     const recorded = JSON.parse(readFileSync(path, "utf8")) as Stamp;
-    const now = currentStamp(pkg, sharedInputs);
-    if (recorded.inputs !== now.inputs) return [`${pkg.name}: its sources or build configuration changed after it was built`];
-    if (recorded.dist !== now.dist) return [`${pkg.name}: its dist/ changed or was removed after it was built`];
+    if (recorded.inputs !== inputDigest(pkg, sharedInputs)) return [`${pkg.name}: its sources or build configuration changed after it was built`];
+    if (recorded.dist !== distDigest(pkg)) return [`${pkg.name}: its dist/ changed or was removed after it was built`];
     return [];
   });
 }
