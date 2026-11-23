@@ -59,11 +59,14 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
 
   it.each(["body", "expectation"] as const)("a refused ordinary change leaves a parked due piece intact (%s)", async origin => {
     const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
-    const { end, edit, invalid } = defineActions({ end: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }), edit: action(() => undefined), invalid: action(() => undefined, { expect: () => note.patch(() => { throw new Error("invalid edit"); }) }) });
+    // The due expectation leaves n=1 in memory, but cancelling it restores n=0.
+    // This edit is valid only before restoration and must therefore be refused.
+    const change = (data: { readonly n: number }) => { if (data.n === 0) throw new Error("invalid edit"); return { n: 2 }; };
+    const { end, edit, invalid } = defineActions({ end: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }), edit: action(() => undefined), invalid: action(() => undefined, { expect: () => note.patch(change) }) });
     const clock = timer(() => end()); const world = recordingWorld(); const running = mountDeck(deckOf([clock]), { at: MONDAY, world: world.world, log: () => undefined });
     await deliver(); running.advanceTo(later(1000)); await deliver(); running.perform(edit()); const editor = contextOf(world, "edit"); await editor.write(note, data => data);
     const due = contextOf(world, "end"); let refused = false; const waiting = due.write(note, () => ({ n: 9 })).catch(() => { refused = true; }); await deliver();
-    if (origin === "body") await expect(editor.write(note, () => { throw new Error("invalid edit"); })).rejects.toThrow("invalid edit"); else running.perform(invalid());
+    if (origin === "body") await expect(editor.write(note, change)).rejects.toThrow("invalid edit"); else running.perform(invalid());
     await deliver(); expect(refused).toBe(false); expect(due.signal.aborted).toBe(false); expect(running.read(note).value).toEqual({ n: 1 }); running.stop(); await waiting;
   });
 

@@ -792,18 +792,18 @@ actual body returns immediately. These checks are executable in
   it must change page while the ending still waits. Work the start and expect
   exactly one late end. Work that end and advance again: no old chime or
   duplicate ending appears.
-- **Designer:** Start a test deck with `serving(focus, …)` containing a past `endsAt`.
-  Expect a late end immediately; working it must reveal no old chime.
-  This models the record loaded at restart, without restarting the plugin.
 - **Designer:** Compare the unconditional ended-marker reaction with the alternative that
   checks its own clock, as explained in [Reaction guards](../the-model/SKILL.md#reaction-guards).
-- **Designer:** Start from the acknowledged record and expect no end.
+- **Designer:** Serve a still-owed past record and expect an end, then serve an
+  acknowledged record and expect none. These check registration at restart.
 
 For consumption choices and their limits, read
 [Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
 
+- **Curator:** In [focus-late.test.ts](../../examples/test/focus-late.test.ts),
+  serve a past `endsAt` and work the selected late end; expect no old chime.
+  This checks the source’s `perform(now)` choice.
 - **Curator:** Test `endFocusAfterUndo` with stand-in undo and write functions in [focus-undo.test.ts](../../examples/test/focus-undo.test.ts); `workRun` cannot execute it.
-- **Designer:** Test acknowledged and still-owed restart records in [focus-due.test.ts](../../examples/test/focus-due.test.ts).
 
 The test deck cannot control kept-load delivery or denial, retire a build or
 stop it. Those lifecycle and storage checks belong to the framework's mounted

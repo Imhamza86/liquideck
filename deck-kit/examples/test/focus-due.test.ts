@@ -49,6 +49,19 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))(
       });
       expect(live.fired).toEqual([]);
     });
+    it("registers the source and selects a still-owed record on restart", async () => {
+      const live = await startDeck(deck, {
+        at: "2026-11-02T11:10",
+        data: [
+          serving(focus, {
+            endsAt: new Date("2026-11-02T11:05"),
+            pausedLeftMs: undefined,
+            ended: undefined,
+          }),
+        ],
+      });
+      expect(live.fired.map((fired) => fired.action)).toEqual(["endFocus"]);
+    });
     it("records the end after a settled start and selects a chime only after the end works", async () => {
       const live = await startDeck(deck, { at: "2026-11-02T10:40" });
       await live.key(0, 3).tap();
@@ -81,24 +94,6 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))(
         "endFocus",
         "chime",
       ]);
-    });
-    it("ends a timer loaded late without selecting an old chime", async () => {
-      const live = await startDeck(deck, {
-        at: "2026-11-02T11:10",
-        data: [
-          serving(focus, {
-            endsAt: new Date("2026-11-02T11:05"),
-            pausedLeftMs: undefined,
-            ended: undefined,
-          }),
-        ],
-      });
-      expect(live.fired).toEqual([{ action: "endFocus" }]);
-      expect(
-        live.logged.some((line) => line.includes("endFocus began late")),
-      ).toBe(true);
-      await live.workRun(endFocus);
-      expect(live.fired).toEqual([{ action: "endFocus" }]);
     });
     it("waits beyond the end for the start's outcome and then ends once without old feedback", async () => {
       const live = await startDeck(deck, { at: "2026-11-02T10:40" });
