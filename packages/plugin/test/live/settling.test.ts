@@ -84,6 +84,9 @@ const nativeNow = performance.now.bind(performance);
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
+  // A push whose budget was bound to the controlled clock expires on real
+  // time again, so cleanup can join it even when its shell never answered.
+  vi.restoreAllMocks();
   pruningGate.beforeRemove = () => Promise.resolve();
   // A failed test may still have a deliberately blocked native thread and a
   // discarded fake stop timer. Exit first releases every owned shell barrier;
@@ -184,6 +187,26 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
   const worker = observations.workers.findLast(observed => produced(observed, `${label}0`));
   if (id === undefined || worker === undefined) throw new Error("A successful push must select a native worker and complete build.");
   return { id, worker };
+}
+
+/** The acknowledgement budget an in-process push grants the shell; only the controlled clock spends it. */
+const PUSH_BUDGET_MS = 2_000;
+
+/**
+ * Push in process with its acknowledgement budget on the controlled clock.
+ * The push measures that budget with `Date.now` while polling on native
+ * timers, so held prune I/O or slow native worker start-up would otherwise
+ * spend it in real time and turn the shell's later answer into "no shell
+ * answered". Binding `Date.now` to the faked `performance` clock leaves only
+ * the test's explicit advances to spend it; waits for the answer itself keep
+ * their own native bounds. The shell's retirement readings move with the same
+ * clock as its faked timers until `afterEach` restores real time.
+ */
+function controlledPush(p: Awaited<ReturnType<typeof installed>>) {
+  const base = Date.now();
+  const origin = performance.now();
+  vi.spyOn(Date, "now").mockImplementation(() => base + Math.trunc(performance.now() - origin));
+  return pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: PUSH_BUDGET_MS });
 }
 
 /** Pointer and request publication are independent of activation while a predecessor is settling. */
@@ -690,7 +713,7 @@ it.each(["new", "previously accepted"] as const)("preserves a %s complete public
     }
     return Promise.resolve();
   };
-  const pushingC = pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 2_000 });
+  const pushingC = controlledPush(p);
   cleanup.push(async () => { release.resolve(undefined); await pushingC; });
   await published.promise;
   const cId = publication === "previously accepted" ? p.original.id : (await readdir(p.original.folder)).find(id => /^[a-f0-9]{64}$/.test(id) && id !== p.original.id && id !== a.id && id !== b.id);
@@ -739,13 +762,17 @@ it("permits republishing an obsolete accepted build while its older storage awai
   await finishRetiring(a.worker);
   await removing.promise;
   await writeFile(p.module, deckSource("OLD", "idle"));
-  const pushingC = pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: 2_000 });
+  const pushingC = controlledPush(p);
   cleanup.push(async () => { release.resolve(undefined); await pushingC; });
   const cId = await pendingSelection(p, b.id);
   expect(cId).toBe(p.original.id);
   // A producer must reach publication/selection while removal I/O is still
   // held, including when it republishes the very same content hash.
   await access(join(p.original.folder, cId, "build.json"));
+  // The removal stays held for longer than the push's whole budget in real
+  // time. The request is already published, so only the shell's answer, not
+  // elapsed I/O time, may decide the push's outcome.
+  await new Promise<void>(resolve => { nativeTimer(resolve, PUSH_BUDGET_MS + 100); });
   release.resolve(undefined);
   const result = await answeredPush(p, cId, pushingC);
   await pruningReceipt("safe-pruning-prune-io", p, { cId, result });
