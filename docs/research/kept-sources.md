@@ -263,8 +263,10 @@ loading the file.
 
 **Which sources the warning names.** It names every kept source the deck
 holds, whether or not this deck has saved it, and that scope is kept on
-purpose. A deck holds a kept source only once it has loaded it, which it does
-as soon as a key or action first uses it. An old writer's late save replaces
+purpose. A deck holds a kept source once it has begun loading it, which it
+does as soon as anything in the deck first uses it: a key, an action, or a
+listed due source at mount. A confirmation that arrives while that load is
+still under way names the source too. An old writer's late save replaces
 the file whether or not the successor ever saved, so a source the successor
 only loaded can still end up with a held value that differs from its file, and
 the successor's next save of it replaces what the old writer wrote. Limiting

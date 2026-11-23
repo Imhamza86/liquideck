@@ -894,7 +894,10 @@ it("keeps held data, unknown provenance and the old save across a replug while a
     await vi.advanceTimersByTimeAsync(1_000);
     const beforeReplug = await storageAt(folder, trace);
     expect(beforeReplug.files.filter(name => name.endsWith(".tmp"))).toHaveLength(1);
+    // The trace has caught this build's load and its save of 2, so an empty
+    // change across the replug means no load or save, not a blind trace.
     expect(beforeReplug.trace?.startsWith("read count.json\n")).toBe(true);
+    expect(beforeReplug.trace?.split("\n")).toContain("write count.json");
     messages.mockClear();
     const drawn = vi.spyOn(running.app, "setKeyImage");
     const counter = running.app.slotAt({ kind: "key", row: 0, column: 0 });
