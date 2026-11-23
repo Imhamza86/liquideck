@@ -271,9 +271,17 @@ the file whether or not the successor ever saved, so a source the successor
 only loaded can still end up with a held value that differs from its file, and
 the successor's next save of it replaces what the old writer wrote. Limiting
 the warning to sources the successor saved would hide that case. Nor can the
-shell narrow the list to the files the old writer was saving: that is exactly
-what an unconfirmed release leaves unknown, since the release receipt that
-would name them never arrived. A source the deck never used has no held value
+shell narrow the list to the files the old writer was saving. A retirement
+sample does carry a per-source `saving` flag, but it is the old worker's own
+account: the flag is set when it issues a save and cleared when the host's
+write call settles, whether that call succeeded or failed
+(`packages/core/src/runtime.ts:3699`, `:3713`, sampled at `:4408`). A cleared
+flag shows that the call settled, not that the file operation stopped, so it
+cannot rule a source out. And `releaseKept` (`packages/plugin/src/live/shell.ts:811`)
+holds the worker's reply until the release is confirmed (`:827`); when it is
+not, the shell passes the successor `"unknown"` (`:843`) instead of the
+samples. Without the confirmed receipt there is nothing per source to
+narrow by. This is read from the code and has not been executed. A source the deck never used has no held value
 and reads the file as it then stands, so it is not named.
 
 **Known limit: loss without confirmation is never announced.** The warning
@@ -282,8 +290,29 @@ release. If confirmation never arrives, or the shell restarts or is
 reinstalled first, a value the old writer overwrote is lost with no
 announcement: a fresh shell keeps no record of the unconfirmed writer, so it
 has nothing to confirm later and cannot warn. The fresh shell simply loads
-what the file holds. This is accepted for now; announcing it would need the
-uncertainty record to outlive the shell, which nothing persists today.
+what the file holds. For kept values this is accepted for now; announcing it
+would need the uncertainty record to outlive the shell, which nothing persists
+today.
+
+The limit covers more than lost values. A late save by an unconfirmed old
+build can also restore a due record from before an end that already ran. After
+a restart, a fresh shell loads that record (`load`,
+`packages/core/src/runtime.ts:3292`, value read at `:3317`) and derives its
+due work from the loaded value on the first check (`:2977`, `:2991`), with an
+empty per-mount set of attempted moments (`:2737`). A moment that is already
+past is admitted at once (`:3030`) and logged as began late (`:3260`), so the
+end replays, as [due-work §10 question
+7](due-work.md#10-open-questions-and-limits) describes for late admission
+after a restart. This is read from the code and has not been executed: no test
+restores an old record under a fresh shell.
+
+Whether to accept this for owed records is open, as
+[due-work §10 question 8](due-work.md#10-open-questions-and-limits) records.
+"Accepted for now" above was decided for lost kept values only and does not
+cover owed records. The deciding fact is a device observation, listed with
+the device observations still owed in §4: whether an
+old worker blocked in a rename survives a real restart or reinstall and lands
+its rename after the fresh shell loads.
 
 A refused candidate never held the files, so it leaves the running deck's
 kept data alone. The holder and receipt agreement requires protocol 11 and a
@@ -683,7 +712,10 @@ load and whose controlled `end` run waits until a separate test key makes it
 fail. Compare the log count before and after replug, then press that key;
 the display should show `false 7`. This checks the replug row in
 §3. An installation through the Stream Deck app should load the restored
-`work.json` and draw the same data, checking the reinstall row. These are open lifecycle facts, separate from the software
+`work.json` and draw the same data, checking the reinstall row. A third observation decides the owed-record limit above: with a worker
+deliberately blocked in a rename, restart the plugin and, separately,
+reinstall the bundle, then check whether that worker survives and lands its
+rename after the fresh shell has loaded the file. These are open lifecycle facts, separate from the software
 checks and from choosing the field restoration rule.
 
 ## 5. Staleness and failure
@@ -1282,7 +1314,11 @@ clarifications. The owed-work question remains a separate proposal.
 - **Unannounced loss.** A value an unconfirmed predecessor overwrote is
   announced only when the same shell later confirms its release (§3). After a
   restart or reinstall without that confirmation, the loss is never
-  announced.
+  announced. A late save can also restore a due record from before an end
+  that ran, so a fresh shell would replay the end; that is read from the code,
+  not executed, and open for owed records (due-work §10 question 8). Whether
+  an old worker blocked in a rename survives a real restart or reinstall and
+  lands after the fresh shell loads is the device observation that decides it.
 - **Lifecycle evidence.** The core and plugin tests cited in §4 cover
   runtime replug, restart and emulated push/reinstallation over temporary
   kept files. They do not establish the physical device and app observations
