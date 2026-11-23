@@ -279,7 +279,7 @@ write call settles, whether that call succeeded or failed
 flag shows that the call settled, not that the file operation stopped, so it
 cannot rule a source out. And `releaseKept` (`packages/plugin/src/live/shell.ts:811`)
 holds the worker's reply until the release is confirmed (`:827`); when it is
-not, the shell passes the successor `"unknown"` (`:843`) instead of the
+not, the shell passes the successor `"unknown"` (`:844`) instead of the
 samples. Without the confirmed receipt there is nothing per source to
 narrow by. This is read from the code and has not been executed. A source the deck never used has no held value
 and reads the file as it then stands, so it is not named.
