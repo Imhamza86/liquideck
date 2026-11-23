@@ -78,7 +78,7 @@ Never guess a claim you could not check: say it is unverified. A user who hears 
 - **What it expects.** An action that changes what a source reads says what the data becomes, with `expect: (payload) => source.patch((data) => …)`. The deck shows that at once and drops it if the action fails, so the designer never keeps a pending write. For a kept source the expected change is also what is kept: it is written at the press, so a run that only waits or acts needs no write of its own, and a run that changes the kept data mid-run uses `write` from its context.
 - **Failure.** An action's run rejects when it fails, and catches nothing to hide the failure.
 - **Debugging.** What a run writes to the console reaches the deck's log beside its failures: the plugin's log on the device, the browser's console in the simulator. Never write a secret's value.
-- **Groups.** Secrets the actions need are declared once on their group, `defineActions({ secrets: ["goveeApiKey"] }, { … })`. Actions that supersede each other (start, pause, reset) are one `exclusive` group. A wait is `after(ms)` from the run's context, on the deck's clock. One action chains another by returning it.
+- **Groups.** Secrets the actions need are declared once on their group, `defineActions({ secrets: ["goveeApiKey"] }, { … })`. Actions that supersede each other (start, pause, reset, end) are one `exclusive` group. A timer's end is owed by its source's `due`; see [Kept obligations](#kept-obligations). A wait using `after(ms)` belongs only to a live run. One action chains another by returning it.
 
 ## Secrets
 
@@ -99,22 +99,18 @@ A secret the runtime needs, such as an API key, is declared by name in the sourc
 ## Kept obligations
 
 Keep a promised end beside its kept source with pure `due(data)` and
-`perform(now)`. Hand the designer every due source to list in `dueSources`,
-including invisible and closed-content sources; adding `due` is a two-file
-change. A start records its end and finishes. An `after` belongs only to its
-live run. Test start settlement and late restart. Give the designer the saved
-records for its registration test; the designer owns that test with `src/deck.ts`.
+`perform(now)`. Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by-kept-data) and give the designer the due sources and saved records for its registration test. A start records its end and finishes. Test the source's late feedback choice as described in [Checking a kept obligation](../skills/build-a-key/SKILL.md#checking-a-kept-obligation). The designer checks start settlement and the served restart records.
 
 Choose consumption with the model's
 [Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
 rule, and hand back any limit it places on the required work.
 For required idempotent undo, use an in-body acknowledgement after external
-success, without an expectation that consumes it first. Back the body with
-sentinel tests and hand the designer acknowledged and still-owed restart
-records. Only a saved acknowledgement prevents replay; a refused write,
-failed save or missed retirement deadline can leave the undo owed again.
+success, without an expectation that consumes it first. Pass the run signal to
+the undo, which must honor it, and check it before undo and acknowledgement. Back the body with
+stand-in tests and hand the designer acknowledged and still-owed restart
+records.
 Due bodies may write their own source and ordinary kept data. Another listed
-due source remains refused. A newer ordinary body write or an ordinary press
+due source remains refused. A newer ordinary body write or a newer ordinary press
 whose expected change targets the same kept source may overtake a parked
-due request on that source. Overtaking rejects those requests and aborts the
-piece's other open bodies too.
+due request on that source. Overtaking rejects those requests and aborts
+every open body of the piece.

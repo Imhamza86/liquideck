@@ -85,14 +85,8 @@ What you built and in which files, with the push exit code and message for an in
 
 ## Registering and showing owed work
 
-List every curator-provided due source in `src/deck.ts`'s `dueSources`, including
-sources hidden behind closed content or read by no control. Adding a due
-callback and listing its source are one change. You own the registration test:
-use the curator's saved records to test restart data and the conditional
-container, dial and strip paths that could reveal an omission.
+Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by-kept-data). You own the registration test; use the curator's saved records. Follow the model's [reaction guards](../skills/the-model/SKILL.md#reaction-guards) for late feedback.
 
-Due work may wait without holding a press. Give feedback reactions their own
-late-feedback guard; a source's guard does not restrict those reactions.
 When the design needs overlap or sequencing between actions, relay that need
 to the curator through the orchestrating agent; action groups and follow-ons
 belong to the curator. Read the model's
@@ -101,7 +95,4 @@ rule before promising required undo, and relay an unmet requirement rather
 than changing the curator's sources or actions.
 For post-success acknowledgement, test both curator-provided restart records:
 saved completion owes no ending, while still-owed data may end late. `workRun`
-does not execute the body's write. Explain replay after a failed or unsaved
-acknowledgement, and relay required body tests to the curator. An active
-dispatched body can acknowledge during retirement only with a non-waiting
-write before release or final stop; an unstarted follow-on cannot do that.
+does not execute the body's write, so the still-owed record remains owed and the test deck logs that it is still due and will not repeat in this mount. Relay required body tests to the curator.

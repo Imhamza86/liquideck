@@ -41,17 +41,21 @@ export const focus = defineKeptSource({
  * unsaved marker leaves the loaded record free to repeat the undo.
  */
 export async function endFocusAfterUndo(
-  turnOff: () => Promise<void>,
+  turnOff: (signal: AbortSignal) => Promise<void>,
   {
     write,
+    signal,
   }: {
+    readonly signal: AbortSignal;
     readonly write: (
       source: typeof focus,
       change: (data: FocusRecord) => FocusRecord,
     ) => Promise<void>;
   },
 ): Promise<void> {
-  await turnOff();
+  if (signal.aborted) return;
+  await turnOff(signal);
+  if (signal.aborted) return;
   await write(focus, (timer) => ({ ...timer, ended: true }));
 }
 

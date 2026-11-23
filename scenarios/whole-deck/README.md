@@ -585,3 +585,18 @@ These teaching changes apply to later runs and make those results distinct from
 older baselines. Earlier instrument entries are preserved except for the named
 stale paragraph correction. Historical study evidence, grades and denominators
 are unchanged; no study is launched or rescored.
+
+### Instrument change: 2026-11-22 — due work teaching
+
+The required undo example checks the run's signal before the external step and
+its acknowledgement, and passes that signal to the undo. The curator checks
+the source's late-feedback choice and the undo helper; the designer checks start
+settlement, registration and served restart records. The model defines a
+registration test and explains that authors do not call the framework's
+registration check. A timer's end is owed by its source's `due`; `after` ends
+with its live run. Other role guidance now links to the model for shared rules.
+
+An ordinary press whose expected change targets the same source overtakes a
+parked due write only when the press is newer than that request. Overtaking
+aborts every open body of the piece. Earlier instrument entries and study
+evidence remain unchanged.
