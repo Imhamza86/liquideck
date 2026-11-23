@@ -1,0 +1,14 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "targets": {
+    "build": {
+      "cache": true,
+      "outputs": [
+        "{projectRoot}/dist",
+        "{projectRoot}/types",
+        "{projectRoot}/temp",
+        "{workspaceRoot}/temp/api/stream-deck-app.api.json"
+      ]
+    }
+  }
+}

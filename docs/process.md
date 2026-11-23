@@ -81,6 +81,65 @@ To keep a failed starter integration project for diagnosis, set
 failed test prints the path it kept. A passing test removes its directories
 even when the variable is set.
 
+### Focused tests for core and the plugin (Nx pilot)
+
+While working on `@liquideck/core` or `@liquideck/plugin`, run only that
+package's tests against a cached build:
+
+```bash
+pnpm run test:focused:core
+pnpm run test:focused:plugin
+pnpm run test:focused:plugin shell.test --maxWorkers=2
+```
+
+Each first runs `nx run-many --targets=build` for the package, which also
+builds its workspace dependencies (the plugin's are core, `secrets` and
+`stream-deck-app`) with their own unchanged `build` scripts. Nx keeps a cache on
+this machine only (`nx.json` sets `neverConnectToCloud`; there is no remote
+cache): Nx 24 puts it in `~/.nx/<repository id>/cache`, shared by every
+worktree of this repository for that user, and its workspace data in `.nx/`,
+which git ignores. It replays a build whose inputs it has seen before instead
+of running `tsc` and API Extractor again. The inputs are the package's `src/`, `package.json`,
+`tsconfig.build.json`, `api-extractor*.json` and `etc/*.api.md`; the root
+`tsconfig.base.json`, `api-extractor.base.json`, `pnpm-lock.yaml` and
+`pnpm-workspace.yaml`; every installed dependency's version; the Node version;
+and its dependencies' declarations and manifests. The outputs it caches and
+restores are `dist/`, `types/`, the package's `temp/` and its doc model in
+`temp/api/`. The build writes no tracked file.
+
+The entry point then records digests of those packages' inputs and `dist/`
+in `temp/prebuilt/` and runs `vitest run --project <package>` with
+`LIQUIDECK_TEST_PREBUILT` set. With it set, Vitest's global setup builds
+nothing: it fails the run if any selected project is not the named package,
+or if the package or a dependency changed after that build. Without it, the
+global setup decides by modification times across every package, and a build
+Nx restored keeps its original times while unrelated packages stay unbuilt,
+so it would rebuild the whole workspace. Other arguments go to Vitest.
+
+Use the focused path while iterating on a change confined to one of these
+packages:
+
+| You changed                                             | Run                                                                                |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `packages/core/src/` or `packages/core/test/` only      | `pnpm run test:focused:core`, then `pnpm run test:focused:plugin`, which uses core |
+| `packages/plugin/src/` or `packages/plugin/test/` only  | `pnpm run test:focused:plugin`                                                     |
+| Anything else, or more than you can map with confidence | `pnpm run check`                                                                   |
+
+The focused path is not the gate. Before a pull request, and whenever a change
+touches anything shared, run the full `pnpm run check`: the root or a package's
+`tsconfig*.json`, `api-extractor*.json`, `vitest.config.ts`, `eslint.config.ts`,
+`.dependency-cruiser.js`, `nx.json` or a `project.json`, `package.json`
+(dependencies, `exports`, `bin`, scripts), `pnpm-lock.yaml` or
+`pnpm-workspace.yaml`, an `etc/*.api.md` report, `scripts/`, another package,
+an example or fixture, `deck-kit/`, or docs. Core is used by every other
+package, so a core change that reaches its public API or runtime behaviour
+needs the full check too. Count new and uncommitted files: Nx hashes the files
+on disk, not what git has committed, so they are part of the build and the
+tests either way, and a new file outside `src/` or `test/` is a reason for the
+full check. The focused run also skips lint, the package type checks
+(`check:types` covers `test/`) and the API report check; run
+`pnpm --filter <package> check` for those.
+
 ## Running a deck
 
 After `pnpm run build` (or a `pnpm test`), run the sample deck's tests,
