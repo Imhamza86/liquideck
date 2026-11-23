@@ -452,6 +452,25 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due recovery
 });
 
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due cancellation reason repetition %i", () => {
+  it.each(["supersession", "sibling failure"] as const)("aborts remaining open bodies when a moved moment follows %s", async cancellation => {
+    const { first, replace } = defineActions({ exclusive: true }, { first: action(() => undefined), replace: action(() => undefined) });
+    const { second } = defineActions({ second: action(() => undefined) });
+    const f = fixture(() => [first(), second()]);
+    const { move } = defineActions({ move: action(() => undefined, { expect: () => f.clock.patch(data => ({ ...data, at: later(4000) })) }) });
+    const running = f.mount(); await deliver(); running.advanceTo(later(1000));
+    const remaining = f.recording.runs.find(run => run.request.action === "second");
+    if (remaining === undefined) throw new Error("missing second run");
+    const firstRun = f.recording.runs.find(run => run.request.action === "first");
+    if (firstRun === undefined) throw new Error("missing first run");
+    if (cancellation === "supersession") running.perform(replace());
+    else firstRun.fail("failed");
+    await deliver();
+    const reason = cancellation === "supersession" ? "first was superseded by another run of its group." : "the remaining work was cancelled after first's failure";
+    expect(f.logs).toContain(`clock: what was due at ${later(1000).toISOString()} was not performed: ${reason}`);
+    expect(remaining.request.context.signal.aborted).toBe(false);
+    running.perform(move()); f.recording.runs.find(run => run.request.action === "move")?.work(); await deliver();
+    expect(remaining.request.context.signal.aborted).toBe(true); running.stop();
+  });
   it("aborts a stale dispatched piece with its actual cancellation reason", async () => {
     const f = fixture(); const running = f.mount(); await deliver(); running.advanceTo(later(1000));
     const { move } = defineActions({ move: action(() => undefined, { expect: () => f.clock.patch(data => ({ ...data, at: later(4000) })) }) });

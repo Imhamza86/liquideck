@@ -581,7 +581,7 @@ From [`src/deck.ts`](../../examples/src/deck.ts):
 Every entry loads at mount. Ordinary kept sources stay lazy and need no list.
 An encountered unlisted due source is refused, but a wholly unseen omission
 cannot be detected. Exercise conditional reads, hidden pages, containers, dials
-and strip controls, and restart from saved data in the registration test.
+and strip controls, and restart from saved data in a registration test: a designer-owned test that exercises the deck with saved records (the kept data supplied at restart). The framework calls `assertDueSourceRegistration`; authors do not call it themselves.
 
 Future moments wake the deck. Equal or past moments become ready after the
 current event; a clock jump selects at its endpoint. A loaded old end runs late,
@@ -590,7 +590,7 @@ selects its optional chime only within a second of the scheduled end. `after`
 belongs to a live run and ends with it; a kept obligation belongs to data and is
 derived again after restart.
 
-#### Waiting and exclusive actions
+#### Waiting
 
 A waiting due plan reserves no place in input order, so ordinary presses and
 writes can overtake it. An external action in the same exclusive group delays
@@ -602,9 +602,15 @@ messages and pages. An unfinished external change holds the due check until its
 accepted runs and writes settle; intermediate writes do not cancel the moment.
 If an external writer never settles, due work can wait indefinitely.
 
+#### Exclusivity
+
 Exclusive has one meaning: a later admitted action in the same group supersedes
 its earlier sibling, even in one due set. Use separate groups for overlap and
-`whenWorked` for sequencing. Due-caused reactions are ordinary input: a reaction
+`whenWorked` for sequencing.
+
+#### Reaction guards
+
+Due-caused reactions are ordinary input: a reaction
 can still supersede a press. Give feedback reactions their own late guard;
 a guard in `perform(now)` does not guard the reactions it causes.
 The executable comparison is in
@@ -652,7 +658,7 @@ while keeping the timestamp for the elapsed display.
 
 #### Choosing when to mark completion
 
-That expectation-time marker can lose optional feedback after abort, an unsaved
+The `endFocus` expected change marks `ended` at dispatch; that marker can lose optional feedback after abort, an unsaved
 failure take-back or a push after the end begins but before its chime follow-on begins. It is
 not durable completion of a required action that reverses an earlier change.
 For required undo that is safe to repeat, put the acknowledgement in the
@@ -670,34 +676,40 @@ From [`src/sources/focus.ts`](../../examples/src/sources/focus.ts):
  * unsaved marker leaves the loaded record free to repeat the undo.
  */
 export async function endFocusAfterUndo(
-  turnOff: () => Promise<void>,
+  turnOff: (signal: AbortSignal) => Promise<void>,
   {
     write,
+    signal,
   }: {
+    readonly signal: AbortSignal;
     readonly write: (
       source: typeof focus,
       change: (data: FocusRecord) => FocusRecord,
     ) => Promise<void>;
   },
 ): Promise<void> {
-  await turnOff();
+  if (signal.aborted) return;
+  await turnOff(signal);
+  if (signal.aborted) return;
   await write(focus, (timer) => ({ ...timer, ended: true }));
 }
 ```
 
 Pass the action's context and the integration's idempotent undo function to
 `endFocusAfterUndo`, without a consuming expected change. Its tests supply
-a sentinel undo function, with no live integration.
-Those tests prove no write before success, no write after failed undo, and
+a stand-in undo function, with no live integration.
+The helper passes the run signal to the undo, and checks it before undo and before writing. The undo must honor the signal during external work. Those tests prove no write before success, no write after failed undo, and
 one acknowledgement after success. `workRun` never executes that body or its
 write. A separate test starts from an acknowledged saved record and proves
 that it owes no ending; it does not prove how the marker was saved.
 
 Only a saved acknowledgement prevents the next mount's replay. `write`
 fulfills when its covering save settles, even if storage failed; failure
-marks the source stale and logs a warning. A refused write rejects. Failure,
-a missed retirement deadline or abrupt termination can leave the record
-owing another undo, even after external success. Use an idempotent undo.
+marks the source stale and logs a warning. A refused write rejects. Failed undo,
+a refused or failed acknowledgement write, a missed retirement deadline or
+abrupt termination can leave the record owing another undo, even after external
+success. Refusal includes overtaking, detach, a write that would wait during
+retirement, and a required read that fails. Use an idempotent undo.
 Do not move the acknowledgement to `whenWorked`: a push can drop that
 unstarted follow-on. Independent required steps need their own obligations
 or externally recorded completion.
@@ -707,10 +719,10 @@ An expected change to another listed due source is refused before any effect of
 that set runs. A dispatched due body may write its own source or ordinary
 kept data, but a write to another listed due source rejects before its change
 callback runs. Its waiting writes reserve no place ahead of ordinary input.
-A newer ordinary body write, or an ordinary press whose expected change
+A newer ordinary body write, or a newer ordinary press whose expected change
 targets that same kept source, can overtake a parked due write. Only requests
 to that source are overtaken; overtaking rejects them and cancels the
-piece's remaining work, including its other open bodies. That ordinary change applies after the
+piece's remaining work and aborts every open body. That ordinary change applies after the
 cancelled piece's fields are taken back, so a cancelled consumption marker
 cannot return through an unrelated edit. An older held ordinary write does
 not overtake a newer due request. Ready writes keep call order within
@@ -751,8 +763,7 @@ from its loaded record.
 When a new build loads an older saved record, that load alone does not enter a
 reaction. Ordinary input can proceed while the new build reconciles that data.
 A press can change data without a new reaction entry during that reconciliation;
-put work the press must perform in its own effects. Each reaction still needs
-its own late-feedback guard.
+put work the press must perform in its own effects. See [Reaction guards](#reaction-guards) for late feedback.
 
 If a save fails or does not finish before the old build must release its files,
 the new build can load older data. Seeing a value restored on the old deck does
@@ -858,7 +869,7 @@ Restoring flat fields separately can combine values no press produced.
 That is useful for independent facts. For one fact whose parts must stay
 together, fields can stay flat if all the actions that set them share a
 group. The focus example above uses that protection: `startFocus`,
-`pauseFocus` and `resetFocus` share one exclusive group, so `endsAt` and
+`pauseFocus`, `resetFocus` and `endFocus` share one exclusive group, so `endsAt` and
 `pausedLeftMs` need no nesting. When actions outside the group must stay
 independent while setting parts of that fact, use a nested object.
 Restoration treats it as one value: a later change to any part prevents

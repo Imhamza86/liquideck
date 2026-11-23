@@ -17,7 +17,7 @@ input-order position. A due action never supersedes an ordinary run. A press
 can supersede an admitted due run without waiting for its execution to settle.
 That is a direct admission rule: reactions caused by due changes still use the
 ordinary press path, and field take-back has its own documented limit (§5).
-It is not a guarantee that every downstream effect preserves every press.
+It is not a guarantee that every downstream effect preserves every press. An overtaken acknowledgement can leave the undo owed for a later mount.
 
 Keep `due(data)` returning `{ at, perform(now) }`. Re-evaluate that pure callback
 at a fresh admission check; first admission or a terminal planning outcome
@@ -103,14 +103,14 @@ execute that branch again.
 
 ### Waiting and restart
 
-| Choice                                                | Consequence                                                                                                                                        | Decision                                                                                                                                            |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Skip whenever group, data or input prevents admission | Smallest design only if it also rejects every due-origin write that would wait. An otherwise healthy timer can remain owed indefinitely.           | Main waiting alternative.                                                                                                                           |
-| Queue due work as ordinary input                      | A waiting continuation can hold its predecessor's write; a due write can block unrelated presses through a source.                                 | Rejected.                                                                                                                                           |
-| Wait outside input order                              | Keeps an obligation live while giving ordinary input precedence. Requires separate cancellable due write requests and whole-change reconciliation. | Recommended answer to #359's wait-or-skip question. The end waits for its prerequisites without holding ordinary input or an open run's own writes. |
-| Log past-at-load moments without acting               | Prevents a delayed chime, but also leaves a promised undo undone.                                                                                  | Rejected as the complete restart rule; replaces #361's past-at-load skip.                                                                           |
-| Derive from current kept data after restart           | No durable action queue. A late end can suppress optional effects. It cannot infer whether an interrupted external call completed.                 | Recommended, with §5's interruption policy.                                                                                                         |
-| Persist a separate execution/acknowledgement journal  | More recovery phases, but no atomic transaction with an external service.                                                                          | Deferred.                                                                                                                                           |
+| Choice                                                | Consequence                                                                                                                                        | Decision                                                                                                                                                                               |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skip whenever group, data or input prevents admission | Smallest design only if it also rejects every due-origin write that would wait. An otherwise healthy timer can remain owed indefinitely.           | Main waiting alternative.                                                                                                                                                              |
+| Queue due work as ordinary input                      | A waiting continuation can hold its predecessor's write; a due write can block unrelated presses through a source.                                 | Rejected.                                                                                                                                                                              |
+| Wait outside input order                              | Keeps an obligation live while giving ordinary input precedence. Requires separate cancellable due write requests and whole-change reconciliation. | Accepted answer to #359's wait-or-skip question; implemented within C1 and C2's scope. The end waits for its prerequisites without holding ordinary input or an open run's own writes. |
+| Log past-at-load moments without acting               | Prevents a delayed chime, but also leaves a promised undo undone.                                                                                  | Rejected as the complete restart rule; replaces #361's past-at-load skip.                                                                                                              |
+| Derive from current kept data after restart           | No durable action queue. A late end can suppress optional effects. It cannot infer whether an interrupted external call completed.                 | Accepted; implemented in C1 with §5's interruption policy.                                                                                                                             |
+| Persist a separate execution/acknowledgement journal  | More recovery phases, but no atomic transaction with an external service.                                                                          | Deferred.                                                                                                                                                                              |
 
 No fairness, timeout or retry cadence is implied. A busy group, unresolved read
 or never-ending source writer can starve due work. A wait is observable; a press
@@ -122,7 +122,7 @@ can still change or cancel the obligation.
 | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Save the consumed obligation, then dispatch                                                        | Makes durable consumption precede the call. A push can detach after the save and before the call, losing an end with no call at all. It also makes a failed save a prerequisite for an external action.                                                                                                     | Rejected.                                                                                                                                                                        |
 | Save first; restore due expectations on stop/detach and drain that restoration before file release | Can recover undispatched and interrupted work when restoration makes it owed. Must distinguish begun effects, support partial field restoration, and extend teardown to drain runtime-coalesced saves before file release. Equal later writes can be undone; already-completed external effects can repeat. | Rejected. It retries uncertain external work at detach/stop. Retirement-time file access preserves ordinary failure take-backs without inventing a stop-time restoration policy. |
-| Dispatch synchronously with expected changes, save asynchronously, keep ordinary stop semantics    | Removes the scheduled save-to-dispatch cancellation window and its wait state. An interrupted dispatched action can still leave its consumed marker kept even if the external effect did not finish.                                                                                                        | Recommended. Report that uncertainty explicitly; do not promise completion or automatic retry across push/quit.                                                                  |
+| Dispatch synchronously with expected changes, save asynchronously, keep ordinary stop semantics    | Removes the scheduled save-to-dispatch cancellation window and its wait state. An interrupted dispatched action can still leave its consumed marker kept even if the external effect did not finish.                                                                                                        | Accepted. Report that uncertainty explicitly; do not promise completion or automatic retry across push/quit.                                                                     |
 
 ### When the files change hands
 
@@ -236,11 +236,11 @@ Synchronous dispatch prevents a consuming expected write from being deliberately
 parked ahead of a world call. Persistence and external completion are still not
 atomic. The author chooses when the obligation is consumed:
 
-| Authoring shape                                                  | What restart can infer                                                                                                                                                          | Appropriate use                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Consume in `expect` before the call                              | A durable consumed marker suppresses another mount's call if the call is aborted, a required follow-on is dropped, or an eligible failure take-back cannot be saved.            | Optional feedback such as a chime, when avoiding a repeat matters more than a missed effect. |
-| Mark ended with the run's own `write` **after** external success | An absent acknowledgement still owes the end. Failure or an unsaved/refused acknowledgement leaves a later mount free to repeat it. Attempt memory prevents same-mount looping. | Required idempotent undo, such as turning Do Not Disturb off. Recommended for that example.  |
-| World owns the timed end                                         | The world can finish even while the plugin is absent.                                                                                                                           | Prefer this where the world supplies the capability.                                         |
+| Authoring shape                                                  | What restart can infer                                                                                                                                                          | Appropriate use                                                                                                                            |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Consume in `expect` before the call                              | A durable consumed marker suppresses another mount's call if the call is aborted, a required follow-on is dropped, or an eligible failure take-back cannot be saved.            | Optional feedback such as a chime, when avoiding a repeat matters more than a missed effect.                                               |
+| Mark ended with the run's own `write` **after** external success | An absent acknowledgement still owes the end. Failure or an unsaved/refused acknowledgement leaves a later mount free to repeat it. Attempt memory prevents same-mount looping. | Required idempotent undo, such as turning Do Not Disturb off. Preferred for that example; own-source acknowledgement is implemented in C2. |
+| World owns the timed end                                         | The world can finish even while the plugin is absent.                                                                                                                           | Prefer this where the world supplies the capability.                                                                                       |
 
 A post-success replay may repeat a reaction entry after rollback rebasing. Its
 first check can start an asynchronous end without changing data, then establish
@@ -265,10 +265,10 @@ kept writes; the cross-source limit remains documented in §9.
 
 ### Lateness and deck-author tests
 
-| Choice                                                       | Cost                                                                                                                                                                                                                                                              | Decision                                                          |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `perform()` once; guard inside the run with `RunContext.now` | Fewer pure evaluations, but the test deck never executes the guard. A deck author needs a separately exported pure helper/unit test or another public testing capability. Threading `scheduledAt`, or adding it to due-origin contexts, also needs justification. | Rejected as the default authoring model.                          |
-| Pure `perform(now)` at fresh admission attempts              | Effects, groups and data dependencies can change while waiting, so plans must be discarded and checked again. Identity remains source plus moment, not callback result. The test deck sees the chosen effects and payloads.                                       | Recommended. No new testing member or due-specific clock context. |
+| Choice                                                       | Cost                                                                                                                                                                                                                                                              | Decision                                                                          |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `perform()` once; guard inside the run with `RunContext.now` | Fewer pure evaluations, but the test deck never executes the guard. A deck author needs a separately exported pure helper/unit test or another public testing capability. Threading `scheduledAt`, or adding it to due-origin contexts, also needs justification. | Rejected as the default authoring model.                                          |
+| Pure `perform(now)` at fresh admission attempts              | Effects, groups and data dependencies can change while waiting, so plans must be discarded and checked again. Identity remains source plus moment, not callback result. The test deck sees the chosen effects and payloads.                                       | Accepted; implemented in C1. No new testing member or due-specific clock context. |
 
 `now` is the current deck beat at the **first admission of a piece**, or at an
 unsuccessful attempt to make that admission. Re-evaluate after time or relevant
@@ -288,13 +288,13 @@ Dates snap forward to the beat; `exact` opts out (base
 Different descriptions at that moment are the same piece. Callback evaluation
 is pure planning, not evidence that anything ran.
 
-| Wait                              | What holds it                                                                                                                                                        | What it owns                                                                                                                                    |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Future or ready description       | Clock; an unsettled execution or waiting ordinary press in a required exclusive group; ordinary precedence on a required source; an unfinished external change scope | Description and dependency subscriptions only; no expected values, group/source reservation or input-order position                             |
-| Expected data loading             | The shared kept-source read                                                                                                                                          | A cancellable subscription. Read completion schedules a new full admission check after ordinary input; it cannot directly start the old action. |
-| Continuation / later initial part | Its predecessor's required outcome, then group/data/source readiness                                                                                                 | Pending effects of this piece only; no place ahead of input                                                                                     |
-| Due run's read                    | Its ordinary shared source load                                                                                                                                      | Its run's waiter; abort releases this waiter without waiting for the shared read                                                                |
-| Due run's write                   | Load or earlier ordinary precedence; an unfinished ordinary change of that source                                                                                    | Separate cancellable request invisible to ordinary input ordering                                                                               |
+| Wait                              | What holds it                                                                                                                                                                      | What it owns                                                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Future or ready description       | Clock; an unsettled execution or waiting ordinary press in a required exclusive group; ordinary precedence on a required source; an unfinished external change scope               | Description and dependency subscriptions only; no expected values, group/source reservation or input-order position                             |
+| Expected data loading             | The shared kept-source read                                                                                                                                                        | A cancellable subscription. Read completion schedules a new full admission check after ordinary input; it cannot directly start the old action. |
+| Continuation / later initial part | Its predecessor's required outcome, then group/data/source readiness                                                                                                               | Pending effects of this piece only; no place ahead of input                                                                                     |
+| Due run's read                    | Its ordinary shared source load                                                                                                                                                    | Its run's waiter; abort releases this waiter without waiting for the shared read                                                                |
+| Due run's write                   | Load, a waiting press of the run's exclusive group, earlier ordinary precedence, or an unfinished ordinary change of that source; blockers arriving after the request also hold it | Separate cancellable request invisible to ordinary input ordering                                                                               |
 
 Only an admitted action owns a run and its usual expected changes. Before a
 piece starts, an external open execution or waiting press in a required
@@ -306,21 +306,22 @@ group wait. Use separate groups for overlap or `whenWorked` for sequencing.
 
 A due waiting write is absent from ordinary `heldWrites`, `contested`,
 `mustHold`, `blockedGroups` and `blockedKept`. It observes ordinary precedence
-without becoming precedence. A newer ordinary write to its source can overtake
+without becoming precedence. A newer ordinary write to its source or newer ordinary press whose expected change targets it can overtake
 it: reject the due request, cancel its remaining piece and log the reason,
 rather than later overwriting newer input. Validate the ordinary change
 against the cancelled runs' restored fields before cancelling anything, and
 apply it after take-back. An invalid ordinary change leaves the piece intact;
-an older held ordinary write cannot overtake a newer due request. Ready due requests keep call order
+an older held ordinary write cannot overtake a newer due request. An overtaken acknowledgement can leave the undo owed. Ready due requests keep call order
 within a piece; across pieces use scheduled moment then due-list order.
 
-This **due-origin** `RunContext.write` ordering contract is accepted and
-implemented in C2. Ordinary runs retain their input-order contract. Serial physical
+The accepted non-reserving wait and ordinary input precedence are implemented for **due-origin** `RunContext.write` in C2. Ordinary runs retain their input-order contract. Serial physical
 saves remain serial: an ordinary write can await storage I/O already in flight,
 including I/O initiated by due work. The guarantee concerns admission and input
 ordering, not preemption of filesystem operations.
 
-## 3. Proposed operational rules
+## 3. Operational rules
+
+C1 and C2 implement and test the rules within their delivered scope; C3 and later slices retain the recommendations and open boundaries identified below.
 
 1. **Due-source discovery.** `DeckSpec.dueSources` lists every kept source in
    this deck whose definition has `due`. Load every entry at mount, regardless
@@ -905,7 +906,7 @@ Fresh `perform(now)` sees 18:50 at admission. Began-late is not a success report
 
 ## 6. How a test shows it
 
-These are prospective assertions, not executed regressions. Use a fixed clock
+C1 and C2 have executed regression coverage for their delivered behavior. Assertions for later slices remain prospective. Use a fixed clock
 and deferred reads/world outcomes, never live services. Mounted-core tests cover
 promise settlement and contexts; deck-author tests use the public test deck.
 Plugin tests use an emulated app, file-backed storage under a temporary home,
@@ -977,6 +978,8 @@ substitute for an attributed own write and can make the piece stale.
 | Deadlock / 3                     | Same-group `[chime(), end()]` dispatches chime then supersedes it with end; no sibling queues a barrier. A later chime write rejects. For sequencing use `chime().whenWorked(end())`: its awaited write settles before end begins. Repeat a due follow-on waiting behind an ordinary press: the press's writes and later input still progress.                                                                                            |
 | Held press then lost work / 2    | A press starts while a due continuation waits and may supersede its open predecessor, with named cancellation. A never-begun piece survives a net-unchanged press and starts once it settles; it never holds that press.                                                                                                                                                                                                                  |
 | Undone press / 1                 | Open a press with note=1. Due in its group applies no expectation and makes no call until it settles. A waiting ordinary press counts too, even on another read.                                                                                                                                                                                                                                                                          |
+| Restored-field validation        | `due-write-boundaries.test.ts` asserts a change valid against the current value but invalid against the restored value is refused, leaving the parked piece intact, for both an ordinary body write and an expected change.                                                                                                                                                                                                               |
+| Older ordinary write             | `due-write-boundaries.test.ts` asserts an older held ordinary write applies before a newer due request without overtaking it.                                                                                                                                                                                                                                                                                                             |
 | Held write / 4                   | While ordinary input waits on slow, park a due write of note. A press of its group starts, aborts it and rejects the request without releasing slow. Repeat with slow never resolving.                                                                                                                                                                                                                                                    |
 | Transitive source block / 5      | Due does not start ahead of its group's waiting press. Also start due first, then create a waiting press and due write: an unrelated press and ordinary run's write of note apply, overtake and reject that request. It creates no ordinary barrier.                                                                                                                                                                                      |
 | Obsolete load callback / 6       | End needs history; snooze changes 18:30 to 18:40 and settles. Resolve history: no old end or expectation, one stale line, future 18:40 end. Repeat with snooze still open and with two different reads.                                                                                                                                                                                                                                   |
@@ -1011,6 +1014,7 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | ------------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Replug before due                    | U loaded at 18:29; no run                                                                    | Replug same worker, retaining data and attempts. Advance to T: one end, no interruption line.                                                                                                                                                                             |
 | Replug while waiting / open          | At T, piece waits on an ordinary group run, or end already dispatched with E in memory       | Preserve wait/run; no repeated wait line. Resolve blocker for one end, or settle existing end with no second call.                                                                                                                                                        |
+| Replug with parked write             | A due write awaits a source still loading                                                    | Replug does not reload the in-flight source. If its load fails, the write is refused because the data could not be read.                                                                                                                                                  |
 | Plugin restart                       | Persist U at 18:29; no due admission                                                         | Restart shell through emulated app at 18:31 with same profile/files. After commit, ownership and load: one end, began-late at 18:31 in full ISO form. Persist E; second restart at 18:32 makes no call.                                                                   |
 | Reinstall                            | Persist U at 18:29; old runs gone                                                            | Replace bundle fixture, retain profile files and mount at 18:31: one late end. Starting from E instead: none. A renamed profile is a different storage identity.                                                                                                          |
 | Push: future description             | U loaded at T-500 ms; no run                                                                 | Detach at T-500 ms. No marker write or not-performed line. Stop at T+500 ms after T passed during grace: still no missed-work line. A successor loading U then admits one late end. C1 mounted-deck proof; D adds file-backed push evidence.                              |
@@ -1035,6 +1039,8 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | Push: end outlasts grace             | Same durable E and open end                                                                  | Abort at existing deadline, logging grace interruption then rather than at commitment. Successor loads E and makes no call. Later outcomes start no effect/log.                                                                                                           |
 | Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched T                                           | Detach/reply/commit T+300 ms; old end fails in grace. U stays stored. After retirement/drain and load, successor attempts once. No due attempt history transfers; failure names no expected change.                                                                       |
 | Push: mark after success, succeeds   | U persisted; external end open; no acknowledgement                                           | After commit, success in grace permits a non-waiting in-body ended write. Drain E before hand-over: no successor repeat. A waiting write refuses; failed/deadline save can leave U and permit replay. An acknowledgement follow-on remains dropped. Assert file contents. |
+| Push: admission turn                 | A dispatched body writes during event handling or a due check in grace                       | Refuse the write because it needs another admission turn.                                                                                                                                                                                                                 |
+| Push: unavailable data               | A dispatched body writes unavailable kept data in grace                                      | Refuse before starting a kept read or retry.                                                                                                                                                                                                                              |
 | Push: parked due write               | Dispatched due awaits an unapplied write at T                                                | Detach rejects the old parked write; clearing its blocker cannot apply it. A new write from an active dispatched body may apply only without waiting and before release/deadline. No continuation or new due admission starts.                                            |
 | Push: file save already issued       | E issued; A idle at T; carried focus/r1                                                      | E/r1 saved: no replay. Proven U/r0: suppress load; first check replays E with no idle entry, then fresh-baseline/log. Unknown outcome: unknown-revision fallback. Cleanup bound with possible old writer also logs unconfirmed release.                                   |
 | Push: save queued only in core       | U save in flight; E/r1 core-queued; A idle T                                                 | Drain E while A holds files; B loads E/r1, no replay. Failed save with U/r0 suppresses load through first check, then rebases/logs. No refusal merely at commitment.                                                                                                      |
@@ -1182,12 +1188,12 @@ sources require no list and keep current lazy use. Validate entries at mount;
 refuse an unlisted due source on any encounter. An unimported or never-encountered
 omission is not detectable, so registration/restart teaching is substantive.
 
-| Name / contract                  | Benefit and cost                                                                                                                                                                                                                                                                                             | Decision                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| kept: complete membership        | Short, but can mean stored values and makes every ordinary kept deck register sources with no scheduling need.                                                                                                                                                                                               | Rejected.                                                                     |
-| keptSources: complete membership | Names source definitions clearly. If a source is already listed, adding due later needs no list edit, reducing one omission risk for closed content. But every kept deck must migrate, and omissions can refuse unrelated ordinary reads/presses only during use. It still cannot find an unimported source. | Rejected: the scheduling benefit does not justify that cost to non-due decks. |
-| dueSources: due-only discovery   | Directly names the mount-loading responsibility and leaves non-due decks unchanged. Adding due requires one list edit and a restart test, including closed content.                                                                                                                                          | Recommended.                                                                  |
-| due: due-only discovery          | Short but too easily confused with the source's obligation callback.                                                                                                                                                                                                                                         | Rejected for the deck member.                                                 |
+| Name / contract                  | Benefit and cost                                                                                                                                                                                                                                                                                                                                           | Decision                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| kept: complete membership        | Short, but can mean stored values and makes every ordinary kept deck register sources with no scheduling need.                                                                                                                                                                                                                                             | Rejected.                                                                     |
+| keptSources: complete membership | Names source definitions clearly. If a source is already listed, adding due later needs no list edit, reducing one omission risk for closed content. But every kept deck must migrate, and omissions can refuse unrelated ordinary reads/presses only during use. It still cannot find an unimported source.                                               | Rejected: the scheduling benefit does not justify that cost to non-due decks. |
+| dueSources: due-only discovery   | Directly names the mount-loading responsibility and leaves non-due decks unchanged. An unlisted due source in closed content may never be encountered and is silently unchecked. Registration tests exercise closed content and restart records to guard against omission. Adding due requires one list edit and a restart test, including closed content. | Accepted and implemented in C1.                                               |
+| due: due-only discovery          | Short but too easily confused with the source's obligation callback.                                                                                                                                                                                                                                                                                       | Rejected for the deck member.                                                 |
 
 A different API shape registers a source and its obligation callback together
 at the deck. Each obligation then has one declaration: a source has no `due`
@@ -1218,7 +1224,7 @@ The due API covers:
 - RunContext.write's due-origin ordering, overtaking/drop, cross-piece conflicts
   and authority refusal. Normal write ordering is unchanged. C2 implements
   cancellable requests for own-source and ordinary kept writes,
-  including non-waiting writes from active dispatched bodies during grace.
+  including non-waiting writes from active dispatched bodies during grace. A newer ordinary write or a newer ordinary press whose expected change targets the same source can overtake a parked due write.
   Processed detach disables due admission and pending work. No new host
   readiness permit, authored member or public stop signature is proposed.
 - Exclusive keeps existing supersession. Due admission waits for external
@@ -1366,23 +1372,28 @@ or predecessor due disablement until an integration-only slice.
 
 #### Open questions
 
-Resolve these with the owning implementation and its code review; the proposed
-directions below are not additional settled recovery rules.
+Questions 1–3 were delivered and tested in C1. Questions 4, 5 and 7 remain
+open for their owners; question 6 records the B decision.
 
-1. **Failed-read recovery and retries — owner: C1 integration.** #301 keeps a
+1. **Failed-read recovery and retries — C1 integration, delivered and tested in C1.** #301 keeps a
    required unreadable source pending. Inputs and successful reports from another
    source the reaction read can request a retry; clock beats, redraws, failure
-   delivery and unrelated reports cannot. Prove that this rule composes with
+   delivery and unrelated reports cannot. This rule composes with
    the loaded record's first due check, including transient kept-read and poll
-   failures, without an extra entry.
+   failures, without an extra entry. In `due-dispatch.test.ts`, “unreadable
+   obligation data can recover on replug and then admit late” and “completes
+   the loaded due check before a rollback baseline” cover these boundaries.
 
-2. **Retry permission — owner: C1 integration.** #301's `canRetryLoad` query
+2. **Retry permission — C1 integration, delivered and tested in C1.** #301's `canRetryLoad` query
    permits or refuses another load without establishing revision evidence. Due
-   work must use that existing boundary rather than introducing a retry timer.
+   work uses that existing boundary rather than introducing a retry timer.
+   `due-dispatch.test.ts` tests “holds the carried point through a failed due
+   read and its later permitted first check.”
 
-3. **Shape-reset ordering — owner: C1 integration.** #301 selects unknown,
-   shape reset, unread, then older revision. Prove this ordering composes with
-   the proposed due-check holds; it does not require a new recovery cause.
+3. **Shape-reset ordering — C1 integration, delivered and tested in C1.** #301 selects unknown,
+   shape reset, unread, then older revision. This ordering composes with C1's
+   due-check holds; it does not require a new recovery cause.
+   The same `due-dispatch.test.ts` test runs with and without a shape reset.
 
 4. **Advancing through distinct elapsed obligations — owner: C3, with C1's
    attempt model and E's teaching.** Rule 8 cannot distinguish another item in
@@ -1474,41 +1485,40 @@ directions below are not additional settled recovery rules.
 
 ## 10. Open questions and limits
 
-Recommendations below need acceptance before their dependent due slices.
+Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Later recommendations and C3-owned mechanics remain open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.
 
-1. **Wait versus skip.** Recommend non-reserving waits with explicit overtaking
+1. **Wait versus skip.** Accepted: non-reserving waits with explicit overtaking
    and possible starvation. This answers #359's wait-or-skip question in favour
-   of running a promised end when its prerequisites become available. C1–E wait
-   on this policy; C2 adds its write capability.
-2. **Due-only discovery and naming.** Recommend dueSources, not complete kept
+   of running a promised end when its prerequisites become available. C1 and C2 implement this policy in their scope.
+2. **Due-only discovery and naming.** Accepted: dueSources, not complete kept
    membership. Complete membership saves a list edit when due is added later,
    but costs every kept deck and detects no wholly unseen source. Due-only
    discovery requires an explicit registration/restart test when due is added,
-   including closed content. The single deck registration considered in §8
+   including closed content: otherwise a wholly unseen omitted source is silently never checked. The single deck registration considered in §8
    removes the double declaration and unlisted-due refusal at the stated cost
    to source-local teaching and reuse. C1 uses source-local `due` plus `dueSources`: locality and reuse
    outweigh the two-edit cost. Registration
    teaching and restart coverage remain required.
-3. **Past-at-load work / #361.** Recommend late admission from loaded records,
+3. **Past-at-load work / #361.** Accepted: late admission from loaded records,
    not #361's log-and-skip outcome: skipping a promised undo leaves it undone.
    Revise #361's past-record outcome and proving tests before it is picked up.
-   C1, D and E depend on acceptance; no discovery ticket should silently build
+   D and E must preserve this accepted policy; no discovery ticket should silently build
    the opposite past-moment policy.
-4. **Planning time and no-op.** Recommend pure perform(now) before first
+4. **Planning time and no-op.** Accepted: pure perform(now) before first
    admission, selected-set stability afterward, and one selected-no-effects
    diagnostic per mount for a valid empty result. An unchanged record repeats
-   that diagnostic after restart. C1/E wait on this contract and its run-body
+   that diagnostic after restart. C1 implements this contract; E must preserve its run-body
    timing limit; no extra testing API is proposed.
-5. **Persistence and interruption.** Recommend synchronous dispatch and no
+5. **Persistence and interruption.** Accepted: synchronous dispatch and no
    automatic detach/final-stop take-back. B drains ordinary failure
    take-backs and permitted writes from dispatched bodies within the same one-second bound.
    Durable expectation-time consumption can still lose recovery after abort,
    an unsaved take-back or an omitted required continuation. Prefer post-success
    marking for idempotent undo, while teaching replay if acknowledgement fails
-   or misses the deadline. C1 needs the remaining loss policy accepted; C2 adds
+   or misses the deadline. C1 implements the loss policy; C2 adds
    body writes, and D/E prove both strategies. No graceful app quit is assumed;
    the optional §5 observation gates no slice.
 6. **Complete scopes and conflict policy.** Recommend per-source net scopes

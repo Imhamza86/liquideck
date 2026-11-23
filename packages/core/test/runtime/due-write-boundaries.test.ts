@@ -59,11 +59,14 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
 
   it.each(["body", "expectation"] as const)("a refused ordinary change leaves a parked due piece intact (%s)", async origin => {
     const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
-    const { end, edit, invalid } = defineActions({ end: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }), edit: action(() => undefined), invalid: action(() => undefined, { expect: () => note.patch(() => { throw new Error("invalid edit"); }) }) });
+    // The due expectation leaves n=1 in memory, but cancelling it restores n=0.
+    // This edit is valid only before restoration and must therefore be refused.
+    const change = (data: { readonly n: number }) => { if (data.n === 0) throw new Error("invalid edit"); return { n: 2 }; };
+    const { end, edit, invalid } = defineActions({ end: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }), edit: action(() => undefined), invalid: action(() => undefined, { expect: () => note.patch(change) }) });
     const clock = timer(() => end()); const world = recordingWorld(); const running = mountDeck(deckOf([clock]), { at: MONDAY, world: world.world, log: () => undefined });
     await deliver(); running.advanceTo(later(1000)); await deliver(); running.perform(edit()); const editor = contextOf(world, "edit"); await editor.write(note, data => data);
     const due = contextOf(world, "end"); let refused = false; const waiting = due.write(note, () => ({ n: 9 })).catch(() => { refused = true; }); await deliver();
-    if (origin === "body") await expect(editor.write(note, () => { throw new Error("invalid edit"); })).rejects.toThrow("invalid edit"); else running.perform(invalid());
+    if (origin === "body") await expect(editor.write(note, change)).rejects.toThrow("invalid edit"); else running.perform(invalid());
     await deliver(); expect(refused).toBe(false); expect(due.signal.aborted).toBe(false); expect(running.read(note).value).toEqual({ n: 1 }); running.stop(); await waiting;
   });
 
@@ -132,6 +135,19 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     const reason = blocker === "group" ? "a press of its exclusive group is waiting" : "an ordinary press changing note is waiting";
     expect(logs.filter(line => line === `timer: what was due at ${later(1000).toISOString()}: end: its write of note is waiting: ${reason}`)).toHaveLength(2);
     running.retire(); await Promise.all(requests); running.stop();
+  });
+
+  it("names an earlier held ordinary write as the due write's blocker", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
+    const { edit, blocked } = defineActions({ exclusive: true }, { edit: action(() => undefined), blocked: action(() => undefined, { expect: () => slow.patch(() => { throw new Error("declined"); }) }) });
+    const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end()); const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); const logs: string[] = [];
+    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => source === slow ? load.promise : world.world.load(source) }, log: line => { logs.push(line); } });
+    await deliver(); running.read(note); await deliver(); running.advanceTo(later(1000)); running.perform(edit()); running.perform(blocked());
+    const first = contextOf(world, "edit").write(note, () => ({ n: 3 })).catch(() => undefined);
+    const second = contextOf(world, "end").write(note, () => ({ n: 4 })).catch(() => undefined); await deliver();
+    expect(logs).toContain(`timer: what was due at ${later(1000).toISOString()}: end: its write of note is waiting: an ordinary write of note is waiting`);
+    running.stop(); await Promise.all([first, second]);
   });
 
   it.each([false, true])("a grace write starts no load of unavailable data (previous failure: %s)", async failed => {

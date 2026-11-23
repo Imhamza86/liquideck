@@ -286,6 +286,17 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 });
 
 describe("kept obligations", () => {
+  it("does not teach that due bodies lack write authority", async () => {
+    for (const path of [
+      "deck-kit/skills/the-model/SKILL.md",
+      "deck-kit/skills/build-a-key/SKILL.md",
+      "deck-kit/agents/curator.md",
+      "deck-kit/agents/designer.md",
+    ]) {
+      const text = await prose(path);
+      expect(text).not.toMatch(/due.{0,80}(?:bodies|runs|actions).{0,100}(?:cannot|can not|may not|must not|never|are unable to|are not allowed to|do not)\s+(?:\w+\s+){0,3}write/i);
+    }
+  });
   it("teaches registration, fresh late selection, explicit start settlement and post-success acknowledgement", async () => {
     const model = await prose("deck-kit/skills/the-model/SKILL.md");
     const build = await prose("deck-kit/skills/build-a-key/SKILL.md");
