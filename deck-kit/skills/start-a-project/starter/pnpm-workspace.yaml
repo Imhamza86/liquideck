@@ -1,4 +1,6 @@
 # esbuild ships its binary as an optional platform package; its install script
-# only double-checks that, so it is not needed.
+# only double-checks that, so it is not needed. Nx's install script only warms
+# its daemon, which nothing here uses.
 allowBuilds:
   esbuild: false
+  nx: false
