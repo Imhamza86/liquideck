@@ -85,7 +85,7 @@ What you built and in which files, with the push exit code and message for an in
 
 ## Registering and showing owed work
 
-Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by-kept-data). You own the registration test; use the curator's saved records and exercise conditional container, dial and strip paths. Follow the model's [reaction guards](../skills/the-model/SKILL.md#reaction-guards) for late feedback.
+Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by-kept-data). You own the registration test; use the curator's saved records. Follow the model's [reaction guards](../skills/the-model/SKILL.md#reaction-guards) for late feedback.
 
 When the design needs overlap or sequencing between actions, relay that need
 to the curator through the orchestrating agent; action groups and follow-ons
