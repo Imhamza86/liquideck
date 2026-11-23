@@ -317,9 +317,9 @@ against the cancelled runs' restored fields before cancelling anything, and
 apply it after take-back. An invalid ordinary change leaves the piece intact;
 an older held ordinary write cannot overtake a newer due request. An overtaken acknowledgement can leave the undo owed. Ready due requests keep call order
 within a piece. Across pieces, C2 applies ready requests by scheduled moment,
-then due-list order, whatever order they were called in. C3 applies them in
-call order instead, and never makes one piece's request wait on, or be
-refused because of, another piece's request on ordinary data
+then due-list order, whatever order they were called in. C3 keeps that
+order, and never makes one piece's request wait on, be refused because of, or
+overtake another piece's request on ordinary data
 ([§4](#when-two-due-pieces-meet-on-one-source)).
 
 The accepted non-reserving wait and ordinary input precedence are implemented for **due-origin** `RunContext.write` in C2. Ordinary runs retain their input-order contract. Serial physical
@@ -539,33 +539,41 @@ another obligation before its set changes anything” in `due-review.test.ts`
 and “refuses another listed due source before evaluating the write callback”
 in `due-writes.test.ts`).
 
-**What the accepted rule decides here, and what it doesn't.** The accepted
-conflict rule concerns a due write that would wait on another due operation's
-unfinished scope. It decides two things:
+**What the accepted rule decides on ordinary data.** The accepted conflict
+rule concerns a due write that would wait on another due operation's
+unfinished scope. On ordinary data its position has three parts:
 
-- **No due-on-due wait.** No due write may wait on another piece's work, so a
-  queue behind another piece's parked request is excluded.
-- **Listed due sources.** On a listed due source, a piece's own write during
-  another piece's unfinished external scope of that source is rejected,
-  cancels its piece and is logged. This covers the `lightsTimer` example
-  above, and a piece writing its own source while another piece's request
-  for it is parked.
+- It **excludes** one option: a due write may not queue behind another
+  piece's parked request.
+- It **neither requires nor forbids** refusing a write that does not need to
+  wait.
+- Its rejection remedy is **never triggered**. Under the recommendation below,
+  a due write on ordinary data waits only on ordinary blockers (`:3548`), so
+  no write waits on due work.
 
-It does not decide anything for ordinary data. Ordinary data has no due
-comparison, and on such a source a due write never waits on due work at all
-(`:3548`). So the rule is never triggered there, and it does not require
-refusing a write that need not wait. Refusing such a write would be a new
-policy, which must be argued on its own merits below.
+Refusing such a write would therefore be a separate policy, argued on its own
+merits below.
 
-**Recommendation: call-order application.** On ordinary data, two pieces'
-requests are independent:
+On a **listed due source** the rule decides more. A piece's own write during
+another piece's unfinished external scope of that source is rejected,
+cancels its piece and is logged. This covers the `lightsTimer` example above.
+It also covers a piece writing its own source while another piece's request
+for that source is parked. That case arises only when the piece was admitted
+before the other piece's write was called. A due write touches its
+operation's sources when it is called (`touchOperation`, `:3638`), while its
+open run keeps that operation pending. A piece not yet admitted therefore
+waits for it (`dueReadiness`, `:2857`; `externalChange`, `:2780`, checked at
+`:2873`) and is never refused.
+
+**Recommendation: keep C2's application order.** On ordinary data, two
+pieces' requests are independent:
 
 - Each request waits only on ordinary blockers, as in C2.
 - No request waits on, is refused because of, or overtakes another piece's
   request.
-- Ready requests apply in call order across pieces. This replaces C2's
-  scheduled-moment, then list order. Within a piece, requests keep call order
-  as before.
+- Requests released together apply by scheduled moment, then `dueSources`
+  order, then call order (`:3558`–`:3559`). Within a piece, requests keep call
+  order.
 - Each updater runs on the value current when it applies.
 
 On a listed due source, the accepted rule above applies. The exact conflict
@@ -583,30 +591,66 @@ Two further rules keep C2's behaviour:
   so it cannot form a cycle (§4 above). On ordinary data this is
   conservative, not required, and it costs only delay.
 - **An applied write imposes nothing.** If another piece's write has already
-  applied, a later due write applies in call order.
+  applied, a later due write applies after it.
 
-The remaining difference from strict call order is a request held by an
-ordinary blocker. It still applies after a later-called request that was not
-held. For a field an updater sets without reading it, the earlier call's
-value then lands last. An author who needs such a field to follow call order
-has two options. They can derive it from the current value, or put the
-conflicting actions in one exclusive group, which serializes their pieces at
-admission.
+**Why due order rather than call order.** Neither order holds in general. A
+request held by an ordinary blocker applies after any later request that was
+not held, under either rule. The two differ only for requests released
+together, such as writes waiting on one shared load. There, due order is
+fixed by the data, while call order is set by how long each body took to
+reach its write. In sketch S10, appends called as `three`, `one`, `two` end
+as `one;two;three;` under due order, and would end as `three;one;two;` under
+call order. Due order is the better choice for:
 
-| Choice on ordinary data for two pieces' requests                       | Benefits                                                                                                                                                                      | Costs                                                                                                                                                                                                                                                                                                                                         | Decision                                   |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Keep C2: independent waits, ready requests in moment then list order   | No change. Updaters compose; no refusal or cancellation.                                                                                                                      | Requests released together apply in an order unrelated to when they were called, so a later call can land before an earlier one even when neither was held.                                                                                                                                                                                   | Close alternative.                         |
-| Call-order application: independent waits, ready requests in call order | Updaters compose and shared sources keep every change. Requests released together follow call order, as writes within a piece and ordinary writes do. No refusal, cancellation or new log line. | A request held by an ordinary blocker still lands after a later unheld one, so a non-reading field can end with the earlier call's value. This is the same last-applied outcome as C2 and is not logged.                                                                                                                                       | **Recommended.**                           |
-| Wait in call order behind the parked request                           | Exact call order, and updaters compose.                                                                                                                                       | A due write waiting on another piece's work is the wait the accepted rule rejects, acyclic or not.                                                                                                                                                                                                                                             | Rejected by the accepted rule.             |
-| Refuse the newer write and cancel its piece                            | No due change lands between an earlier-called parked request and its application, and every collision is logged.                                                              | Shared ordinary sources lose work whenever requests overlap: three reminders appending to `history` while it loads keep one append, and two pieces are cancelled with take-back. A cancelled piece's later own-source acknowledgement is lost too, leaving its undo owed. Separate sources defeat a shared log, and an exclusive group delays independent timers. Not required by the accepted rule. | Rejected.                                  |
-| The newer due write overtakes the parked one, as an ordinary write does | Newest value wins without waiting.                                                                                                                                            | The earlier piece's change is dropped and its piece cancelled, including a parked own-source acknowledgement, leaving its undo owed. Ordinary input overtakes because it has precedence over due work; due pieces have none over one another.                                                                                                   | Rejected.                                  |
+- a shared log or list that is read in due order;
+- any deck whose result should not depend on how quickly each body ran.
+
+Call order would be better only where the moment a body reached its write is
+itself the intended order. That ordering is not a due-work concept, and a
+held request breaks it anyway. Keeping C2's order also changes no code and
+keeps its committed test.
+
+**Where refusal would be better.** Take an ordinary `lights` source whose
+`mode` field is set without reading it. A focus end sets it to cool, a
+sunset timer sets it to warm, and each has a follow-on that assumes the mode
+it set, such as announcing it. Suppose the earlier-due writer is held behind
+an ordinary blocker and the later one applies first.
+
+- **Under refusal,** the later writer is refused and its piece cancelled,
+  with a log line, before its follow-on runs.
+- **Under the recommendation,** both apply, so the earlier-due mode lands
+  last and unlogged. The later piece's follow-on has meanwhile acted on a mode
+  that no longer holds.
+
+The final `mode` is the same either way; refusal adds the log line and stops
+the stale follow-on. For this deck, refusal is the better outcome. The
+recommendation still wins, for two reasons:
+
+- Two actions whose effects conflict are already the case §4 assigns to one
+  exclusive group, even when their expected fields are equal. The group
+  serializes their pieces at admission, and the later admitted action
+  supersedes the earlier one visibly.
+- Refusal is source-wide. It cannot tell a conflicting set-style field from a
+  composing append on the same source, so it would also cancel the `history`
+  appends above.
+
+The residual cost is real: a deck that leaves such actions ungrouped gets
+an unlogged last-applied value.
+
+| Choice on ordinary data for two pieces' requests                       | Benefits                                                                                                                                                                                                           | Costs                                                                                                                                                                                                                                                                                                                                                                  | Decision                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Keep C2: independent waits, requests released together in due order   | Updaters compose and shared sources keep every change. Requests released together apply in the same order on every run, whatever each body's latency; a shared log reads in due order (S10). No refusal or cancellation, and no code change. | A held request still lands after a later unheld one, so a field set without reading can end with the earlier-due value, unlogged. Requests released together ignore call order.                                                                                                                                                                                        | **Recommended.**                          |
+| Call order: independent waits, requests released together in call order | Updaters compose. Requests released together follow call order, as writes within a piece do. No refusal or cancellation.                                                                                          | The order of requests released together depends on body latency: S10's appends would end `three;one;two;`. The held-request gap is the same as C2's. Changes C2's code and its committed test.                                                                                                                                                                        | Close alternative.                        |
+| Wait in call order behind the parked request                           | Exact call order, and updaters compose.                                                                                                                                                                            | A due write queued behind another piece's work is the one option the accepted rule excludes, acyclic or not.                                                                                                                                                                                                                                                          | Excluded by the accepted rule.            |
+| Refuse a write that meets another piece's parked request              | No due change lands between an earlier-called parked request and its application, and every collision is logged. Better for an ungrouped set-style field whose writers' follow-ons assume their own value (`lights` above). | Shared ordinary sources lose work whenever requests overlap: three reminders appending to `history` while it loads keep one append, and two pieces are cancelled with take-back. A cancelled piece's later own-source acknowledgement is lost too, leaving its undo owed. Separate sources defeat a shared log, and an exclusive group delays independent timers. Neither required nor forbidden by the accepted rule. | Rejected.                                 |
+| The newer due write overtakes the parked one, as an ordinary write does | Newest value wins without waiting.                                                                                                                                                                                 | The earlier piece's change is dropped and its piece cancelled, including a parked own-source acknowledgement, leaving its undo owed. Ordinary input overtakes because it has precedence over due work; due pieces have none over one another.                                                                                                                         | Rejected.                                 |
 
 Refusal and overtaking both cancel a piece and abort its runs with take-back.
 Under the accepted scope rules, a cross-source due piece's take-backs belong
 to its external scope for each listed source it wrote, so either can cause a
 further comparison. That is C3 behaviour; C2 refuses those writes (`:2867`,
-`:3614`). Call-order application cancels nothing. Teaching follows with C3's
-code.
+`:3614`). Neither ordering choice cancels anything. Teaching follows with
+C3's code.
 
 ### A moment that elapses behind an open piece
 
@@ -1255,11 +1299,11 @@ is the interim outcome the C3 test must change, or keep, with its evidence.
 | C3 test                                              | Proving assertion                                                                                                                                                                                                                                                                                                                         | C2 today                                                                                                                                                                                                            |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A later piece's write passes a parked request        | P at 18:30 parks an updater write of `note` (`n + 1`, `by: "p"`) behind a waiting press of its exclusive group. Q at 18:31 writes `note` (`n + 1`, `by: "q"`): it applies at once, with no wait, refusal or conflict line. When P's blocker clears, P's updater runs on Q's value: `n` is 2 and `by` is `"p"`. Neither piece is cancelled. | Same (sketch S9; `dueWriteWait`, `runtime.ts:3548`; `keptChange` on the current value, `:3631`). Kept. |
-| Updaters compose on a shared source                  | Pieces at 18:30, 18:31 and 18:32 each append their name to a shared ordinary `history` while it loads, called in the order 18:32, 18:30, 18:31. After the load, `history` holds all three appends in call order. No refusal, cancellation or conflict line.                                                                     | All three land in moment order (sketch S10; `checkDueWrites`, `:3558`). C3 changes only the order.                                                                                                                  |
-| Call order decides across pieces                     | With `note` loading, a piece at 2 s writes first, then pieces at 1 s. Every request applies, in call order. Within one piece, two writes keep call order.                                                                                                                                                                              | Moment, then list, then call order: every increment lands, and the first call applies last (“ready requests keep call order within a piece and scheduled moment then list order across pieces”, `due-writes.test.ts`). C3 replaces this assertion. |
-| A piece's own write meets another piece's parked request | Accepted rule, listed due source. P at 18:30 parks a write of Q's listed source behind a waiting press of P's exclusive group. Q, admitted at 18:31, writes its own source: refused at once with the cross-piece line naming P and 18:30, and Q's piece is cancelled with the conflict reason. Q's source then holds only P's change. | Not reachable: P cannot write Q's listed source at all (`runtime.ts:3614`). |
+| Updaters compose on a shared source                  | Pieces at 18:30, 18:31 and 18:32 each append their name to a shared ordinary `history` while it loads, called in the order 18:32, 18:30, 18:31. After the load, `history` holds all three appends in moment order, `18:30;18:31;18:32;`, whatever the call order. No refusal, cancellation or conflict line.                                                                     | Same: all three land in moment order (sketch S10; `checkDueWrites`, `:3558`–`:3559`). Kept.                                                                                                                  |
+| Due order decides across pieces                      | With `note` loading, a piece at 2 s writes first, then pieces at 1 s. Every request applies, by moment, then `dueSources` order, then call order, so the first call applies last. Within one piece, two writes keep call order.                                                                                                                                                                              | Moment, then list, then call order: every increment lands, and the first call applies last (“ready requests keep call order within a piece and scheduled moment then list order across pieces”, `due-writes.test.ts`). Kept; C3 keeps this assertion. |
+| A piece's own write meets another piece's parked request | Accepted rule, listed due source. Q at 18:29 is admitted and its body stays open. P at 18:30 then parks a write of Q's listed source behind a waiting press of P's exclusive group. Q writes its own source: refused at once with the cross-piece line naming P and 18:30, and Q's piece is cancelled with the conflict reason. Q's source then holds only P's change. | Not reachable: P cannot write Q's listed source at all (`runtime.ts:3614`). |
 | A pending piece waits, not conflicts                 | While P's request for `note` is parked, R's initial set expects a change of `note`. R logs `an external change of note has not settled` once, holds nothing, and admits after P's operation settles. No conflict line; an ordinary press of `note` still overtakes P meanwhile.                                                              | Same wait (`externalChange`, `runtime.ts:2779`, `:2873`; the wait line is seen in sketch S9). Kept.                                                                                                                  |
-| An applied write imposes nothing                     | P's write of `note` has applied and P's body is still open. Q's write of `note` applies at once in call order; no conflict line, no cancellation.                                                                                                                                                                                         | Same (`runtime.ts:3548` ignores due operations). Kept.                                                                                                                                                              |
+| An applied write imposes nothing                     | P's write of `note` has applied and P's body is still open. Q's write of `note` applies at once, after P's; no conflict line, no cancellation.                                                                                                                                                                                         | Same (`runtime.ts:3548` ignores due operations). Kept.                                                                                                                                                              |
 | Ordinary input still overtakes                       | With P's request still parked and Q's already applied, a newer ordinary write of `note` overtakes P's request under C2's rule. Q's applied change stays; P's piece is cancelled.                                                                                                                                                           | Ordinary overtaking as in “ordinary writes overtake a parked due request and cancel every remaining part”, `due-writes.test.ts`. Kept.                                                                               |
 | B elapses while A is open                            | Reminders A 18:30 and B 18:31 in one source. A begins 18:30, its body stays open, the clock moves to 18:32, then A works. One late B at 18:32 with began-late and context `now` 18:32; no skip line. Run with A consuming in `expect`, and with A's body acknowledging after success.                                                         | B is skipped with `the next recurring moment is not in the future` and not called in this mount (sketches S1 and S2; `runtime.ts:3005`–`:3010`).                                                                    |
 | A mount after both times, earliest-only plan         | Load at 18:32: A late, then the skip line for B with `it was already due when the work before it began`, no B call; later beats are quiet. A new mount at 18:33 from the same record performs B once.                                                                                                                                       | Same outcome under the old reason (sketch S3). Only the reason changes.                                                                                                                                    |
@@ -1319,7 +1363,7 @@ evidence. Each mounted-core row uses the controlled-clock setup above.
 
 | Event          | Parked request on ordinary data                                                                                                                 | Refused piece and its record (listed due source)                                                                                                                                                                                                 | Elapsed moment                                                                                                                                                                                                                   | Test that pins it                                                                                                                                                                                                                                                                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Replug         | Stays parked and applies in call order once its blocker clears. If its source's load had failed, the replug reload decides it, as in “Replug with parked write” below. | Stays refused. The moment remains attempted, so no second call in this mount. A record still owed logs still-due once when the piece settles.                                                                                                          | The open piece keeps its begin time. A moment that passes during the replug and before settlement is admitted late at settlement.                                                                                                | Mounted core: park P and Q requests on loading `note`, replug, resolve the load: both apply in call order, one wait line each. Refuse a conflicting piece, replug, advance: no second call. Open A across a replug at 18:31 and settle at 18:32: one late B.                                                                                            |
+| Replug         | Stays parked and applies in due order once its blocker clears. If its source's load had failed, the replug reload decides it, as in “Replug with parked write” below. | Stays refused. The moment remains attempted, so no second call in this mount. A record still owed logs still-due once when the piece settles.                                                                                                          | The open piece keeps its begin time. A moment that passes during the replug and before settlement is admitted late at settlement.                                                                                                | Mounted core: park P and Q requests on loading `note`, replug, resolve the load: both apply in moment order, one wait line each. Refuse a conflicting piece, replug, advance: no second call. Open A across a replug at 18:31 and settle at 18:32: one late B.                                                                                            |
 | Push           | Refused at processed detach with `this build detached` and never applied, as C2 already does. Its change is lost unless the successor's record owes it again. | Refused in the predecessor. After retirement and the covering-save drain, the successor loads the record with no attempt memory. If the take-back was saved, or the post-success acknowledgement never applied, it performs the owed moment once, late. | A moment that elapses during grace is not admitted by the predecessor. The successor admits it late from the loaded record. A moment skipped before detach stays in the record and is admitted once late.                          | Mounted core, then D: `retire` with two parked requests; both log `this build detached` (“rejects every parked request without waiting for its shared load”, `due-writes.test.ts`, detach). Mount a successor on the stored record at 18:32: one late B, and one late attempt for a refused piece whose record still owes it. |
 | Plugin restart | Lost with the process; never applied or saved. If final stop runs first, it is refused with `the deck stopped`.                                | As push, but the new mount reads whatever reached disk, with no retirement drain. An unsaved take-back or acknowledgement leaves the earlier stored record.                                                                                         | As push: the new mount admits any reached moment from the record once, late.                                                                                                                                                    | Mounted core: stop with a parked request (the same test, stop variant), then `mountDeck` a new deck on the same recording world at 18:32: one late B, no applied parked change. D adds the emulated-app restart; whether final stop runs is its open question 5.                                                          |
 | Reinstall      | As plugin restart.                                                                                                                              | As plugin restart, with the profile files retained.                                                                                                                                                                                              | As plugin restart.                                                                                                                                                                                                               | Mounted core: as plugin restart, starting a new deck definition on the same stored record. D adds bundle replacement with retained profile files.                                                                                                                                                                                                    |
@@ -1588,7 +1632,7 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on #301's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; #369 decision; #301 counter/report/detach request; kept persistence/#347; no due API |
 | C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission and cancel never-begun pieces; C2 owns body-write handling. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                              | B; #301; due API/admission and discovery (adopted by C1)                                |
 | C2. Permit non-blocking due writes        | Admit separate cancellable due-body requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                                               | C1; due-write ordering acceptance                                                       |
-| C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection, replacing C2's refusal of another listed due source. On ordinary data, two pieces' requests stay independent and ready ones apply in call order; refusal is limited to the accepted rule on listed due sources (§4). A next moment that elapsed after its piece began is admitted late; one already due at the begin is skipped (§4). Mounted-deck tests under a controlled clock pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection, every row of §6's C3 cases and past-next recurrence/restart. C3's tests first pin each row's “C2 today” outcome against the C2 code, then show the change; this includes the two C2 tests named there whose expected outcome C3 changes. Until C3, C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input. | C2; net-scope and conflict-policy acceptance (accepted); §4's two C3 decisions          |
+| C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection, replacing C2's refusal of another listed due source. On ordinary data, two pieces' requests stay independent and ready ones keep C2's order; refusal is limited to the accepted rule on listed due sources (§4). A next moment that elapsed after its piece began is admitted late; one already due at the begin is skipped (§4). Mounted-deck tests under a controlled clock pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection, every row of §6's C3 cases and past-next recurrence/restart. C3's tests first pin each row's “C2 today” outcome against the C2 code, then show the change; this includes the C2 test named there whose expected outcome C3 changes. Until C3, C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input. | C2; net-scope and conflict-policy acceptance (accepted); §4's two C3 decisions          |
 | D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, failed/deadline saves, dropped required continuations, serialized successive pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                 | C3; C1/C2 host controls; interruption-policy acceptance                                 |
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                             | C1–D and applicable API/design/teaching acceptance                                      |
 
@@ -1692,8 +1736,8 @@ adds a new could-not-be-worked-out planning warning after detach.
 **C3 enables cross-piece changes** with the attribution, net comparison and
 conflict tests in §4, replacing that explicit interim refusal. On ordinary
 kept data, another due piece's body write never overtakes, queues behind or
-is refused because of a parked request. Ready requests apply in call order,
-and a pending piece's expected change waits
+is refused because of a parked request. Ready requests keep C2's order, by scheduled
+moment, then due list, then call, and a pending piece's expected change waits
 ([§4](#when-two-due-pieces-meet-on-one-source)). Refusal is limited to the
 accepted conflict rule on listed due sources. Overtaking stays an
 ordinary-change rule. C3 also applies the begin-time rule for elapsed moments
@@ -1825,7 +1869,7 @@ their owners; question 6 records the B decision.
 
 ## 10. Open questions and limits
 
-Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Question 6 is accepted for C3. Questions 7 and 8 are C3 recommendations awaiting acceptance.
+Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Question 6 is accepted for C3. Questions 7 and 8 are C3 recommendations awaiting acceptance. Question 9 is open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.
@@ -1888,32 +1932,44 @@ reopen those contracts.
    an old-time recurrence through each missed period; and an author-declared
    independence flag on `DueWork`. Teach next-from-run-now and the plan-time
    sweep. §6's C3 cases pin each row. C3–E wait on this decision.
-8. **Two due pieces on one ordinary source.** The accepted conflict rule
-   decides only two things: no due write may wait on another piece's work,
-   and on a listed due source a write during another piece's external scope
-   is refused and logged. It does not decide ordinary data, where a due write
-   never waits on due work (§4).
+8. **Two due pieces on one ordinary source.** On ordinary data the accepted
+   conflict rule excludes one option: a due write may not wait behind another
+   piece's parked request. It neither requires nor forbids refusing a write
+   that need not wait. Under the recommendation no write on ordinary data
+   waits on due work (`:3548`), so its rejection remedy is never triggered.
+   On a listed due source, a write during another piece's external scope is
+   refused and logged (§4).
 
-   Recommend call-order application. Each request waits only on ordinary
-   blockers, ready requests apply in call order across pieces instead of
-   C2's scheduled-moment then list order, and no request is refused,
-   overtaken or cancelled because of another piece. Updater writes keep
-   composing on the current value, so a shared `history` keeps every append.
-   The cost: a request held by an ordinary blocker still lands after a later
-   unheld one, so a field set without reading the current value can end with
-   the earlier call's value, unlogged, as in C2.
+   Recommend keeping C2's application order. Each request waits only on
+   ordinary blockers; ready requests apply by scheduled moment, then
+   `dueSources` order, then call order; and no request is refused, overtaken
+   or cancelled because of another piece. Updater writes keep composing on
+   the current value, so a shared `history` keeps every append, and requests
+   released together land in the same order on every run, whatever each
+   body's latency: S10 ends `one;two;three;`. That suits a shared log or list
+   read in due order. The cost: a request held by an ordinary blocker still
+   lands after a later unheld one, so a field set without reading the current
+   value can end with the earlier-due value, unlogged.
 
-   The strongest alternative is refusal: refuse a write that meets another
-   piece's parked request, and cancel its piece. It would keep a
-   non-reading field in call order and log every collision. But it is not
-   required by the accepted rule. It keeps one of three overlapping appends
-   to a shared source, cancels the other two pieces with take-back, and
-   leaves a cancelled piece's acknowledgement undone. Keeping C2's order
-   unchanged is a close alternative; it differs only in the order of requests
-   released together. Also rejected: waiting in call order, which the
-   accepted rule forbids, and letting the newer write overtake, which drops
-   an earlier piece's change and acknowledgement. §6's C3 cases and its
-   lifecycle table pin each row. C3 waits on this decision.
+   The close alternative is call-order application. It would order requests
+   released together by when each body reached its write, which depends on
+   body latency (S10 would end `three;one;two;`). It leaves the held-request
+   gap unchanged and replaces C2's code and committed test.
+
+   The strongest other alternative is refusal: refuse a write that meets
+   another piece's parked request, and cancel its piece. It is better for an
+   ungrouped set-style field whose writers' follow-ons assume the value they
+   set, such as a `lights` mode set cool by a focus end and warm by a sunset
+   timer: refusal logs the collision and stops the stale follow-on, while the
+   recommendation lets the earlier-due mode land last, unlogged. The
+   recommendation still wins. Conflicting actions belong in one exclusive
+   group, which serializes them visibly at admission. Refusal is source-wide:
+   it keeps one of three overlapping appends to a shared source, cancels the
+   other two pieces with take-back, and leaves a cancelled piece's
+   acknowledgement undone. Also rejected: waiting behind the parked request,
+   which the accepted rule excludes, and letting the newer write overtake,
+   which drops an earlier piece's change and acknowledgement. §6's C3 cases
+   and its lifecycle table pin each row. C3 waits on this decision.
 9. **Loss without confirmed release.** The late-confirmation warning is the
    only announcement that an unconfirmed old writer may have overwritten kept
    data, and it fires only when the same shell later confirms that writer's
