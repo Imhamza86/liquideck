@@ -14,7 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
 import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type PushResponse } from "../../src/live/live-folder.js";
-import { startShell } from "../../src/live/shell.js";
+import { DeckWorker, startShell } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { useTemporaryHome } from "../temporary-home.js";
 
@@ -84,8 +84,8 @@ const nativeNow = performance.now.bind(performance);
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
-  // A push whose budget was bound to the controlled clock expires on real
-  // time again, so cleanup can join it even when its shell never answered.
+  // `Date.now` follows real time again, so cleanup can join an in-process
+  // push even when its shell never answered. This also removes `settle` spies.
   vi.restoreAllMocks();
   pruningGate.beforeRemove = () => Promise.resolve();
   // A failed test may still have a deliberately blocked native thread and a
@@ -192,20 +192,39 @@ async function pacedPush(p: Awaited<ReturnType<typeof installed>>, label: string
 /** The acknowledgement budget an in-process push grants the shell; only the controlled clock spends it. */
 const PUSH_BUDGET_MS = 2_000;
 
+/** The shell's retirement grace: settlement may take this long on the clock its deadline timers run on. */
+const RUN_SETTLE_MS = 1_000;
+
 /**
- * Push in process with its acknowledgement budget on the controlled clock.
- * The push measures that budget with `Date.now` while polling on native
- * timers, so held prune I/O or slow native worker start-up would otherwise
- * spend it in real time and turn the shell's later answer into "no shell
- * answered". Binding `Date.now` to the faked `performance` clock leaves only
- * the test's explicit advances to spend it; waits for the answer itself keep
- * their own native bounds. The shell's retirement readings move with the same
- * clock as its faked timers until `afterEach` restores real time.
+ * Run the rest of a test on one controlled clock. The shell reads
+ * `Date.now` when retirement begins and again when settlement starts, then
+ * waits out the remainder of the grace on `setTimeout`; an in-process push
+ * measures its budget with `Date.now` too. Faking the timers alone would leave
+ * those readings on real time, so a runner that is slow between them would
+ * spend a grace the faked deadline has not reached. Binding `Date.now` to the
+ * faked `performance` clock leaves only the test's explicit advances to spend
+ * either budget; `until` and other native waits keep their own real bounds.
+ *
+ * Wall-clock stamps from `new Date()` stay real. CLI pushes run in another
+ * process and write their request times from its real clock, and the shell
+ * compares those with the status and response times it writes itself.
+ * `afterEach` restores real timers and `Date.now`.
  */
-function controlledPush(p: Awaited<ReturnType<typeof installed>>) {
+function useControlledClock(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const base = Date.now();
   const origin = performance.now();
   vi.spyOn(Date, "now").mockImplementation(() => base + Math.trunc(performance.now() - origin));
+}
+
+/**
+ * Push in process with its acknowledgement budget on the test's controlled
+ * clock. The push polls on native timers, so held prune I/O or slow native
+ * worker start-up would otherwise spend the budget in real time and turn the
+ * shell's later answer into "no shell answered".
+ */
+function controlledPush(p: Awaited<ReturnType<typeof installed>>) {
+  if (!vi.isMockFunction(Date.now)) throw new Error("An in-process push needs the test's controlled clock.");
   return pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: PUSH_BUDGET_MS });
 }
 
@@ -433,6 +452,39 @@ it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions
   expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
 });
 
+// Regression for #423: settlement that starts more than the grace of real
+// time after retirement began must still measure the grace on the controlled
+// clock that runs its deadline timer, rather than finding it already spent.
+it("measures the grace on the controlled clock when settlement starts late in real time", async () => {
+  useControlledClock();
+  const p = await installed();
+  p.tap();
+  await until(() => { expect(lines(p.old)).toContain("START:0"); });
+  const candidate = await p.candidate();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The saved method is called with its actual worker receiver.
+  const settle = DeckWorker.prototype.settle;
+  const late = Promise.withResolvers<undefined>();
+  vi.spyOn(DeckWorker.prototype, "settle").mockImplementation(async function (this: DeckWorker, shutdown: AbortSignal) {
+    await new Promise<void>(resolve => { nativeTimer(resolve, RUN_SETTLE_MS + 100); });
+    late.resolve(undefined);
+    return settle.call(this, shutdown);
+  });
+  await writeCurrent(p.original.folder, candidate.id);
+  // As in `pacedPush`, the successor's native replay is delivered on the controlled clock.
+  await until(() => { expect(observations.workers.some(worker => worker !== p.old && produced(worker, "NEW0"))).toBe(true); });
+  await vi.advanceTimersByTimeAsync(5);
+  await until(async () => { const status = await readStatus(p.original.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("running"); });
+  await late.promise;
+  await finishRetiring(p.old);
+  expect(lines(p.old)).not.toContain("ABORT:0");
+  expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
+  expect(text(p.images.at(-1))).toContain("NEW0");
+});
+
+// Grace tests that fake `Date` itself, `new Date()` included, do so from the
+// moment the grace matters. No push runs in them, so no wall-clock stamp is
+// compared with another process, and every reading the shell takes follows
+// the same faked clock as its deadline timers.
 it.each(["responsive", "unresponsive"] as const)("keeps %s hung work until exactly the one-second grace bound, then owns stop and native termination", async response => {
   const p = await installed();
   p.tap();
@@ -647,7 +699,7 @@ it("a replay refusal restores the old execution and state without retiring it", 
 });
 
 it("preserves repeated real pushes published while acknowledged predecessors are still settling", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  useControlledClock();
   const p = await installed();
   p.tap();
   await until(() => { expect(lines(p.old)).toContain("START:0"); expect(produced(p.old, "OLD1")).toBe(true); });
@@ -695,7 +747,7 @@ it("preserves repeated real pushes published while acknowledged predecessors are
 }, 30_000);
 
 it.each(["new", "previously accepted"] as const)("preserves a %s complete publication before its pointer/request selection", async publication => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  useControlledClock();
   const p = await installed("idle");
   const a = await pacedPush(p, "A", "gated");
   await p.old.exit;
@@ -742,7 +794,7 @@ it.each(["new", "previously accepted"] as const)("preserves a %s complete public
 }, 30_000);
 
 it("permits republishing an obsolete accepted build while its older storage awaits prune I/O", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  useControlledClock();
   const p = await installed("idle");
   const a = await pacedPush(p, "A", "gated");
   await p.old.exit;
@@ -786,7 +838,7 @@ it("permits republishing an obsolete accepted build while its older storage awai
 }, 30_000);
 
 it("retains the previous accepted build after its worker crashes before a later replacement", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  useControlledClock();
   const p = await installed("idle");
   const b = await pacedPush(p, "B", "idle");
   await p.old.exit;
