@@ -1809,6 +1809,15 @@ reopen those contracts.
    one timer cancel another's earlier work and its acknowledgement. The cost is
    the refused piece's work in this mount. §6's C3 cases pin each row. C3 waits
    on this decision.
+9. **Loss without confirmed release.** The late-confirmation warning is the
+   only announcement that an unconfirmed old writer may have overwritten kept
+   data, and it fires only when the same shell later confirms that writer's
+   release. After a restart or reinstall without that confirmation, the loss
+   is never announced: a fresh shell keeps no record of the unconfirmed writer
+   and loads what the file holds, so a due end the successor had saved can be
+   gone silently. [Kept sources](kept-sources.md#limits) records this as a
+   known limit. Open: accept it for owed records, or keep the uncertainty
+   record across shells so a later shell can warn.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
 C1/C2 and the D/E integration evidence. C1 adopted and implements the

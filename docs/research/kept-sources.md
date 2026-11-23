@@ -261,6 +261,30 @@ one shell, unconfirmed writers remain owned across pushes. A fresh shell loses
 that bookkeeping; it cannot prove that an older writer stopped merely by
 loading the file.
 
+**Which sources the warning names.** It names every kept source the deck
+holds, whether or not this deck has saved it, and that scope is kept on
+purpose. A deck holds a kept source once it has begun loading it, which it
+does as soon as anything in the deck first uses it: a key, an action, or a
+listed due source at mount. A confirmation that arrives while that load is
+still under way names the source too. An old writer's late save replaces
+the file whether or not the successor ever saved, so a source the successor
+only loaded can still end up with a held value that differs from its file, and
+the successor's next save of it replaces what the old writer wrote. Limiting
+the warning to sources the successor saved would hide that case. Nor can the
+shell narrow the list to the files the old writer was saving: that is exactly
+what an unconfirmed release leaves unknown, since the release receipt that
+would name them never arrived. A source the deck never used has no held value
+and reads the file as it then stands, so it is not named.
+
+**Known limit: loss without confirmation is never announced.** The warning
+fires only when the same shell later confirms the unconfirmed predecessor's
+release. If confirmation never arrives, or the shell restarts or is
+reinstalled first, a value the old writer overwrote is lost with no
+announcement: a fresh shell keeps no record of the unconfirmed writer, so it
+has nothing to confirm later and cannot warn. The fresh shell simply loads
+what the file holds. This is accepted for now; announcing it would need the
+uncertainty record to outlive the shell, which nothing persists today.
+
 A refused candidate never held the files, so it leaves the running deck's
 kept data alone. The holder and receipt agreement requires protocol 11 and a
 shell reinstall; changing the deck build cannot update an installed shell.
@@ -273,10 +297,10 @@ that does not establish that a real process restart leaves a writer alive.
 
 | Event                                  | Storage state                                                                                                 | Evidence                                                                                                                                           |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | Specified follow-up test below; not run. The ordinary replug test does not establish this combined case.                                           |
+| Replug while ownership is unconfirmed  | The same shell and worker keep held values, unknown provenance and pending invalidation; no reload or resave. | The replug test below; replug alone neither loads, saves nor warns, and the later confirmed release warns once.                                    |
 | Restart while ownership is unconfirmed | A fresh shell has no prior uncertainty record or inherited receipt and permits sweeping old temporary saves.  | The conditional fresh-shell test below preserves a real old rename across failed shutdown; physical writer survival is unproven.                   |
 | Restart mid-drain                      | Explicit stop refuses core-queued saves. Issued saves may finish; restart loads only what reached disk.       | The controlled restart test below proves the issued save survives while the queued save is refused. Abrupt process loss is not covered.            |
-| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | Specified follow-up test below; not run. The settled take-back reinstall test does not establish unconfirmed ownership or physical writer fencing. |
+| Shell reinstall                        | Kept JSON outlives the bundle, but uncertainty records and pending invalidation do not.                       | The reinstall test below, after failed bounded cleanup; physical writer fencing is unproven.                                                       |
 
 [Plugin kept-source tests](../../packages/plugin/test/live/kept-sources.test.ts)
 include `starts a fresh shell without the old ownership record after an
@@ -302,34 +326,42 @@ operating-system writes remain unobserved. If reinstall actually reclaims every
 old worker, the new shell loads stored JSON as a new local history and may sweep
 stranded temporary files. No durable fence records an unconfirmed join for it.
 
-**Specified follow-up test: replug with unconfirmed ownership — not run.**
-At `2026-11-15T10:00:00.000Z`, start with stored count 0. Hold the predecessor's
-issued save 1 at rename and keep its native join unconfirmed. After the
-one-second retirement and two-second release bounds, the successor loads 0
-with unknown provenance, accepts two increments and saves 2. At four seconds,
-replug the emulated app without replacing its shell or worker. Expect the
-same `pushed 2` picture, no action or save caused by replug, unchanged unknown
-provenance and the old temporary save still present. Replug alone must not
-emit the late-confirmation warning. Then permit the old rename and confirm
-release: disk becomes 1 while the picture remains `pushed 2`, and a normal
-warning names `count` and says the held data was not resaved. This case is
-tracked separately; it is a specification, not execution evidence.
+**Replug with unconfirmed ownership.** The same test file's `keeps held
+data, unknown provenance and the old save across a replug while an old build's
+release is unconfirmed, and warns only once that release is confirmed` starts
+with stored count 0. The predecessor's issued save 1 is held at rename and its
+native join stays unconfirmed. After the one-second retirement and two-second
+release bounds, the successor is handed the files with explicit unknown
+evidence, loads 0, accepts two increments and saves 2. At four seconds the
+emulated app is replugged without replacing its shell or either worker. The
+picture stays `pushed 2`. The successor build records each kept file it reads
+or saves, and replug adds no entry. The kept file keeps the same identity and
+modification time, and the old temporary save is still beside it. The shell
+sends no new hand-over or evidence message, so provenance stays unknown, and
+no late-confirmation warning is logged. Permitting the old rename then confirms
+release: disk becomes 1 while the picture remains `pushed 2`, and the normal
+deck log has the warning above for `count` exactly once. The successor
+neither loads nor saves again.
 
-**Specified follow-up test: reinstall with unconfirmed ownership — not run.**
-At `2026-11-15T10:00:00.000Z`, use the same stored count 0, old rename of 1 and
-unconfirmed native join; the successor has saved 2 after the bounded hand-over.
-At four seconds, begin shell shutdown while that join remains unconfirmed.
-Let its bounded retry fail, then remove the installed bundle, pack a build
-labelled `reinstalled` under the same profile and temporary home and start a
-fresh shell. Expect
-`reinstalled 2` from the stored JSON, no inherited uncertainty or pending
-invalidation, and no action or repair save caused by reinstall. In the emulated
-case that deliberately keeps the old worker alive, the new first holder's
-sweep removes its temporary save; opening the old rename gate then logs
-`count: could not be kept:` with `ENOENT` and leaves disk at 2. The real app's
-reinstall callbacks and whether that old operating-system write survives are
-still unproven. This separately tracked specification has not been run and
-does not claim safe physical writer fencing.
+**Reinstall with unconfirmed ownership.** The test `starts a reinstalled
+shell from the stored value, with no inherited uncertainty, pending
+invalidation or repair, after shutdown could not confirm an old build's
+release` reaches the same state: stored count 0, old rename of 1 held, the
+native join unconfirmed and the successor's save of 2 on disk. At four seconds
+shutdown begins. It lets the push's own bounded join fail first, ten seconds
+after it began, then retries with a bound of its own, which fails too; the
+old temporary save remains. The installed bundle is removed, a build labelled
+`reinstalled` is packed under the same profile and temporary home, and a fresh
+shell starts. It shows `reinstalled 2` from the stored JSON. Its build is a
+first holder with no inherited receipt, confirmed to sweep, and the sweep
+removes the old temporary save. The fresh shell logs no unconfirmed hand-over,
+sends no invalidation and logs no warning, and its build only reads the kept
+file: reinstall causes no action or repair save. The emulated case
+deliberately keeps the old worker alive; opening the old rename gate then
+logs `count: could not be kept:` with `ENOENT` and leaves disk at 2. The real
+app's reinstall callbacks and whether that old operating-system write
+survives are still unproven, and the test does not claim safe physical writer
+fencing.
 
 **Runs do not survive a restart, and kept data does.** A focus timer started
 before a restart still counts down, shows `done` at its end, then shows
@@ -1247,6 +1279,10 @@ clarifications. The owed-work question remains a separate proposal.
   deck rewrite, the remaining API/integration sketches in §9 and the
   separate owed-work design remain proposals. The `patch` comment in §9
   alone is an exact current declaration excerpt.
+- **Unannounced loss.** A value an unconfirmed predecessor overwrote is
+  announced only when the same shell later confirms its release (§3). After a
+  restart or reinstall without that confirmation, the loss is never
+  announced.
 - **Lifecycle evidence.** The core and plugin tests cited in §4 cover
   runtime replug, restart and emulated push/reinstallation over temporary
   kept files. They do not establish the physical device and app observations

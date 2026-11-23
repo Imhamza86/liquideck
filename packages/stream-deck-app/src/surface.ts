@@ -126,14 +126,14 @@ export interface HostedDeck {
    */
   retire(): ReactionHistory;
   /**
-   * Each read takes a fresh sample of accepted work and covering saves.
-   * The host allows one second (1000 ms) from its first call to
-   * {@link HostedDeck.retire}, including history waiting and the save drain.
-   * It stops forwarding input, then stops this deck when the drain settles or
-   * that deadline passes, before releasing its files. This property does not
-   * enforce the deadline. Before `retire()`, it samples current work and saves
-   * without retiring the deck, freezing history or starting a deadline.
-   * See {@link @liquideck/core#MountedDeck.retirement} for settlement ordering.
+   * Where this deck's retirement drain stands: a fresh
+   * {@link @liquideck/core#RetirementReport} at each read, saying whether
+   * accepted work and covering saves remain, with what the deck has saved so
+   * far. Stop this host when the drain settles or the retirement deadline
+   * passes, then release its files. The deadline, settlement ordering and
+   * reads before {@link HostedDeck.retire} are as
+   * {@link @liquideck/core#MountedDeck.retirement} states; this property does
+   * not enforce the deadline.
    */
   readonly retirement: RetirementReport;
   /**

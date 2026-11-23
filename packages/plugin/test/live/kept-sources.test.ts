@@ -15,7 +15,7 @@
  *
  * @see ../../../../docs/research/kept-sources.md
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { tmpdir } from "node:os";
@@ -74,6 +74,14 @@ interface DeckOptions {
    * exists.
    */
   readonly onLoad?: { readonly home: string; readonly file: string; readonly until: string };
+  /**
+   * Every read of a file in `folder` by this build's worker appends
+   * `read <file name>` to `trace`, and every write of a save's temporary file
+   * there appends `write <file name>`, with the temporary suffix removed. So
+   * the trace shows each load and each save this build makes, and nothing
+   * another build does.
+   */
+  readonly traceKept?: { readonly folder: string; readonly trace: string };
 }
 
 /**
@@ -119,11 +127,28 @@ if (process.env["HOME"] === ${JSON.stringify(options.onLoad.home)}) {
   while (!existsSync(${JSON.stringify(options.onLoad.until)})) await new Promise((resolve) => setTimeout(resolve, 5));
 }
 `;
+  const traceKept = options.traceKept === undefined ? "" : ts`
+import { appendFileSync } from "node:fs";
+import { syncBuiltinESMExports as syncTraced } from "node:module";
+import tracedFs from "node:fs/promises";
+
+const tracedFolder = ${JSON.stringify(options.traceKept.folder + "/")};
+const traced = (kind, path) => {
+  const name = String(path);
+  if (name.startsWith(tracedFolder)) appendFileSync(${JSON.stringify(options.traceKept.trace)}, kind + " " + name.slice(tracedFolder.length).replace(/\.[^.]+\.tmp$/, "") + "\n");
+};
+const tracedRead = tracedFs.readFile;
+tracedFs.readFile = (path, ...rest) => { traced("read", path); return tracedRead(path, ...rest); };
+const tracedWrite = tracedFs.writeFile;
+tracedFs.writeFile = (path, ...rest) => { traced("write", path); return tracedWrite(path, ...rest); };
+syncTraced();
+`;
   return ts`
 import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, key, page } from "@liquideck/core";
 ${holdSaves}
+${traceKept}
 import { count } from "./sources/count.js";
 ${failAndBlock}
 ${onLoad}
@@ -811,6 +836,170 @@ it("starts a fresh shell without the old ownership record after an unconfirmed s
     vi.restoreAllMocks(); vi.useRealTimers();
   }
 }, 45_000);
+
+/** Every message the shell has posted to a worker since the spy was last cleared. */
+function posted(messages: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] {
+  return messages.mock.calls.map(([message]) => message);
+}
+
+/** Whether a posted message is of `type`. */
+function isMessage(message: unknown, type: string): boolean {
+  return typeof message === "object" && message !== null && "type" in message && message.type === type;
+}
+
+/** What a save or a load would change: the kept file's identity and time, the files beside it and this build's trace. */
+async function storageAt(folder: string, trace: string) {
+  const file = await stat(join(folder, "count.json"));
+  return { inode: file.ino, modified: file.mtimeMs, files: (await readdir(folder)).sort(), trace: await text(trace) };
+}
+
+/** The warning §3 specifies when an unconfirmed predecessor's release is confirmed. */
+const CONFIRMED_LATE = "[warn] count: a previous build may have overwritten this source's saved data; held data was not resaved; check the saved value and redo the change if needed";
+
+it("keeps held data, unknown provenance and the old save across a replug while an old build's release is unconfirmed, and warns only once that release is confirmed", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  const trace = join(p.root, "trace");
+  const folder = join(p.state, "kept-deck");
+  const file = join(folder, "count.json");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  const firstHold = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => isMessage(message, "hold"));
+  const oldWorker = messages.mock.contexts[firstHold];
+  if (!(oldWorker instanceof Worker)) throw new Error("The first build must hold the files before accepting a save.");
+  const nativeJoin = delayTermination(oldWorker);
+  try {
+    // Old save 1 is issued and held at its rename.
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "old 1");
+    await until(async () => { expect((await readdir(folder)).filter(name => name.endsWith(".tmp"))).toHaveLength(1); });
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release, { traceKept: { folder, trace } }));
+    expect((await push(p)).code).toBe(0);
+    // One second of retirement, then the two-second release bound, with the
+    // old worker's native join still unconfirmed.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await nativeJoin.started;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    running.app.tap({ row: 0, column: 0 });
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 2");
+    await until(async () => { expect(await text(file)).toBe('{"n":2}'); });
+    expect(posted(messages)).toContainEqual({ type: "hold", receipt: "unknown", inherited: true, confirmed: false });
+    expect(running.logs).toContain("kept data: previous worker did not confirm release; handing over with unconfirmed saves");
+    // At four seconds, replug without replacing the shell or either worker.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const beforeReplug = await storageAt(folder, trace);
+    expect(beforeReplug.files.filter(name => name.endsWith(".tmp"))).toHaveLength(1);
+    // The trace has caught this build's load and its save of 2, so an empty
+    // change across the replug means no load or save, not a blind trace.
+    expect(beforeReplug.trace?.startsWith("read count.json\n")).toBe(true);
+    expect(beforeReplug.trace?.split("\n")).toContain("write count.json");
+    messages.mockClear();
+    const drawn = vi.spyOn(running.app, "setKeyImage");
+    const counter = running.app.slotAt({ kind: "key", row: 0, column: 0 });
+    running.app.replug();
+    // A replug shows every key again; once the counter is drawn again the deck has handled it.
+    await until(() => { expect(drawn.mock.calls.some(([slot]) => slot === counter)).toBe(true); });
+    expect(image(running.app, 0)).toContain(">pushed 2<");
+    // No load, no save and no new hand-over or evidence message: provenance
+    // stays unknown and the old temporary save is still there.
+    expect(await storageAt(folder, trace)).toEqual(beforeReplug);
+    expect(posted(messages).filter(message => isMessage(message, "hold") || isMessage(message, "invalidateKeptReceipt"))).toEqual([]);
+    expect(running.logs).not.toContain(CONFIRMED_LATE);
+    // Permit the old rename, so the old build confirms its release.
+    await writeFile(saved, "");
+    await until(async () => { expect(await text(file)).toBe('{"n":1}'); });
+    await until(() => { expect(running.logs).toContain(CONFIRMED_LATE); });
+    expect(running.logs.filter(line => line === CONFIRMED_LATE)).toHaveLength(1);
+    expect(posted(messages).filter(message => isMessage(message, "invalidateKeptReceipt"))).toHaveLength(1);
+    // Held data is not resaved: the picture stays 2 and disk stays 1.
+    expect(image(running.app, 0)).toContain(">pushed 2<");
+    expect(await text(trace)).toBe(beforeReplug.trace);
+    expect(await text(file)).toBe('{"n":1}');
+  } finally {
+    await writeFile(saved, "");
+    await nativeJoin.finish();
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);
+
+it("starts a reinstalled shell from the stored value, with no inherited uncertainty, pending invalidation or repair, after shutdown could not confirm an old build's release", async () => {
+  const p = await keptProject();
+  const saved = join(p.root, "saved");
+  const trace = join(p.root, "trace");
+  const folder = join(p.state, "kept-deck");
+  const file = join(folder, "count.json");
+  await writeFile(p.deckModule, deckSource("old", p.release, { holdSavesUntil: saved }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await shows(running.app, "old 0");
+  const firstHold = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => isMessage(message, "hold"));
+  const oldWorker = messages.mock.contexts[firstHold];
+  if (!(oldWorker instanceof Worker)) throw new Error("The first build must hold the files before accepting a save.");
+  const nativeJoin = delayTermination(oldWorker);
+  try {
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "old 1");
+    await until(async () => { expect((await readdir(folder)).filter(name => name.endsWith(".tmp"))).toHaveLength(1); });
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release));
+    expect((await push(p)).code).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await nativeJoin.started;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    running.app.tap({ row: 0, column: 0 });
+    running.app.tap({ row: 0, column: 0 });
+    await shows(running.app, "pushed 2");
+    await until(async () => { expect(await text(file)).toBe('{"n":2}'); });
+    expect(posted(messages)).toContainEqual({ type: "hold", receipt: "unknown", inherited: true, confirmed: false });
+    // At four seconds, shut the shell down while the old join is unconfirmed.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const joinTimers = () => vi.mocked(setTimeout).mock.calls.filter(([, ms]) => ms === 10_000).length;
+    const beforeShutdown = joinTimers();
+    const stopped = expect(running.shell.stop()).rejects.toThrow("Shell shutdown could not reclaim every owned worker.");
+    // Shutdown first lets the push's own bounded join end: ten seconds from
+    // one second, failing at eleven. Only then does it retry, with a bound of
+    // its own; move the clock past that bound once the retry has begun.
+    await vi.advanceTimersByTimeAsync(7_000);
+    await until(() => { expect(running.logs.some(line => line.includes("Failed to retire a retired deck worker:") && line.includes("did not terminate within 10 seconds"))).toBe(true); });
+    await until(() => { expect(joinTimers()).toBeGreaterThan(beforeShutdown); });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await stopped;
+    expect(running.logs.some(line => line.includes("Failed to stop an owned deck worker:") && line.includes("did not terminate within 10 seconds"))).toBe(true);
+    expect((await readdir(folder)).filter(name => name.endsWith(".tmp"))).toHaveLength(1);
+    // Reinstall: remove the installed bundle, pack a build labelled
+    // `reinstalled` under the same profile and home, and start a fresh shell.
+    await rm(p.outDir, { recursive: true, force: true });
+    await writeFile(p.deckModule, deckSource("reinstalled", p.release, { traceKept: { folder, trace } }));
+    messages.mockClear();
+    const reinstalled = await install(p);
+    await shows(reinstalled.app, "reinstalled 2");
+    // No inherited uncertainty: a first holder, confirmed, that may sweep.
+    expect(posted(messages).filter(message => isMessage(message, "hold"))).toEqual([{ type: "hold", receipt: "unknown", inherited: false, confirmed: true }]);
+    await until(async () => { expect(await readdir(folder)).toEqual(["count.json"]); });
+    expect(reinstalled.logs.filter(line => line.includes("unconfirmed saves"))).toEqual([]);
+    // The old worker is deliberately still alive. Its rename now finds its
+    // temporary file swept, and disk keeps the stored 2.
+    await writeFile(saved, "");
+    await until(() => { expect(running.logs.some(line => line.includes("count: could not be kept:") && line.includes("ENOENT"))).toBe(true); });
+    expect(await text(file)).toBe('{"n":2}');
+    expect(image(reinstalled.app, 0)).toContain(">reinstalled 2<");
+    // No pending invalidation reached the fresh shell, and reinstall caused no
+    // action or repair save: this build only loaded.
+    expect(posted(messages).filter(message => isMessage(message, "invalidateKeptReceipt"))).toEqual([]);
+    expect(reinstalled.logs.filter(line => line.includes("may have overwritten"))).toEqual([]);
+    expect(await text(trace)).toBe("read count.json\n");
+  } finally {
+    await writeFile(saved, "");
+    await nativeJoin.finish();
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 60_000);
 
 it("restarts during the retirement drain with only the issued save, refusing the core-queued save", async () => {
   const p = await keptProject();
