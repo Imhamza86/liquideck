@@ -585,3 +585,10 @@ These teaching changes apply to later runs and make those results distinct from
 older baselines. Earlier instrument entries are preserved except for the named
 stale paragraph correction. Historical study evidence, grades and denominators
 are unchanged; no study is launched or rescored.
+
+### Instrument change: 2026-11-22 — due write overtaking
+
+An ordinary press whose expected change targets the same source overtakes a
+parked due write only when the press is newer than that request. Overtaking
+aborts every open body of the piece. Earlier instrument entries and study
+evidence remain unchanged.

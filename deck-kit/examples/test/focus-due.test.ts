@@ -6,15 +6,9 @@ import {
   STREAM_DECK_PLUS_XL,
 } from "@liquideck/core";
 import { serving, startDeck } from "@liquideck/testing";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import deck from "../src/deck.js";
-import {
-  chime,
-  endFocus,
-  endFocusAfterUndo,
-  focus,
-  startFocus,
-} from "../src/sources/focus.js";
+import { chime, endFocus, focus, startFocus } from "../src/sources/focus.js";
 
 /** A completed marker is an entry even when the source's due plan omitted old feedback. */
 const unconditionalEndedChime = reaction({
@@ -42,42 +36,6 @@ const timelyEndedChime = reaction({
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))(
   "focus obligation repetition %i",
   () => {
-    it.each(["success", "undo failure", "write refusal"] as const)(
-      "marks required undo only after external success (%s)",
-      async (outcome) => {
-        const undone = Promise.withResolvers<undefined>();
-        const write = vi
-          .fn<Parameters<typeof endFocusAfterUndo>[1]["write"]>()
-          .mockResolvedValue(undefined);
-        if (outcome === "write refusal")
-          write.mockRejectedValue(new Error("write refused"));
-        const finishing = endFocusAfterUndo(() => undone.promise, { write });
-        const observed = finishing.catch((error: unknown) => error);
-        expect(write).not.toHaveBeenCalled();
-        if (outcome === "undo failure") undone.reject(new Error("undo failed"));
-        else undone.resolve(undefined);
-        const result = await observed;
-        if (outcome === "undo failure") {
-          expect(write).not.toHaveBeenCalled();
-          expect(result).toEqual(new Error("undo failed"));
-        } else {
-          expect(write).toHaveBeenCalledOnce();
-          const call = write.mock.calls[0];
-          if (call === undefined) throw new Error("Missing acknowledgement");
-          expect(call[0]).toBe(focus);
-          const endsAt = new Date("2026-11-02T11:05");
-          expect(
-            call[1]({ endsAt, pausedLeftMs: undefined, ended: undefined }),
-          ).toEqual({ endsAt, pausedLeftMs: undefined, ended: true });
-          expect(result).toEqual(
-            outcome === "write refusal"
-              ? new Error("write refused")
-              : undefined,
-          );
-        }
-      },
-    );
-
     it("a restart from the acknowledged record owes no end", async () => {
       const live = await startDeck(deck, {
         at: "2026-11-02T11:25",

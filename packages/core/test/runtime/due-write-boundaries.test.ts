@@ -134,6 +134,19 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     running.retire(); await Promise.all(requests); running.stop();
   });
 
+  it("names an earlier held ordinary write as the due write's blocker", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
+    const { edit, blocked } = defineActions({ exclusive: true }, { edit: action(() => undefined), blocked: action(() => undefined, { expect: () => slow.patch(() => { throw new Error("declined"); }) }) });
+    const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end()); const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); const logs: string[] = [];
+    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => source === slow ? load.promise : world.world.load(source) }, log: line => { logs.push(line); } });
+    await deliver(); running.read(note); await deliver(); running.advanceTo(later(1000)); running.perform(edit()); running.perform(blocked());
+    const first = contextOf(world, "edit").write(note, () => ({ n: 3 })).catch(() => undefined);
+    const second = contextOf(world, "end").write(note, () => ({ n: 4 })).catch(() => undefined); await deliver();
+    expect(logs).toContain(`timer: what was due at ${later(1000).toISOString()}: end: its write of note is waiting: an ordinary write of note is waiting`);
+    running.stop(); await Promise.all([first, second]);
+  });
+
   it.each([false, true])("a grace write starts no load of unavailable data (previous failure: %s)", async failed => {
     const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end()); const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } }); const world = recordingWorld(); let reads = 0;
     const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => { if (source === note) { reads += 1; return Promise.reject(new Error("unavailable")); } return world.world.load(source); } }, log: () => undefined });
