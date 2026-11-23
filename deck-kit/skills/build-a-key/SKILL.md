@@ -803,6 +803,13 @@ actual body returns immediately. These checks are all executable in
 
 For consumption choices and their limits, read
 [Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
+Required idempotent undo belongs in the dispatched body, followed by its own
+source's acknowledgement write without a consuming `expect`. Test that helper
+with sentinel undo and write functions; `workRun` cannot execute it. Test a
+restart from saved acknowledged data separately. Save failure or a missed
+deadline can still leave the undo owed; a fulfilled write is not proof of a
+successful save. During retirement, a body write also refuses if it needs
+another admission turn while an event or due check is in progress.
 The test deck cannot control kept-load delivery or denial, retire a build or
 stop it. Those lifecycle and storage checks belong to the framework's mounted
 deck and plugin tests; do not invent test-deck methods for them.

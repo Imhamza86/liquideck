@@ -88,11 +88,11 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due dispatch
     expect(f2.logs.filter(line => line.includes("moved or removed"))).toHaveLength(1);
     running.advanceTo(later(4000)); expect(f2.recording.runs.map(run => run.request.action)).toEqual(["snooze", "finish"]); running.stop();
   });
-  it("refuses due body writes before evaluating their callback", async () => {
+  it("accepts an own-source write from a dispatched due body", async () => {
     const f = fixture(); const running = f.mount(); await deliver(); running.advanceTo(later(1000));
     let changed = false; const context = f.recording.runs[0]?.request.context; if (context === undefined) throw new Error("missing due run");
-    await expect(context.write(f.clock, data => { changed = true; return data; })).rejects.toThrow("Due action bodies cannot write kept data");
-    expect(changed).toBe(false); expect(f.recording.saves).toHaveLength(0); running.stop();
+    await context.write(f.clock, data => { changed = true; return { ...data, at: undefined }; });
+    expect(changed).toBe(true); expect(f.recording.saves).toHaveLength(1); running.stop();
   });
   it("processed detach cancels never-begun work and disables late load admission", async () => {
     const f = fixture(); const load = Promise.withResolvers<unknown>(); const running = f.mount({ ...f.recording.world, load: () => load.promise });
