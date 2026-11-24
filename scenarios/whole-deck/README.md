@@ -619,9 +619,10 @@ overtake one another.
 The model's "One current moment" now judges a piece's next moment by when the
 piece began. A moment already due then is skipped for the mount; one that
 elapsed while the piece was open runs once, late; one that elapses behind a
-late piece is skipped. Both skips have new log reasons. The outcome is the same
-however the piece ended, whether or not another operation touched the source,
-and however soon a cancelled piece's aborted body reports back.
+late piece is skipped. Both skips have new log reasons. The piece is open
+until its actions settle, so the outcome is the same however the piece ended,
+whether or not another operation touched the source, however long its own
+saves take, and however soon a cancelled piece's aborted body reports back.
 
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain

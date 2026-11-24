@@ -751,6 +751,12 @@ which is its first admission:
   it, so a later mount can attempt it once.
 - A future moment schedules normally, and the next piece begins on time.
 
+A piece is open until its runs settle, with no body open and no continuation
+waiting: its scope stays held through its own saves still in flight, so the
+external comparison and the cross-piece hold wait for them, but reachedness is
+judged against the clock at run settlement, so neither a slow save nor another
+operation still touching the source decides it.
+
 This is the same rule for a list and for a recurrence. Only the derived
 moment's time relative to the begin decides. It does not depend on whether
 another operation touched the source, which removes C2's exception. A moved

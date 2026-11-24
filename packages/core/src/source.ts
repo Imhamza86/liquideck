@@ -360,8 +360,11 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * that elapsed while the piece was open is admitted at once, late. A piece
    * admitted that way carries no further late moment: one that elapses
    * behind it is skipped with `it elapsed while the work before it was catching up`.
-   * This holds however the piece ended and whether or not another operation
-   * touched the source. A skipped moment stays in the record, so a later
+   * The piece counts as open until its runs settle, not its saves: a save
+   * still in flight, or another operation still changing the source, can
+   * delay the judgement but it is made against the clock when the runs
+   * settled. This holds however the piece ended and whether or not another
+   * operation touched the source. A skipped moment stays in the record, so a later
    * mount can attempt it once. Derive a recurrence's next moment from the
    * run's `now`, and select every item reached at `now` to perform each
    * elapsed item of a list within one mount.

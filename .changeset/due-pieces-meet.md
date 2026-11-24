@@ -18,15 +18,18 @@ Due writes of ordinary kept data are unchanged: two pieces' requests never
 hold, refuse or overtake one another, and requests released together apply by
 scheduled moment, then `dueSources` order, then call order.
 
-When a piece settles, a next moment that elapsed while it was open is now
-admitted at once, late, instead of being skipped for the mount. A moment that
+When a piece's actions settle, a next moment that elapsed while they were
+open is now admitted at once, late, instead of being skipped for the mount. A moment that
 was already due when the piece began is still skipped, now with
 `it was already due when the work before it began`, and a moment that elapses
 behind a piece admitted late is skipped with
 `it elapsed while the work before it was catching up`, so a body that always
 outlasts its period runs twice and then stops for the mount. The outcome no
 longer depends on whether another operation touched the source while the piece
-was open, or on how soon a cancelled piece's aborted actions report back.
+was open, on how long the piece's own saves take, or on how soon a cancelled
+piece's aborted actions report back: the next moment is judged against the
+clock when the piece's actions settled, even when a save in flight or another
+operation's change of the source delays that judgement.
 A piece cancelled by a cross-piece refusal of a write made outside any other
 work is judged before the refused write call returns. A refused write made
 during a due check, an input, a clock move or a run's settlement, such as one
