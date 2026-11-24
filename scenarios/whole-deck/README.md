@@ -600,3 +600,16 @@ An ordinary press whose expected change targets the same source overtakes a
 parked due write only when the press is newer than that request. Overtaking
 aborts every open body of the piece. Earlier instrument entries and study
 evidence remain unchanged.
+
+### Instrument change: 2026-11-23 — undo-owed causes and the focus example's group
+
+The model's list of what leaves a required undo owed now includes an aborted
+run: an exclusive sibling superseding the end, or a moved moment. It also
+says what the undo helper's tests prove about abort, and names the refusal an
+author sees for a due source missing from the deck's `dueSources`. The focus
+example's `endFocus` is in the same exclusive group as start, pause and
+reset, so a later one of them supersedes an open end. The build guide's restart
+check says which kind of ending its example uses, and its curator lead-in now
+introduces only checks that belong to the curator. The curator guide links the
+model's overtaking rules instead of restating them. Earlier instrument entries
+and study evidence remain unchanged.
