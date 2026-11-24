@@ -103,9 +103,22 @@ export interface RunContext<Secret extends string> {
    * behind, is never reported as an unhandled rejection, so it cannot end
    * the deck.
    *
-   * A due action body may write its own source and ordinary kept sources.
-   * A write to another source listed in `dueSources` rejects before `change`
-   * runs. Due writes wait for loading, ordinary precedence and unfinished
+   * A due action body may write its own source, ordinary kept sources and
+   * other sources listed in `dueSources`. A write of another listed source is
+   * an external change of that source's obligation, compared once the
+   * writing piece's whole operation settles: its runs and their writes, not a
+   * follow-on still waiting to be admitted. A due write of any listed source
+   * that another due piece's unfinished operation is changing is refused at
+   * once, before `change` runs, and cancels the writer's remaining work: it
+   * would otherwise wait on that piece. This deliberately refuses some writes
+   * that could never be part of a cycle of waits. To wait instead, declare
+   * the change of that source as the action's expected change: the set is
+   * then not admitted while another operation is changing the source. That
+   * moves the refusal rather than removing it: if the declaring set is
+   * admitted first, it holds the source, and the other piece's later write of
+   * it is refused instead. On ordinary kept data,
+   * another piece's work never holds, refuses or overtakes a due write.
+   * Due writes wait for loading, ordinary precedence and unfinished
    * ordinary changes of that source, without reserving a place in input
    * order or blocking a press or ordinary write. A newer ordinary write to
    * the source can overtake a waiting request: it rejects, aborts the piece
@@ -125,7 +138,9 @@ export interface RunContext<Secret extends string> {
    * starting or retrying a kept read. A request still
    * unapplied when its body settles or aborts rejects and cannot apply later.
    * Each refusal logs
-   * `<due source>: what was due at <at>: <action>: its write of <kept source> was refused: <why>`.
+   * `<due source>: what was due at <at>: <action>: its write of <kept source> was refused: <why>`;
+   * a cross-piece refusal's reason is
+   * `what <other due source> had due at <other at> is changing <kept source>`.
    * As with ordinary writes,
    * fulfillment means the covering save settled; a failed save leaves the
    * source stale and logs a storage warning rather than rejecting. Only a

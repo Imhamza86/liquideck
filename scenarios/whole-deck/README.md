@@ -613,3 +613,34 @@ check says which kind of ending its example uses, and its curator lead-in now
 introduces only checks that belong to the curator. The curator guide links the
 model's overtaking rules instead of restating them. Earlier instrument entries
 and study evidence remain unchanged.
+
+### Instrument change: 2026-11-23 — due pieces meeting on one source
+
+The model now teaches due work that changes another source listed in
+`dueSources`. This replaces the 2026-11-16 entry's statement that other listed
+due sources and cross-piece conflict policy retain their stated limits; that
+entry is left as it was. A due action's expected change or body write of
+another listed source is an external change of that source's obligation,
+compared once the changing piece's runs and writes settle, not a follow-on
+still waiting to be admitted. A due write of a listed source that another
+piece is still changing is refused at once and cancels the writer's remaining
+work; declaring the change as the action's expected change makes the set wait
+instead, and if that set is admitted first the other piece's later write is
+refused. On ordinary kept data, two pieces' writes never hold, refuse or
+overtake one another. When a field must retain the fresher value, put its writers in one exclusive group or use an updater that compares a stored time.
+
+The model's "One current moment" now judges a piece's next moment by when the
+piece began. A moment already due then is skipped for the mount; one that
+elapsed while the piece was open runs once, late; one that elapses behind a
+catching-up piece is skipped. Both skips have new log reasons. The piece begins
+at the later of its moment and the settlement of the work before it, that piece's begin plus the time it was open, and is
+open only while its own actions run. So the outcome is the same however the
+piece ended, however long its own saves take, however soon a cancelled piece's
+aborted body reports back, and for any hold behind other work that ends before
+the held piece's next-but-one moment. A longer hold runs one missed moment
+late and skips the rest. Each hold is judged on its own, so a moment that
+elapses between two holds runs as it would with neither. In an earliest-only reminder list, a reminder that elapses while an earlier one is open runs late; one that elapses during that late run is skipped, and the list waits for a new mount; to perform all reminders reached at a late start or mount, sweep them in a non-exclusive group.
+
+These teaching changes apply to later runs and make those results distinct
+from older baselines. Earlier instrument entries and study evidence remain
+unchanged; no study is launched or rescored.

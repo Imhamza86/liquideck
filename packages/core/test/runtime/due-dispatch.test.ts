@@ -420,11 +420,14 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due persiste
     expect(running.read(f.clock).value).toEqual({ at: later(1000), note: note === 1 ? 0 : 9 });
     expect(f.logs.some(line => line.includes(`${note === 1 ? "all" : "some"} changed fields restored in memory`))).toBe(true); running.stop();
   });
-  it("derives its next moment after settlement, skips an elapsed recurrence, and permits it after restart", async () => {
+  it("derives its next moment after settlement and admits a moment that elapsed behind its body once, late", async () => {
     const f = fixture(now => next(now)); const { next } = defineActions({ next: action<Date>(() => undefined, { expect: now => f.clock.patch(data => ({ ...data, at: new Date(now.getTime() + 1000) })) }) });
     const running = f.mount(); await deliver(); running.advanceTo(later(1000)); running.advanceTo(later(5000)); f.recording.runs[0]?.work(); await deliver();
-    running.advanceTo(later(7000)); expect(f.recording.runs).toHaveLength(1); expect(f.logs.filter(line => line.includes("the next recurring moment is not in the future"))).toHaveLength(1); running.stop();
-    const restarted = mountDeck(deckOf([f.clock]), { at: later(7000), world: f.recording.world, log: () => undefined }); await deliver(); expect(f.recording.runs).toHaveLength(2); restarted.stop();
+    expect(f.recording.runs).toHaveLength(2); expect(f.logs).toContain(`clock: what was due at ${later(2000).toISOString()}: next began late, at ${later(5000).toISOString()}`);
+    // The late run derives its next moment from its own now, which is still in the future.
+    f.recording.runs[1]?.work(); await deliver(); expect(running.nextDue()).toEqual(later(6000));
+    running.advanceTo(later(6000)); expect(f.recording.runs).toHaveLength(3);
+    expect(f.logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
   });
 });
 

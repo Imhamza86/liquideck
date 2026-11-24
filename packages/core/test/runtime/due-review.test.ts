@@ -12,16 +12,21 @@ const timer = (name: string, at: Date, perform: (now: Date) => Effects) => defin
 
 // Each proof repeats the same clock boundaries with independently owned sources and actions.
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review repetition %i", () => {
-  it.each(["initial", "returned", "declared"] as const)("refuses an expected change to another obligation before its set changes anything (%s)", async stage => {
+  it.each(["initial", "returned", "declared"] as const)("admits an expected change to another obligation as an external change of its piece (%s)", async stage => {
     const lights = timer("lights", later(9000), () => restore());
     const focus = timer("focus", later(1000), () => stage === "initial" ? [showPage("other"), finish()] : stage === "declared" ? begin().whenWorked([showPage("other"), finish()]) : begin());
     const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action(() => undefined, { expect: () => lights.patch(() => ({ at: undefined })) }), restore: action(() => undefined) });
     const recording = recordingWorld(); const logs: string[] = [];
     const running = mountDeck(deckOf([focus, lights]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000));
     if (stage !== "initial") { recording.runs[0]?.work(stage === "returned" ? [showPage("other"), finish()] : undefined); await deliver(); }
-    expect(recording.runs.map(run => run.request.action)).toEqual(stage === "initial" ? [] : ["begin"]);
-    expect(running.page).toBe("home"); expect(running.read(lights).value).toEqual({ at: later(9000) }); expect(recording.saves).toHaveLength(0);
-    expect(logs).toContain(`focus: what was due at ${later(1000).toISOString()} was not performed: its effects were refused: lights is another listed due source`); running.stop();
+    expect(recording.runs.map(run => run.request.action)).toEqual(stage === "initial" ? ["finish"] : ["begin", "finish"]);
+    expect(running.page).toBe("other"); expect(running.read(lights).value).toEqual({}); expect(recording.saves.map(save => save.source)).toEqual(["lights"]);
+    expect(logs.some(line => line.includes("another listed due source") || line.includes("was refused"))).toBe(false);
+    // The lights piece is compared once focus's whole operation settles, not at the expected change.
+    expect(logs.some(line => line.includes("moved or removed"))).toBe(false);
+    recording.runs.at(-1)?.work(); await deliver();
+    expect(logs.filter(line => line === `lights: what was due at ${later(9000).toISOString()} was not performed: a complete external change moved or removed its moment`)).toHaveLength(1);
+    running.advanceTo(later(10000)); expect(recording.runs.some(run => run.request.action === "restore")).toBe(false); running.stop();
   });
 
   it("recovers an unavailable required read without consuming the scheduled attempt", async () => {

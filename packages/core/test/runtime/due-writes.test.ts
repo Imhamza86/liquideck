@@ -170,12 +170,15 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due writes r
     expect(recording.runs.map(run => run.request.action)).toEqual(outcome === "saved" ? [] : ["end"]); next.stop();
   });
 
-  it("refuses another listed due source before evaluating the write callback", async () => {
-    const { end } = defineActions({ end: action(() => undefined) }); const clock = timer("clock", later(1000), () => end()); const other = timer("other", later(9000), () => undefined);
+  it("a write of another listed due source applies and is compared as an external change of that obligation", async () => {
+    const { end, chime } = defineActions({ end: action(() => undefined), chime: action(() => undefined) }); const clock = timer("clock", later(1000), () => end()); const other = timer("other", later(9000), () => chime());
     const recording = recordingWorld(); const logs: string[] = []; const running = mountDeck(deckOf([clock, other]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } });
     await deliver(); running.advanceTo(later(1000)); let changed = false;
-    await expect(contextOf(recording, "end").write(other, data => { changed = true; return data; })).rejects.toThrow("other is another listed due source");
-    expect(changed).toBe(false); expect(recording.saves).toHaveLength(0); expect(logs.some(line => line.includes("its write of other was refused"))).toBe(true); running.stop();
+    await contextOf(recording, "end").write(other, data => { changed = true; return { ...data, at: undefined }; });
+    expect(changed).toBe(true); expect(recording.saves.map(save => save.source)).toEqual(["other"]); expect(logs.some(line => line.includes("was refused"))).toBe(false);
+    recording.runs[0]?.work(); await deliver();
+    expect(logs).toContain(`other: what was due at ${later(9000).toISOString()} was not performed: a complete external change moved or removed its moment`);
+    running.advanceTo(later(10000)); expect(recording.runs.map(run => run.request.action)).toEqual(["end"]); running.stop();
   });
 
   it("a throwing refusal logger and fallback cannot retain parked promises", async () => {
