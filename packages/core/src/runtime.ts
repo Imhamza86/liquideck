@@ -3207,9 +3207,10 @@ class Running {
           // out every wait behind other work, so a short hold decides as no
           // hold would. A moment that timeline still treats as future but
           // that elapsed during a hold is late all the same. Each hold lets
-          // one such moment run; a further one that elapsed during the same
-          // hold is skipped as behind a catching-up piece, so a long hold
-          // never replays missed moments. A moment that elapsed during no
+          // one moment that elapsed during it run late, whether it is reached
+          // on that timeline or not; a further one that elapsed during the
+          // same hold is skipped as behind a catching-up piece, so a long
+          // hold never replays missed moments. A moment that elapsed during no
           // hold is judged as if none had happened.
           let catchingUp = false;
           let before: { readonly own: number; readonly clock: number } | undefined;
@@ -3224,8 +3225,12 @@ class Running {
               if (skip !== undefined) {
                 entry.attempted.add(next.at);
                 this.dueLog(this.duePiece(entry, next.at), `was not performed: ${skip}`);
-              } else if (next.at <= settledAt) catchingUp = true;
-              else if (hold !== undefined) hold.replayed = true;
+              } else {
+                // Running late uses up the hold's one late run, whether the
+                // piece's own timeline reached the moment or not.
+                catchingUp = next.at <= settledAt;
+                if (hold !== undefined) hold.replayed = true;
+              }
             }
           }
           if (next !== undefined && entry.attempted.has(next.at) && entry.description?.at !== next.at && !finished) {

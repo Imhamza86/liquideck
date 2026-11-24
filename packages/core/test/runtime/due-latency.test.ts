@@ -178,15 +178,20 @@ async function run(schedule: Schedule, activities: readonly Activity[]): Promise
  */
 const PROBE: Schedule = { items: { a: 1000, b: 2000, c: 3000 }, consume: "expect", remind: { a: 500, b: 1500, c: 500 }, continuation: { item: "a", kind: "press", takes: 100 } };
 
+/** A, B and C a second apart, where A's body outlasts B's moment. */
+const OUTLASTS: Schedule = { items: { a: 1000, b: 2000, c: 3000 }, consume: "expect", remind: { a: 1500, b: 200, c: 200 } };
+
 /** Moments are kept to the eighth of a second, so every moment here is a multiple of 125 ms. */
 const SCHEDULES: readonly (readonly [string, Schedule])[] = [
   ["the A/B/C probe", PROBE],
-  // A outlasts B's moment, so B catches up; C elapses behind B and is skipped; D is future and runs.
+  // A outlasts B's moment, so B catches up; C elapses behind B and is skipped. The source then keeps describing C, so D is never reached.
   ["a piece that catches up", { items: { a: 1000, b: 2000, c: 3250, d: 4500 }, consume: "expect", remind: { a: 2000, b: 1000, c: 500, d: 500 } }],
   // B catches up and its own save outlasts C's moment; C is still future when B's run settles.
   ["a piece with a slow save", { items: { a: 1000, b: 2000, c: 3750 }, consume: "body", remind: { a: 2000, b: 500, c: 500 }, slowSave: { item: "b", takes: 1500 } }],
   // A declares a follow-on that outlasts B's moment; B catches up and C, elapsing behind it, is skipped.
   ["a piece with a continuation", { items: { a: 1000, b: 2000, c: 3250, d: 5000 }, consume: "expect", remind: { a: 600, b: 1000, d: 500 }, continuation: { item: "a", kind: "chime", takes: 900 } }],
+  // A outlasts B's moment and B catches up, but C is still future when B settles; a hold on A that outlasts C holds it across both.
+  ["a held piece that outlasts its next moment", OUTLASTS],
   // Four short reminders a second apart: each runs on time, so a long hold is the only way any of them runs late.
   ["four short reminders", { items: { a: 1000, b: 2000, c: 3000, d: 4000 }, consume: "expect", remind: { a: 200, b: 200, c: 200, d: 200 } }],
   // The same, where A declares a short follow-on: a hold on it lands after A ran on time.
@@ -228,16 +233,15 @@ function holdsLong(schedule: Schedule, variant: Outcome, held: Item | undefined,
 }
 
 /**
- * The moments a hold made run late: those that elapsed while its activity
+ * The moments a hold let run late: every one that elapsed while its activity
  * was open and that the variant still performed, other than the held piece
- * itself and any the baseline ran late as well. A moment the work merely
- * reaches later, because a hold delayed it, elapsed outside the hold and is
- * not counted.
+ * itself. One the baseline also ran late counts as well, since it ran late
+ * here too. A moment the work merely reaches later, because a hold delayed
+ * it, elapsed outside the hold and is not counted.
  */
-function replayed(schedule: Schedule, baseline: Outcome, variant: Outcome, hold: Hold): readonly Item[] {
+function replayed(schedule: Schedule, variant: Outcome, hold: Hold): readonly Item[] {
   const ends = variant.activityEnded.get(hold.activity) ?? hold.activity.at + hold.activity.takes;
-  const lateInBaseline = (id: Item, moment: number): boolean => { const work = baseline.work.get(id); return work !== undefined && work.began > moment; };
-  return momentsOf(schedule).flatMap(([id, moment]) => id !== hold.held && moment > hold.activity.at && moment <= ends && variant.work.has(id) && !lateInBaseline(id, moment) ? [id] : []);
+  return momentsOf(schedule).flatMap(([id, moment]) => id !== hold.held && moment > hold.activity.at && moment <= ends && variant.work.has(id) ? [id] : []);
 }
 
 /** An activity that held a piece, and whether it held it across more than one moment. */
@@ -356,12 +360,12 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("latency inde
   // A longer hold is catch-up: no moment runs twice, and of the moments that
   // elapsed during a hold, at most one beyond the piece it held still runs.
   it.each(SCHEDULES)("%s replays at most one moment per hold beside unrelated activity that holds it longer", async (_, schedule) => {
-    const { baseline, judged } = await resultsOf(schedule);
+    const { judged } = await resultsOf(schedule);
     const long = judged.filter(each => each.long);
     const breaking = long.filter(each => {
       const performed = each.variant.decisions.performed;
-      return new Set(performed).size !== performed.length || each.holds.some(hold => replayed(schedule, baseline, each.variant, hold).length > 1);
-    }).map(each => `${describeActivities(each.activities)}: ${JSON.stringify(each.variant.decisions)}, replayed ${JSON.stringify(each.holds.map(hold => replayed(schedule, baseline, each.variant, hold)))}`);
+      return new Set(performed).size !== performed.length || each.holds.some(hold => replayed(schedule, each.variant, hold).length > 1);
+    }).map(each => `${describeActivities(each.activities)}: ${JSON.stringify(each.variant.decisions)}, replayed ${JSON.stringify(each.holds.map(hold => replayed(schedule, each.variant, hold)))}`);
     expect(long.length).toBeGreaterThan(0);
     expect(breaking).toEqual([]);
   }, COMPOSITION_TIMEOUT);
@@ -395,6 +399,21 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("holds repeti
   it("a piece run late for one hold and then held again lets one moment of the new hold run", async () => {
     const outcome = await run(FOUR, [{ kind: "touch", at: 900, takes: 2000 }, { kind: "touch", at: 3050, takes: 1075 }]);
     expect(outcome.decisions).toEqual({ performed: ["a", "b", "c", "d"], lines: [] });
+  });
+
+  // A is held from +1 s to +3.05 s and its body runs until +4.55 s. B
+  // elapsed during the hold and A's own timeline reaches it, so it runs late
+  // as catching up and uses the hold's one late run. C elapsed during the
+  // same hold and is skipped. Held only until +2.5 s, before C, the hold
+  // changes nothing.
+  it.each([
+    ["no hold", [], ["a", "b", "c"], []],
+    ["a hold until +2.5 s", [{ kind: "touch", at: 900, takes: 1600 }], ["a", "b", "c"], []],
+    ["a touch until +3.05 s", [{ kind: "touch", at: 900, takes: 2150 }], ["a", "b"], [notPerformed(3000, "it elapsed while the work before it was catching up")]],
+    ["an edit until +3.05 s", [{ kind: "edit", at: 900, takes: 2150 }], ["a", "b"], [notPerformed(3000, "it elapsed while the work before it was catching up")]],
+  ] as const)("a held piece that outlasts its next moment runs one moment of its hold late (%s)", async (_, activities, performed, lines) => {
+    const outcome = await run(OUTLASTS, activities);
+    expect(outcome.decisions).toEqual({ performed, lines });
   });
 
   // A's follow-on is held behind an edit from +1.2 s to +4.6 s, past B, C
