@@ -767,10 +767,10 @@ When a piece settles, its next moment is judged by the begin and its own timelin
 
 - a future moment is scheduled as usual, subject to the hold rule below;
 - a moment already due when the piece began is skipped for this mount with `it was already due when the work before it began`;
-- a moment that elapsed while the piece was open is performed at once, late, as catching up, subject to the hold rule below;
-- a moment reached on a catching-up piece's own timeline at settlement is skipped with `it elapsed while the work before it was catching up`.
+- a moment after its begin that elapsed while the piece was open is performed at once, late, as catching up, subject to the hold rule below;
+- a moment after its begin reached on a catching-up piece's own timeline at settlement is skipped with `it elapsed while the work before it was catching up`.
 
-A hold bounds the effect of delayed admission: it runs from readiness to admission, whether waiting for other work, a load, or a later clock step. It can make a future moment run late, or skip a moment that would otherwise run as catching up if its late run was used. It cannot change either skip in the second and fourth bullets. If a catching-up piece is held over a moment its own timeline has not reached, that moment can use the hold's unused late run; it is not itself catching up.
+A hold bounds the effect of delayed admission: it runs from readiness to admission, whether waiting for other work, a load, or a later clock step. It can change the outcome for a moment still future on the own timeline: that moment runs late, or, once the hold's one late run is used, it is skipped. A used late run also skips a moment that would otherwise run as catching up. It cannot change either skip in the second and fourth bullets. If a catching-up piece is held over a moment its own timeline has not reached, that moment can use the hold's unused late run; it is not itself catching up.
 
 The next-but-one moment is the moment after the held piece's next moment. For A, B, C and D at successive seconds, C is A's next-but-one moment and D is B's. If a hold of B ends before D, runtime perform/skip decisions match those without the hold; if it ends at or after D, at most one additional moment that elapsed in that hold runs late and the rest are skipped with the catching-up reason. For an unchanged earliest-only schedule where B's own timeline has not reached C at settlement, if B's hold covers C but ends before D, C runs; if it covers both, C runs and D is skipped. Each hold has its own allowance; a moment between holds is judged as if no hold had happened. `perform(now)` still sees the later clock, so a recurrence based on `now` can shift.
 
