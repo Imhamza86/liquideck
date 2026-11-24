@@ -158,6 +158,22 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     expect(reads).toBe(failed ? 1 : 0); running.stop();
   });
 
+  it("a replug leaves a parked due write on its in-flight load, and a failed load refuses it", async () => {
+    const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end());
+    const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
+    const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); const logs: string[] = []; let loads = 0;
+    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => { if (source !== slow) return world.world.load(source); loads += 1; return load.promise; } }, log: line => { logs.push(line); } });
+    await deliver(); running.advanceTo(later(1000)); let outcome = "parked";
+    const writing = contextOf(world, "end").write(slow, () => ({ n: 9 })).then(() => { outcome = "applied"; }, () => { outcome = "refused"; });
+    await deliver(); expect(loads).toBe(1);
+    running.replugged(); await deliver();
+    // The replug neither reloads the loading source nor settles the request.
+    expect(loads).toBe(1); expect(outcome).toBe("parked");
+    load.reject(new Error("unreadable")); await deliver(); await writing;
+    expect(outcome).toBe("refused"); expect(world.saves.filter(save => save.source === "slow")).toHaveLength(0);
+    expect(logs).toContain(`timer: what was due at ${later(1000).toISOString()}: end: its write of slow was refused: slow could not be read: unreadable`); running.stop();
+  });
+
   it("retirement comparison emits no new planning-failure diagnostic", async () => {
     const { end, edit } = defineActions({ end: action(() => undefined), edit: action(() => undefined) });
     const clock = defineKeptSource({ name: "timer", shape: { at: "date", broken: "boolean" }, initial: { at: later(1000), broken: false }, due: (data): DueWork => { if (data.broken) throw new Error("invalid obligation"); return { at: data.at, perform: () => end() }; } });
