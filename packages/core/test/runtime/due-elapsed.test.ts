@@ -483,6 +483,63 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     expect(logs.some(line => line.includes("is waiting"))).toBe(false); running.stop();
   });
 
+  // Reachedness of the next moment is judged at the clock when the piece's
+  // runs settled. Another operation still touching the source delays that
+  // judgement until it settles, but never moves the instant it is made
+  // against, so the outcome is the same as with no touch at all.
+  it.each(["none", "open across B's settlement", "opened after B's settlement"] as const)("a catching-up piece that settles before the next moment leaves it to run (edit %s)", async edit => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(3)));
+    running.advanceTo(s(3.2));
+    if (edit === "open across B's settlement") { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    running.advanceTo(s(3.5)); runOf(recording, "remind", "b").work(); await deliver();
+    if (edit === "opened after B's settlement") { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    running.advanceTo(s(4.5));
+    if (edit !== "none") { runOf(recording, "edit").work(); await deliver(); }
+    // C was still in the future when B's run settled at +3.5 s, so it is an ordinary piece.
+    expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(4), s(4.5)));
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false);
+    runOf(recording, "remind", "c").work(); await deliver(); running.stop();
+  });
+
+  it.each(["none", "open across A's settlement"] as const)("an on-time piece that settles before the next moment does not make it catching up (edit %s)", async edit => {
+    const r = reminders({ a: s(1), b: s(2), c: s(3) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1));
+    if (edit === "open across A's settlement") { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    running.advanceTo(s(1.5)); runOf(recording, "remind", "a").work(); await deliver();
+    running.advanceTo(s(2.5));
+    if (edit !== "none") { runOf(recording, "edit").work(); await deliver(); }
+    // B was in the future when A's run settled at +1.5 s, so B is ordinary and C, elapsing behind it, runs late once.
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(2.5)));
+    running.advanceTo(s(3.5)); runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(3), s(3.5)));
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
+  });
+
+  // A piece's own save holds its scope until it settles, but a save in flight
+  // is not an open run: storage latency never decides whether a moment elapsed
+  // while the piece was open.
+  it.each(["fast", "slow"] as const)("a catching-up piece's own save past the next moment does not skip it (%s save)", async save => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }, { consume: "body" });
+    const recording = recordingWorld(); const held = Promise.withResolvers<undefined>(); let holding = false;
+    const world: World = { ...recording.world, keep: (source, data) => holding ? held.promise.then(() => recording.world.keep(source, data)) : recording.world.keep(source, data) };
+    const { running, logs } = mount([r.source], MONDAY, recording, world); await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(3)));
+    running.advanceTo(s(3.2)); holding = save === "slow";
+    const acknowledged = contextOf(recording, "remind", "b").write(r.source, data => without(data, "b")); await deliver();
+    running.advanceTo(s(3.5)); runOf(recording, "remind", "b").work(); await deliver();
+    running.advanceTo(s(4)); await deliver();
+    expect(reminded(recording)).toEqual(save === "fast" ? ["a", "b", "c"] : ["a", "b"]);
+    running.advanceTo(s(4.5)); holding = false; held.resolve(undefined); await acknowledged; await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]);
+    if (save === "slow") expect(logs).toContain(beganLate(s(4), s(4.5)));
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false);
+    running.advanceTo(s(9)); running.stop();
+  });
+
   it("an open piece keeps its begin time across a replug", async () => {
     const r = reminders({ a: s(1), b: s(2) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
     running.advanceTo(s(1)); running.advanceTo(s(2)); running.replugged(); await deliver();
