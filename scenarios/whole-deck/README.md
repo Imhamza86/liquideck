@@ -596,8 +596,8 @@ registration test and explains that authors do not call the framework's
 registration check. A timer's end is owed by its source's `due`; `after` ends
 with its live run. Other role guidance now links to the model for shared rules.
 
-A newer ordinary press whose expected change targets the same source overtakes a
-parked due write. Overtaking
+An ordinary press whose expected change targets the same source overtakes a
+parked due write only when the press is newer than that request. Overtaking
 aborts every open body of the piece. Earlier instrument entries and study
 evidence remain unchanged.
 
@@ -640,6 +640,17 @@ aborted body reports back, and for any hold behind other work that ends before
 the held piece's next-but-one moment. A longer hold runs one missed moment
 late and skips the rest. Each hold is judged on its own, so a moment that
 elapses between two holds runs as it would with neither.
+
+These teaching changes apply to later runs and make those results distinct
+from older baselines. Earlier instrument entries and study evidence remain
+unchanged; no study is launched or rescored.
+
+### Instrument change: 2026-11-24 — due-work abort causes and cross-source guidance
+
+The model now names a removed moment and final stop among the causes that can
+abort an end and leave a required undo owed. The curator guide no longer says
+that another listed due source remains refused; the model describes when
+cross-source changes are allowed and when a conflicting write is refused.
 
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain

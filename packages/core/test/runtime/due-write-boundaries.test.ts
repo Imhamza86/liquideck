@@ -189,6 +189,9 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     await deliver(); load.reject(new Error("unreadable")); await refused;
     running.replugged(); await deliver();
     expect(loads).toBe(2); expect(running.read(slow).value).toEqual({ n: 2 });
+    // Settlement must not make an already-attempted end eligible again.
+    expect(world.runs.map(run => run.request.action)).toEqual(["end"]);
+    world.runs[0]?.work(); await deliver();
     expect(world.runs.map(run => run.request.action)).toEqual(["end"]); expect(world.saves.filter(save => save.source === "slow")).toHaveLength(0); running.stop();
   });
 

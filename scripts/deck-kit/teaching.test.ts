@@ -10,6 +10,16 @@ import { describe, expect, it } from "vitest";
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
 
+/** Find categorical due-write refusals while leaving an explicit active-piece conflict intact. */
+function categoricalCrossSourceRefusals(text: string): string[] {
+  const sentences = text.match(/[^.!?]+[.!?](?=\s|$)|[^.!?]+$/g) ?? [];
+  const otherDueSource = /\b(?:another|other|different)\s+(?:(?:listed|registered)\s+)?(?:due\s+)?(?:kept\s+)?sources?\b/i;
+  const dueBodyWrite = /\bdue\s+(?:bod(?:y|ies)|runs?|actions?)\b[^.!?]*\bwrit\w*|\bwrit\w*[^.!?]*\bdue\s+(?:bod(?:y|ies)|runs?|actions?)\b/i;
+  const refusal = /\b(?:refus\w*|reject\w*|forbid\w*|prohibit\w*|den(?:y|ied)|disallow\w*|unsupported|cannot|can't|can\s+not|may\s+not|must\s+not|do\s+not|unable\s+to|not\s+(?:allowed|permitted|supported)|never)\b/i;
+  const activeConflict = /\b(?:while|when|if|because|whenever)\b[^.!?]*(?:\banother\s+(?:due\s+)?piece\b[^.!?]*\bchang\w*|\bchang\w*[^.!?]*\bby\s+another\s+(?:due\s+)?piece\b)/i;
+  return sentences.map(sentence => sentence.trim()).filter(sentence => (otherDueSource.test(sentence) || dueBodyWrite.test(sentence)) && refusal.test(sentence) && !activeConflict.test(sentence));
+}
+
 describe("motion timing", () => {
   it("teaches the moving-control limit and beat fallback", async () => {
     const text = await prose("deck-kit/skills/the-model/SKILL.md");
@@ -286,6 +296,27 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 });
 
 describe("kept obligations", () => {
+  it.each([
+    "Another listed due source remains refused.",
+    "A due body's write to another listed due source is refused.",
+    "A due action's expected change of another listed due source is refused.",
+    "Writes to other listed due sources are not allowed.",
+    "Due actions cannot change another listed due source.",
+    "A due action's expected change to a different source listed in dueSources cannot be accepted.",
+    "Due bodies cannot write.",
+    "Due bodies are unable to write.",
+    "Due actions do not write to another listed due source.",
+    "Another listed due source is unsupported.",
+    "A due action cannot write to another registered source.",
+  ])("recognizes a categorical cross-source refusal: %s", (claim) => {
+    expect(categoricalCrossSourceRefusals(claim)).toEqual([claim]);
+  });
+  it("permits a refusal caused by another piece changing the source", () => {
+    expect(categoricalCrossSourceRefusals("A due body's write to another listed due source is refused while another due piece is still changing that source.")).toEqual([]);
+    expect(categoricalCrossSourceRefusals("Due bodies may not write to another listed due source while another due piece is still changing that source.")).toEqual([]);
+    expect(categoricalCrossSourceRefusals("A due body's write to another listed due source is refused if that source is being changed by another due piece.")).toEqual([]);
+    expect(categoricalCrossSourceRefusals("A due action may write another listed due source. Its write is refused if another piece is changing that source.")).toEqual([]);
+  });
   it("does not teach that due bodies lack write authority", async () => {
     for (const path of [
       "deck-kit/skills/the-model/SKILL.md",
@@ -294,8 +325,7 @@ describe("kept obligations", () => {
       "deck-kit/agents/designer.md",
     ]) {
       const text = await prose(path);
-      expect(text).not.toMatch(/due.{0,80}(?:bodies|runs|actions).{0,100}(?:cannot|can not|may not|must not|never|are unable to|are not allowed to|do not)\s+(?:\w+\s+){0,3}write/i);
-      expect(text).not.toMatch(/writ(?:e|es|ing).{0,80}due (?:bodies|runs|actions).{0,80}(?:forbidden|prohibited|not allowed)/i);
+      expect(categoricalCrossSourceRefusals(text), path).toEqual([]);
     }
   });
   it("teaches registration, fresh late selection, explicit start settlement and post-success acknowledgement", async () => {
@@ -303,14 +333,13 @@ describe("kept obligations", () => {
     const build = await prose("deck-kit/skills/build-a-key/SKILL.md");
     expect(model).toContain("dueSources"); expect(model).toMatch(/perform\(now\).{0,300}pure/i);
     expect(model).toMatch(/acknowledgement in the dispatched body after all required external steps succeed/i);
-    expect(model).toContain("endFocusAfterUndo"); expect(model).not.toMatch(/due.{0,80}bodies.{0,100}cannot write/i);
+    expect(model).toContain("endFocusAfterUndo");
     expect(build).toContain("workRun(startFocus)"); expect(build).toMatch(/restart.{0,180}late/i);
   });
-  it("keeps the curator's write-authority rules in the model", async () => {
+  it("links the curator to the model's completion rules", async () => {
     const curator = await prose("deck-kit/agents/curator.md");
     const section = curator.split("## Kept obligations")[1]?.split("## ")[0];
     expect(section).toBeDefined();
-    expect(section).not.toMatch(/\b(?:write|writes|writing)\b/i);
     expect(section).toContain("../skills/the-model/SKILL.md#choosing-when-to-mark-completion");
   });
 });
