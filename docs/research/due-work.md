@@ -1,16 +1,18 @@
 # Due work: reaching the moment without holding a press
 
-**Design, 2026-11-12; C1 admission and C2 body writes implemented.** This answers #359,
+**Design, 2026-11-12; C1 admission, C2 body writes and C3 external-change
+comparison implemented.** This answers #359,
 including on-time performance: #353 closed unmerged, and `KeptSourceSpec.due`
 is absent at the frozen base `d4fa280`. C1 now uses the
 [authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
 C2 adds cancellable body writes, ordinary overtaking and non-waiting retirement
-writes. The remaining [implementation slices](#9-implementation-slices), especially
-complete external-change scopes, retain their stated boundaries. For C3, the
-net-scope and conflict policy is accepted; §4 adds two proposed decisions that
-C3 needs before it is built: [what happens when two due pieces meet on one
+writes. C3 builds the accepted net-scope and conflict policy and §4's two
+decisions: [what happens when two due pieces meet on one
 source](#when-two-due-pieces-meet-on-one-source), and [which elapsed moments
 still run after a piece settles](#a-moment-that-elapses-behind-an-open-piece).
+§9 records [what C3 settled while building them](#as-built-in-c3). The
+remaining [implementation slices](#9-implementation-slices) retain their
+stated boundaries.
 C1 proves software-path detach and final stop. Whether plugin restart or
 reinstall requests final stop before process loss remains unobserved; no
 final-stop diagnostic is promised for those device events until D records it.
@@ -1403,7 +1405,7 @@ is the interim outcome the C3 test must change, or keep, with its evidence.
 | An unrelated touch does not change the rule          | As the earliest-only row, but an ordinary edit of another field of the source is open across A's settlement. B is still skipped. Repeat the B-elapses row with the same edit: B still runs late once.                                                                                                                                      | The edit makes C2 admit B late in both rows, because the skip requires no external change (`runtime.ts:3005`; sketches S5 and S6).                                                                                  |
 | A third reminder behind a late one | A 18:30, B 18:31 and C 18:31:30; A's body stays open until 18:32, then works. B is admitted late and begins at 18:32. With an earliest-only plan, B runs and C gets the skip line, with no C call in this mount. With a sweeping plan, B's piece performs B and C. | B is skipped at `runtime.ts:3005`–`:3009`, which marks it attempted, so no piece is made for it (`:3018`). The skip writes nothing, so while the record keeps B, an earliest-only `due` keeps describing B and never C. Sketch S8 agrees: one call, A, and the skip line for B. C3's test first pins it. |
 | Failure after the piece's own write | A 18:30 and B 18:31. A's body writes its acknowledgement of A, the clock moves to 18:32, then A fails. One late B at 18:32. Repeat with an ordinary press of A's exclusive group superseding A after the acknowledgement, once with a press that never touches A's source and once with one that expects a change of it: one late B both times. Control: A fails before any own write, so the record still owes A; one still-due line for A, no B call, no retry of A. | Sketch S7 agrees with this reading for all three variants. Failure logs B's skip with `the next recurring moment is not in the future`, by the §4 path: the own write ends the take-back (`runtime.ts:3633`), the cancelled piece is finished (`:2985`), and the `:3005` guard holds. Supersession gives the same skip only when the press never touches A's source. A press that expects a change of it marks the source externally changed (`:3083`, `:2756`–`:2764`), so the guard fails and B is admitted late (`:3018`). C3's test first pins each variant. The control's still-due outcome is “failure settlement reports still-owed data once without retrying”, `due-dispatch.test.ts`. |
-| An external move stays eligible                      | Reminders A 18:30 and B 18:31. A's body is open from 18:30. At 18:31 an ordinary press adds Z at 18:25; when it settles, A's piece is cancelled for the moved moment and Z runs at once, late. Control: the press after A settled at 18:30 also runs Z at once. Contrast an ordinary edit of only `note` opened at 18:31 and still open at 18:32: nothing moves, and at A's settlement at 18:32 one late B, as with no edit.                                                                                                                                                                                                                                      | Settled control: same (“a distinct earlier unattempted moment is not lost to a high-water mark”, `due-dispatch.test.ts`). Open variant: same, read from code (`runtime.ts:2992`, `:2998`, `:3018`). The still-open `note` edit makes C2 admit B late through its touched-source exception (`:3005`); one that settled before A's settlement does not. Kept, apart from that exception.                                                                                                      |
+| An external move stays eligible                      | Reminders A 18:30 and B 18:31. A's body is open from 18:30. At 18:31 an ordinary press adds Z at 18:25; when it settles, A's piece is cancelled for the moved moment and Z runs at once, late. Control: the press after A settled at 18:30 also runs Z at once. Contrast an ordinary edit of only `note` opened at 18:31 and still open at 18:32: nothing moves, and at A's settlement at 18:32 one late B, as with no edit.                                                                                                                                                                                                                                      | Settled control: same (“a distinct earlier unattempted moment is not lost to a high-water mark”, `due-dispatch.test.ts`). Open variant: Z was admitted only after A's aborted body reported back, because A's operation still held the source; C3's test pins that wait and then Z at once ([as built in C3](#as-built-in-c3)). The still-open `note` edit makes C2 admit B late through its touched-source exception (`:3005`); one that settled before A's settlement does not. Kept, apart from that exception.                                                                                                      |
 
 ##### Sketch inputs
 
@@ -1614,7 +1616,8 @@ period where public behaviour contradicts teaching deferred to another PR.
 [core's API report](../../packages/core/etc/core.api.md). This covers the
 discovery and admission surface below. C2 implements the due-body write
 contract for the owning source and ordinary kept sources. Writes and expected
-changes to another listed due source remain refused pending C3.
+changes to another listed due source were refused until C3, which admits them
+under the conservative conflict rule (§4).
 
 The core root also exports the supported registration check
 `assertDueSourceRegistration(deck, source)` for hosts that serve source data
@@ -1832,11 +1835,37 @@ call, and a pending piece's expected change waits
 accepted conflict rule on listed due sources. Overtaking stays an
 ordinary-change rule. C3 also applies the begin-time rule for elapsed moments
 ([§4](#a-moment-that-elapses-behind-an-open-piece)).
-C1/C2 can wait more conservatively but must not cancel on an intermediate ordinary write or
+C1/C2 could wait more conservatively but must not cancel on an intermediate ordinary write or
 add any ordinary input barrier. Each slice ships its actual limited contract
 and teaching. D adds complete file-backed evidence for gates already required
 and wired in B, the reaction push hand-over (#301) and C1/C2; it does not postpone ordinary persistence
 or predecessor due disablement until an integration-only slice.
+
+#### As built in C3
+
+C3 builds §4 as decided. Building it settled three points the rules leave to
+the code:
+
+- **The conflict rule is symmetric on a listed due source.** A due write of a
+  listed due source is refused, and its piece cancelled, whenever another due
+  piece's unfinished operation has touched that source: by an expected change,
+  an applied write or a parked request. This includes the source's own piece
+  while it changes its own record, so a cross-source writer meeting an open
+  owner is refused too. At most one due operation therefore holds a listed
+  source's scope at a time, and no due write ever waits on due work. A piece
+  that has not begun, or a continuation waiting between runs, waits instead; it
+  holds no operation, so no cycle can form.
+- **A waiting continuation does not extend its operation's scope.** Between a
+  run's settlement and its follow-on's admission, the piece's operation has no
+  outstanding run or write, so other pieces' comparisons of the sources it
+  touched can complete. Its follow-on starts a further scope. Counting waiting
+  continuations would let two continuations each wait on the other's piece.
+- **A cancelled piece's scope ends when its bodies are aborted.** Its
+  take-back has applied and an aborted body's writes are refused, so it can
+  change nothing more. Its sources no longer hold other work while the aborted
+  executions report back. Through C2 they did: the "external move" case in §6,
+  read there from code as admitting Z at once, waited for A's aborted body to
+  settle. The C3 test first pinned that wait, then showed Z admitted at once.
 
 #### Open questions
 
@@ -1961,7 +1990,7 @@ their owners; question 6 records the B decision.
 
 ## 10. Open questions and limits
 
-Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted for C3. Question 9 is open.
+Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted and implemented in C3. Question 9 is open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.

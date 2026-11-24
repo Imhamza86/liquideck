@@ -714,11 +714,22 @@ Do not move the acknowledgement to `whenWorked`: a push can drop that
 unstarted follow-on. Independent required steps need their own obligations
 or externally recorded completion.
 
-A due piece's expected changes may change its own source or ordinary kept data.
-An expected change to another listed due source is refused before any effect of
-that set runs. A dispatched due body may write its own source or ordinary
-kept data, but a write to another listed due source rejects before its change
-callback runs. Its waiting writes reserve no place ahead of ordinary input.
+A due piece's expected changes and its body's writes may change its own
+source, ordinary kept data or another listed due source. Changing another
+listed due source is an external change of that obligation: its moment is
+compared once the changing piece's whole operation settles, so a final clear
+cancels it and a temporary clear restored before then does not. A due write
+of a listed due source that another due piece is still changing is refused at
+once, without waiting, and cancels the writer's remaining work, logged as
+`its write of <name> was refused: what <other> had due at <at> is changing <name>`.
+The refusal is deliberately broad: it does not check whether the two pieces
+could ever wait on each other. A piece that has not begun waits instead.
+On ordinary kept data, two pieces' writes never hold, refuse or overtake one
+another. Writes released together apply by scheduled moment, then
+`dueSources` order, then call order, whatever each body's timing; when a
+field must end with the fresher value, put its writers in one exclusive
+group, or write with an updater that compares a stored time.
+Due writes reserve no place ahead of ordinary input.
 A newer ordinary body write, or a newer ordinary press whose expected change
 targets that same kept source, can overtake a parked due write. Only requests
 to that source are overtaken; overtaking rejects them and cancels the
@@ -731,12 +742,29 @@ Storage saves still run serially.
 
 #### One current moment
 
-A source exposes one current moment, not a history of timers. If its own actions
-expose a next moment already reached when they settle, that recurrence is logged
-and skipped for this mount. Derive future recurrence from the admission's `now`,
-not its old scheduled time; a long body can still outlast its next period. A new
-mount may attempt the skipped stored moment once. One source containing a list
-of elapsed reminders cannot promise each independent reminder in one mount.
+A source exposes one current moment, not a history of timers. When a piece's
+actions settle, the moment the source then describes is its next one, judged
+by when the piece began:
+
+- a future moment is scheduled as usual;
+- a moment already due when the piece began was visible to its `perform`, so
+  it is skipped for this mount with `it was already due when the work before it began`;
+- a moment that elapsed while the piece was open is performed at once, late;
+- a piece performed late that way carries no further late moment, so one that
+  elapses behind it is skipped with
+  `it elapsed while the work before it was catching up`.
+
+This holds however the piece ended, and whether or not another operation
+touched the source meanwhile. A new mount may attempt a skipped stored moment
+once. Derive recurrence from the admission's `now`, not its old scheduled
+time: an old-time next moment is already due when its piece began, and is
+skipped rather than replayed. A body that outlasts its period once gets one
+late run; one that always outlasts it runs twice and then stops for the mount.
+For a list of reminders whose `due` returns the earliest, a reminder that
+elapses behind an open one runs late. To perform every reminder already
+elapsed at a mount or a late start, have `perform(now)` select every item
+reached at `now`, with its action in a non-exclusive group: in an exclusive
+group each later reminder would supersede the one before it.
 
 #### Restart and push
 
