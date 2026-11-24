@@ -580,7 +580,11 @@ From [`src/deck.ts`](../../examples/src/deck.ts):
 
 Every entry loads at mount. Ordinary kept sources stay lazy and need no list.
 An encountered unlisted due source is refused, but a wholly unseen omission
-cannot be detected. Exercise conditional reads, hidden pages, containers, dials
+cannot be detected. The refusal an author sees is
+`<name> has due work but is not listed in the deck's dueSources.` It appears when a
+control reads the source or an action's expected change reaches it while the deck runs,
+and when a test serves the source's data or starts the test deck with it; a source
+nothing reaches never shows it. Exercise conditional reads, hidden pages, containers, dials
 and strip controls, and restart from saved data in a registration test: a designer-owned test that exercises the deck with saved records (the kept data supplied at restart). The framework calls `assertDueSourceRegistration`; authors do not call it themselves.
 
 Future moments wake the deck. Equal or past moments become ready after the
@@ -699,13 +703,15 @@ Pass the action's context and the integration's idempotent undo function to
 `endFocusAfterUndo`, without a consuming expected change. Its tests supply
 a stand-in undo function, with no live integration.
 The helper passes the run signal to the undo, and checks it before undo and before writing. The undo must honor the signal during external work. Those tests prove no write before success, no write after failed undo, and
-one acknowledgement after success. `workRun` never executes that body or its
+one acknowledgement after success. They also prove that an already-aborted run
+performs no undo, and that an abort during the undo writes no acknowledgement. `workRun` never executes that body or its
 write. A separate test starts from an acknowledged saved record and proves
 that it owes no ending; it does not prove how the marker was saved.
 
 Only a saved acknowledgement prevents the next mount's replay. `write`
 fulfills when its covering save settles, even if storage failed; failure
 marks the source stale and logs a warning. A refused write rejects. Failed undo,
+an aborted run (an exclusive sibling superseding the end, or a moved moment),
 a refused or failed acknowledgement write, a missed retirement deadline or
 abrupt termination can leave the record owing another undo, even after external
 success. Refusal includes overtaking, detach, a write that would wait during

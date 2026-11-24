@@ -110,7 +110,5 @@ the undo, which must honor it, and check it before undo and acknowledgement. Bac
 stand-in tests and hand the designer acknowledged and still-owed restart
 records.
 Due bodies may write their own source and ordinary kept data. Another listed
-due source remains refused. A newer ordinary body write or a newer ordinary press
-whose expected change targets the same kept source may overtake a parked
-due request on that source. Overtaking rejects those requests and aborts
-every open body of the piece.
+due source remains refused. Overtaking and its limits follow the model's
+[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion).

@@ -794,11 +794,15 @@ actual body returns immediately. These checks are executable in
   duplicate ending appears.
 - **Designer:** Compare the unconditional ended-marker reaction with the alternative that
   checks its own clock, as explained in [Reaction guards](../the-model/SKILL.md#reaction-guards).
-- **Designer:** Serve a still-owed past record and expect an end, then serve an
-  acknowledged record and expect none. These check registration at restart.
+- **Designer:** Serve the still-owed record (`ended: false`, a past `endsAt`) and
+  expect one late end, then serve the consumed record (`ended: true`, which this
+  example's `endFocus` writes when it dispatches) and expect none. With the
+  post-success acknowledgement below, `ended: true` is instead the acknowledged
+  record. These check registration at restart.
 
-For consumption choices and their limits, read
+For the consumption choice and its limits, read
 [Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
+These checks belong to the curator:
 
 - **Curator:** In [focus-late.test.ts](../../examples/test/focus-late.test.ts),
   serve a past `endsAt` and work the selected late end; expect no old chime.
