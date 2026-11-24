@@ -717,13 +717,17 @@ or externally recorded completion.
 A due piece's expected changes and its body's writes may change its own
 source, ordinary kept data or another listed due source. Changing another
 listed due source is an external change of that obligation: its moment is
-compared once the changing piece's whole operation settles, so a final clear
+compared once the changing piece's whole operation settles, meaning its runs
+and their writes, not a follow-on still waiting to be admitted. A final clear
 cancels it and a temporary clear restored before then does not. A due write
 of a listed due source that another due piece is still changing is refused at
 once, without waiting, and cancels the writer's remaining work, logged as
 `its write of <name> was refused: what <other> had due at <at> is changing <name>`.
 The refusal is deliberately broad: it does not check whether the two pieces
-could ever wait on each other. A piece that has not begun waits instead.
+could ever wait on each other. A piece that has not begun waits instead. To
+wait rather than be refused, declare the change of the other source as the
+action's expected change: the set is then not admitted while another piece is
+changing that source.
 On ordinary kept data, two pieces' writes never hold, refuse or overtake one
 another. Writes released together apply by scheduled moment, then
 `dueSources` order, then call order, whatever each body's timing; when a

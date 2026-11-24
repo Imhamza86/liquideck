@@ -348,7 +348,8 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * limits. Body writes and expected changes may change this source,
    * ordinary kept data or another source in `dueSources`. That other
    * source's obligation treats the change as external: its moment is
-   * compared once the changing operation settles, and a pending set that
+   * compared once the changing operation's runs and writes settle, not a
+   * follow-on still waiting to be admitted, and a pending set that
    * expects a change of a source another operation is still changing waits.
    * Ordinary failure take-back still works.
    *

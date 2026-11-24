@@ -106,11 +106,14 @@ export interface RunContext<Secret extends string> {
    * A due action body may write its own source, ordinary kept sources and
    * other sources listed in `dueSources`. A write of another listed source is
    * an external change of that source's obligation, compared once the
-   * writing piece's whole operation settles. A due write of any listed source
+   * writing piece's whole operation settles: its runs and their writes, not a
+   * follow-on still waiting to be admitted. A due write of any listed source
    * that another due piece's unfinished operation is changing is refused at
    * once, before `change` runs, and cancels the writer's remaining work: it
    * would otherwise wait on that piece. This deliberately refuses some writes
-   * that could never be part of a cycle of waits. On ordinary kept data,
+   * that could never be part of a cycle of waits. To wait instead, declare
+   * the change of that source as the action's expected change: the set is
+   * then not admitted while another operation is changing the source. On ordinary kept data,
    * another piece's work never holds, refuses or overtakes a due write.
    * Due writes wait for loading, ordinary precedence and unfinished
    * ordinary changes of that source, without reserving a place in input

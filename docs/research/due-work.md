@@ -460,7 +460,10 @@ user input, reactions, ordinary runs, and another due piece's writes or take-bac
 Batch synchronous admission's planned supersession take-backs and all expected
 writes. If it starts runs, retain the pre-change description until that
 operation's runs, resolved effects, declared follow-ons and outstanding writes
-settle, including failure take-backs. A run that writes no moment, awaits, then
+settle, including failure take-backs. That retention keeps the record the
+comparison starts from; it is not a scope that blocks other work. A declared
+follow-on still waiting to be admitted holds no operation and no scope (see
+"As built in C3" in §9). A run that writes no moment, awaits, then
 restores the same moment creates one comparison, not two cancellations. Visible
 data still changes at each write; only due reconciliation waits.
 
@@ -672,8 +675,8 @@ Refusal and overtaking both cancel a piece and abort its runs with take-back.
 Under the accepted scope rules, a cross-source due piece's take-backs belong
 to its external scope for each listed source it wrote, so either can cause a
 further comparison. That is C3 behaviour; C2 refuses those writes (`:2867`,
-`:3614`). Neither ordering choice cancels anything. Teaching follows with
-C3's code.
+`:3614`). Neither ordering choice cancels anything. The model teaching
+describes the C3 behaviour.
 
 ### A moment that elapses behind an open piece
 
@@ -1843,7 +1846,7 @@ or predecessor due disablement until an integration-only slice.
 
 #### As built in C3
 
-C3 builds §4 as decided. Building it settled three points the rules leave to
+C3 builds §4 as decided. Building it settled four points the rules leave to
 the code:
 
 - **The conflict rule is symmetric on a listed due source.** A due write of a
@@ -1855,22 +1858,39 @@ the code:
   source's scope at a time, and no due write ever waits on due work. A piece
   that has not begun, or a continuation waiting between runs, waits instead; it
   holds no operation, so no cycle can form.
-- **A waiting continuation does not extend its operation's scope.** Between a
-  run's settlement and its follow-on's admission, the piece's operation has no
-  outstanding run or write, so other pieces' comparisons of the sources it
-  touched can complete. Its follow-on starts a further scope. Counting waiting
-  continuations would let two continuations each wait on the other's piece.
+  The check is made when the write is called. A parked request is not checked
+  again when it applies: its operation already holds the source, so any other
+  due write of it is refused at its own call and any expected change of it
+  waits at admission.
+- **A waiting continuation holds no scope.** §4 retains the pre-change
+  description until an operation's declared follow-ons settle. That retention
+  covers the record the comparison starts from, and only that. Between a run's
+  settlement and its follow-on's admission, the piece's operation has no
+  outstanding run or write, so it holds no scope: other pieces' comparisons of
+  the sources it touched can complete, and their writes of those sources are
+  not refused. The follow-on starts a further scope that holds only what it
+  touches itself. Counting waiting continuations would let two continuations
+  each wait on the other's piece.
 - **A cancelled piece's scope ends when its bodies are aborted.** Its
   take-back has applied and an aborted body's writes are refused, so it can
   change nothing more. Its sources no longer hold other work while the aborted
-  executions report back. Through C2 they did: the "external move" case in §6,
-  read there from code as admitting Z at once, waited for A's aborted body to
-  settle. The C3 test first pinned that wait, then showed Z admitted at once.
+  executions report back, and its settlement is judged at abort too: the next
+  moment gets the same begin-time judgement whether an aborted body reports
+  back before or after the change that cancelled it settles. Through C2 the
+  sources waited: the "external move" case in §6, read there from code as
+  admitting Z at once, waited for A's aborted body to settle when measured
+  against the C2 code. C3 admits Z at once.
+- **A piece's own changes are never another operation's move.** While an
+  unrelated operation's change of the source is open, the piece's body writes
+  wait for it, and the comparison runs before they apply. A failure's
+  take-back cannot wait: it lands inside the open change. It is the piece's own
+  progression, so the comparison's starting moment moves with it, and the
+  piece is judged as if nothing else had touched the source.
 
 #### Open questions
 
-Questions 1–3 were delivered and tested in C1. Question 4 is
-decided for C3. This list's questions 5 and 7 remain open for
+Questions 1–3 were delivered and tested in C1. Question 4 was
+delivered and tested in C3. This list's questions 5 and 7 remain open for
 their owners; question 6 records the B decision.
 
 1. **Failed-read recovery and retries — C1 integration, delivered and tested in C1.** #301 keeps a
@@ -2131,7 +2151,7 @@ C1/C2 and the D/E integration evidence. C1 adopted and implements the
 source-local `due(data)` / `DueWork`, `dueSources`, and
 `assertDueSourceRegistration` discovery and admission surface in §8. This does
 not settle the complete external-change contract. C2 implements the accepted
-body-write ordering; C3 retains ownership of cross-source scopes and conflicts.
+body-write ordering; C3 implements cross-source scopes and conflicts.
 
 Limits that remain:
 
