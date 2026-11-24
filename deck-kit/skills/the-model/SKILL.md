@@ -580,11 +580,15 @@ From [`src/deck.ts`](../../examples/src/deck.ts):
 
 Every entry loads at mount. Ordinary kept sources stay lazy and need no list.
 An encountered unlisted due source is refused, but a wholly unseen omission
-cannot be detected. The refusal an author sees is
-`<name> has due work but is not listed in the deck's dueSources.` It appears when a
-control reads the source or an action's expected change reaches it while the deck runs,
-and when a test serves the source's data or starts the test deck with it; a source
-nothing reaches never shows it. Exercise conditional reads, hidden pages, containers, dials
+cannot be detected.
+
+The refusal an author sees is
+`<name> has due work but is not listed in the deck's dueSources.` It appears
+whenever the running deck first reaches the source: a control or reaction
+reads it, an action's expected change names it, an action body reads or
+writes it, or a fetch reads it. In tests it also appears when a test serves
+the source's data or starts the test deck with it. A source nothing reaches
+never shows it. Exercise conditional reads, hidden pages, containers, dials
 and strip controls, and restart from saved data in a registration test: a designer-owned test that exercises the deck with saved records (the kept data supplied at restart). The framework calls `assertDueSourceRegistration`; authors do not call it themselves.
 
 Future moments wake the deck. Equal or past moments become ready after the

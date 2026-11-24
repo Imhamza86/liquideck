@@ -794,7 +794,7 @@ actual body returns immediately. These checks are executable in
   duplicate ending appears.
 - **Designer:** Compare the unconditional ended-marker reaction with the alternative that
   checks its own clock, as explained in [Reaction guards](../the-model/SKILL.md#reaction-guards).
-- **Designer:** Serve the still-owed record (`ended: false`, a past `endsAt`) and
+- **Designer:** Serve the still-owed record (`ended` unset, a past `endsAt`) and
   expect one late end, then serve the consumed record (`ended: true`, which this
   example's `endFocus` writes when it dispatches) and expect none. With the
   post-success acknowledgement below, `ended: true` is instead the acknowledged
