@@ -2788,11 +2788,13 @@ class Running {
    * A piece's own change of its source, made while another operation's
    * change of that source is open, is progression and not part of that
    * external change. Body writes wait for the other change to settle, so the
-   * one own change that can land inside it is a failure's take-back. When the
+   * own change that can land inside it is the take-back of one of the
+   * piece's runs, whatever ended that run: its failure, or a press or set
+   * that superseded it. The superseder's own changes stay external. When the
    * moment the external comparison started from is still current, carry that
-   * starting moment across the piece's change, so the comparison sees only
-   * what the other operation moved. Once the other operation has moved the
-   * moment, the starting moment stays as it was.
+   * starting moment across the take-back, so the comparison sees only what
+   * other operations moved. Once another operation has moved the moment, the
+   * starting moment stays as it was.
    */
   private carryOwnProgress(piece: DuePiece, state: SourceState, value: unknown): void {
     const entry = piece.entry;
@@ -2888,6 +2890,11 @@ class Running {
       if (run.operation.due !== piece || run.status !== "open") continue;
       this.supersede(run, why);
     }
+    // A cancel can end a begun piece outside any event and before its aborted
+    // bodies report back, as a cross-piece refusal does inside a body's write.
+    // Settle it from here, as an operation's end would, so its judgement is
+    // made at the cancel and not at whatever wakes the deck next.
+    if (piece.begun) queueMicrotask(() => { this.settleStep(() => { this.notify(); }); });
   }
 
   /** Lifecycle boundaries withdraw reached work; future descriptions belong to the next mount. */
@@ -3866,7 +3873,7 @@ class Running {
     }
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
     for (const { state, value } of writes) {
-      if (piece !== undefined && failure !== undefined) this.carryOwnProgress(piece, state, value);
+      if (piece !== undefined) this.carryOwnProgress(piece, state, value);
       const observe = piece === undefined || failure === undefined ? undefined : (outcome: SaveOutcome) => {
         if (!outcome.kept) this.dueLog(piece, `take-back of ${state.source.name} was not kept: ${outcome.why ?? "the save did not complete"}`, true);
       };
