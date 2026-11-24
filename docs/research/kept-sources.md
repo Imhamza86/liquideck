@@ -306,10 +306,10 @@ lost without announcement, so the observation does not settle every case.
 The limit covers more than lost values. A late save by an unconfirmed old
 build can also restore a due record from before an end that already ran. After
 a restart, a fresh shell loads that record (`load`,
-`packages/core/src/runtime.ts:3292`, value read at `:3317`) and derives its
-due work from the loaded value on the first check (`:2977`, `:2991`), with an
-empty per-mount set of attempted moments (`:2737`). A moment that is already
-past is admitted at once (`:3030`) and logged as began late (`:3260`), so the
+`packages/core/src/runtime.ts:3515`, value read at `:3538`) and derives its
+due work from the loaded value on the first check (`:3163`, `:3188`), with an
+empty per-mount set of attempted moments (`:2814`). A moment that is already
+past is admitted at once (`:3254`) and logged as began late (`:3483`), so the
 end replays, as [due-work §10 question
 3](due-work.md#10-open-questions-and-limits) describes for late admission
 after a restart. The emulated-app test “currently replays an end when an old
