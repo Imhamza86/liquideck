@@ -275,7 +275,7 @@ shell narrow the list to the files the old writer was saving. A retirement
 sample does carry a per-source `saving` flag, but it is the old worker's own
 account: the flag is set when it issues a save and cleared when the host's
 write call settles, whether that call succeeded or failed
-(`packages/core/src/runtime.ts:3699`, `:3713`, sampled at `:4408`). A cleared
+(`packages/core/src/runtime.ts:3699`, `:3713`, reported per source at `:2066`). A cleared
 flag shows that the call settled, not that the file operation stopped, so it
 cannot rule a source out. And `releaseKept` (`packages/plugin/src/live/shell.ts:811`)
 holds the worker's reply until the release is confirmed (`:827`); when it is
@@ -311,8 +311,12 @@ Whether to accept this for owed records is open, as
 "Accepted for now" above was decided for lost kept values only and does not
 cover owed records. The deciding fact is a device observation, listed with
 the device observations still owed in §4: whether an
-old worker blocked in a rename survives a real restart or reinstall and lands
-its rename after the fresh shell loads.
+old worker blocked in a rename can survive a real restart or reinstall and land
+its rename after its release was reported but before the fresh shell's sweep
+removes its temporary file. A rename that lands after that sweep cannot cause
+this: holding the folder sweeps stray temporary files before the first read
+(`packages/plugin/src/live/kept-files.ts:155-160`), and the late rename then
+fails, as the reinstall test shows.
 
 A refused candidate never held the files, so it leaves the running deck's
 kept data alone. The holder and receipt agreement requires protocol 11 and a
@@ -715,7 +719,8 @@ the display should show `false 7`. This checks the replug row in
 `work.json` and draw the same data, checking the reinstall row. A third observation decides the owed-record limit above: with a worker
 deliberately blocked in a rename, restart the plugin and, separately,
 reinstall the bundle, then check whether that worker survives and lands its
-rename after the fresh shell has loaded the file. These are open lifecycle facts, separate from the software
+rename after its release was reported but before the fresh shell's sweep
+removes its temporary file. A later rename finds its file gone and fails. These are open lifecycle facts, separate from the software
 checks and from choosing the field restoration rule.
 
 ## 5. Staleness and failure
@@ -1318,7 +1323,9 @@ clarifications. The owed-work question remains a separate proposal.
   that ran, so a fresh shell would replay the end; that is read from the code,
   not executed, and open for owed records (due-work §10 question 9). Whether
   an old worker blocked in a rename survives a real restart or reinstall and
-  lands after the fresh shell loads is the device observation that decides it.
+  lands its rename after its release was reported but before the fresh shell's
+  sweep removes its temporary file is the device observation that decides it;
+  a later rename finds its file gone and fails.
 - **Lifecycle evidence.** The core and plugin tests cited in §4 cover
   runtime replug, restart and emulated push/reinstallation over temporary
   kept files. They do not establish the physical device and app observations

@@ -2101,7 +2101,9 @@ reopen those contracts.
    for lost kept values and does not cover owed records. D and E, which prove
    restart behaviour of owed work, wait on it. The device observation that
    decides it is whether an old worker blocked in a rename survives a real
-   restart or reinstall and lands its rename after the fresh shell loads.
+   restart or reinstall and lands its rename after its release was reported
+   but before the fresh shell's sweep removes its temporary file. A rename
+   that lands after that sweep finds its file gone and fails.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
 C1/C2 and the D/E integration evidence. C1 adopted and implements the
