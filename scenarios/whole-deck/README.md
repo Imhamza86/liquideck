@@ -633,7 +633,7 @@ The model's "One current moment" now judges a piece's next moment by when the
 piece began. A moment already due then is skipped for the mount; one that
 elapsed while the piece was open runs once, late; one that elapses behind a
 catching-up piece is skipped. Both skips have new log reasons. The piece begins
-at the later of its moment and the settlement of the work before it, and is
+at the later of its moment and the settlement of the work before it, that piece's begin plus the time it was open, and is
 open only while its own actions run. So the outcome is the same however the
 piece ended, however long its own saves take, however soon a cancelled piece's
 aborted body reports back, and for any hold behind other work that ends before

@@ -759,11 +759,12 @@ not overtake a newer due request. Storage saves still run serially.
 
 #### One current moment
 
-A source exposes one current moment, not a history of timers. A piece begins
-at the later of its moment and the settlement of the work before it: the same
-source's previous piece. When it is derived with nothing before it, as at a
-mount, it begins at the clock then. Any other work can hold admission without
-moving that begin; `perform` still receives the real clock as `now`.
+A source exposes one current moment, not a history of timers. A piece begins at
+the later of its moment and the settlement of the work before it: the same
+source's previous piece's begin plus the time that piece was open (below). When
+it is derived with nothing before it, as at a mount, it begins at the clock
+then. Any other work can hold admission without moving that begin; `perform`
+still receives the real clock as `now`.
 
 When a piece's actions settle, the moment the source then describes is its
 next one, judged by when the piece began:

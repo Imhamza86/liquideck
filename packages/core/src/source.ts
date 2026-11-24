@@ -355,7 +355,8 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    *
    * Once a piece's runs settle, the moment this source then describes is
    * its next one. A future moment is scheduled. A piece begins at the later
-   * of its moment and the settlement of the work before it, or when it is
+   * of its moment and the settlement of the work before it, that piece's
+   * begin plus the time any of its actions was running, or when it is
    * derived if nothing came before it, as at a mount; waiting behind other
    * work before its admission does not move its begin, though its `perform`
    * still receives the real clock as `now`. A moment already due when the

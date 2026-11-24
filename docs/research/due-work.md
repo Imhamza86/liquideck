@@ -1896,7 +1896,7 @@ or predecessor due disablement until an integration-only slice.
 
 #### As built in C3
 
-C3 refines §4's begin from first admission to the later of the piece's moment and the settlement of the work before it. The aim is to bound the effect of how long work holding admission takes: a hold shorter than the next-but-one moment changes nothing, while a longer hold permits at most one late run before skipping the rest. Building C3 also settled four points the rules leave to the code:
+C3 refines §4's begin from first admission to the later of the piece's moment and the settlement of the work before it, on that work's own timeline. The aim is to bound the effect of how long work holding admission takes: a hold shorter than the next-but-one moment changes nothing, while a longer hold permits at most one late run before skipping the rest. Building C3 also settled four points the rules leave to the code:
 
 - **The conflict rule is symmetric on a listed due source.** A due write of a
   listed due source is refused, and its piece cancelled, whenever another due
@@ -2114,7 +2114,7 @@ reopen those contracts.
    write ever depends on a due request. C3 implements this policy; questions 7
    and 8 apply it and do not reopen it.
 7. **Past next recurrence and distinct elapsed moments.** Decided: divide at
-   the piece's begin time (§4), the later of its moment and the same source's previous piece settling, or derivation with nothing before it. This refines
+   the piece's begin time (§4), the later of its moment and the same source's previous piece settling on that piece's own timeline, or derivation with nothing before it. This refines
    the former first-admission rule: unrelated latency no longer moves the
    boundary. A hold shorter than the next-but-one moment changes no outcome;
    a longer hold permits at most one late run before skipping the rest. A piece
