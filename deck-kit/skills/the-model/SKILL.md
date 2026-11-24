@@ -760,14 +760,17 @@ by when the piece began:
   elapses behind it is skipped with
   `it elapsed while the work before it was catching up`.
 
-The piece is open until its actions settle. Its own saves still in flight
-and another operation's change of the source can delay this judgement, but it
-is made against the clock when the piece's actions settled. This holds however
-the piece ended, and whether or not another operation touched the source
-meanwhile. A new mount may attempt a skipped stored moment
-once. Derive recurrence from the admission's `now`, not its old scheduled
-time: an old-time next moment is already due when its piece began, and is
-skipped rather than replayed. A body that outlasts its period once gets one
+A piece begins at the later of its moment and the settlement of the work
+before it, or when a mount derives it. Waiting behind other work does not move
+that begin, though `perform` still receives the real clock as `now`. The piece
+is open only while its own actions run, not while its saves are in flight or
+a follow-on waits. So a hold behind other work, a load or the clock that ends
+before the held piece's next-but-one moment changes no outcome. A longer hold
+runs one missed moment late and skips the rest with the catching-up reason;
+it never replays missed moments. A new mount may attempt a skipped stored
+moment once. Derive recurrence from the admission's `now`, not its old
+scheduled time: after a mount, an old-time next moment is already due when its
+piece began, and is skipped rather than replayed. A body that outlasts its period once gets one
 late run; one that always outlasts it runs twice and then stops for the mount.
 For a list of reminders whose `due` returns the earliest, a reminder that
 elapses behind an open one runs late. To perform every reminder already

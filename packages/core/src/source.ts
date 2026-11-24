@@ -354,17 +354,23 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * Ordinary failure take-back still works.
    *
    * Once a piece's runs settle, the moment this source then describes is
-   * its next one. A future moment is scheduled. A moment already due when
-   * the piece began was visible to its `perform`, so it is skipped for this
-   * mount with `it was already due when the work before it began`. A moment
-   * that elapsed while the piece was open is admitted at once, late. A piece
+   * its next one. A future moment is scheduled. A piece begins at the later
+   * of its moment and the settlement of the work before it, or when it is
+   * derived if nothing came before it, as at a mount; waiting behind other
+   * work before its admission does not move its begin, though its `perform`
+   * still receives the real clock as `now`. A moment already due when the
+   * piece began is skipped for this mount with
+   * `it was already due when the work before it began`. A moment that
+   * elapsed while the piece was open is admitted at once, late. A piece
    * admitted that way carries no further late moment: one that elapses
    * behind it is skipped with `it elapsed while the work before it was catching up`.
-   * The piece counts as open until its runs settle, not its saves: a save
-   * still in flight, or another operation still changing the source, can
-   * delay the judgement but it is made against the clock when the runs
-   * settled. This holds however the piece ended and whether or not another
-   * operation touched the source. A skipped moment stays in the record, so a later
+   * The piece is open only while its own runs are, not while its saves are
+   * in flight or a continuation waits behind other work. So a hold, any wait
+   * of this source's work behind other work, a load or the clock, that ends
+   * before the held piece's next-but-one moment leaves every outcome as it
+   * would be with no hold. A longer hold runs one missed moment late and
+   * skips the rest with the catching-up reason, so it never replays missed
+   * moments. A skipped moment stays in the record, so a later
    * mount can attempt it once. Derive a recurrence's next moment from the
    * run's `now`, and select every item reached at `now` to perform each
    * elapsed item of a list within one mount.

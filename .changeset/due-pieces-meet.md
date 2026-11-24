@@ -24,12 +24,19 @@ was already due when the piece began is still skipped, now with
 `it was already due when the work before it began`, and a moment that elapses
 behind a piece admitted late is skipped with
 `it elapsed while the work before it was catching up`, so a body that always
-outlasts its period runs twice and then stops for the mount. The outcome no
-longer depends on whether another operation touched the source while the piece
-was open, on how long the piece's own saves take, or on how soon a cancelled
-piece's aborted actions report back: the next moment is judged against the
-clock when the piece's actions settled, even when a save in flight or another
-operation's change of the source delays that judgement.
+outlasts its period runs twice and then stops for the mount. A piece now
+begins at the later of its moment and the settlement of the work before it,
+not when it is finally admitted, and it is open only while its own actions
+run, so outcomes depend on data, input and the clock rather than on how long
+other work takes. Its `perform` still receives the real clock as `now`. A hold
+behind other work, such as an unrelated edit, an exclusive group, a slow save
+or a follow-on waiting for admission, that ends before the held piece's
+next-but-one moment changes no outcome. For example, when an edit holds B's
+admission past C's moment, an earliest-only plan now performs B and then C
+late once, where C used to be skipped as already due. A longer hold runs one
+missed moment late and skips the rest with the catching-up reason, so it
+never replays missed moments. The outcome also doesn't depend on how soon a
+cancelled piece's aborted actions report back.
 A piece cancelled by a cross-piece refusal of a write made outside any other
 work is judged before the refused write call returns. A refused write made
 during a due check, an input, a clock move or a run's settlement, such as one
