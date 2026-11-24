@@ -627,7 +627,7 @@ piece is still changing is refused at once and cancels the writer's remaining
 work; declaring the change as the action's expected change makes the set wait
 instead, and if that set is admitted first the other piece's later write is
 refused. On ordinary kept data, two pieces' writes never hold, refuse or
-overtake one another.
+overtake one another. When a field must retain the fresher value, put its writers in one exclusive group or use an updater that compares a stored time.
 
 The model's "One current moment" now judges a piece's next moment by when the
 piece began. A moment already due then is skipped for the mount; one that
@@ -639,7 +639,7 @@ piece ended, however long its own saves take, however soon a cancelled piece's
 aborted body reports back, and for any hold behind other work that ends before
 the held piece's next-but-one moment. A longer hold runs one missed moment
 late and skips the rest. Each hold is judged on its own, so a moment that
-elapses between two holds runs as it would with neither.
+elapses between two holds runs as it would with neither. An earliest-only reminder list now gets one late run after a hold; to perform all reminders reached at a late start or mount, sweep them in a non-exclusive group.
 
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain

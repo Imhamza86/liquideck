@@ -728,23 +728,26 @@ A due piece's expected changes and its body's writes may change its own
 source, ordinary kept data or another listed due source. Changing another
 listed due source is an external change of that obligation: its moment is
 compared once the changing piece's whole operation settles, meaning its runs
-and their writes, not a follow-on still waiting to be admitted. A final clear
-cancels it and a temporary clear restored before then does not. A due write
-of a listed due source that another due piece is still changing is refused at
+and their writes, not a follow-on still waiting to be admitted. A final move
+or clear cancels that obligation's piece, logged as `was not performed: a complete external change moved or removed its moment`. A change restored to the same moment before that comparison cancels nothing.
+
+A due write of a listed due source that another due piece is still changing is refused at
 once, without waiting, and cancels the writer's remaining work, logged as
 `its write of <name> was refused: what <other> had due at <at> is changing <name>`.
 The refusal is deliberately broad: it does not check whether the two pieces
-could ever wait on each other. A piece that has not begun waits instead. To
+could ever wait on each other. A piece not yet admitted waits instead while another piece is changing its source or a source its expected change names. To
 wait rather than be refused, declare the change of the other source as the
 action's expected change: the set is then not admitted while another piece is
 changing that source. This moves the refusal rather than removing it: if the
 declaring set is admitted first, it holds the source, and the other piece's
 later write of it is refused instead.
-On ordinary kept data, two pieces' writes never hold, refuse or overtake one
-another. Writes released together apply by scheduled moment, then
+
+On ordinary kept data, two pieces' body writes never hold, refuse or overtake one
+another. An expected change of ordinary data still waits for another piece's unfinished change of that source. Writes released together apply by scheduled moment, then
 `dueSources` order, then call order, whatever each body's timing; when a
 field must end with the fresher value, put its writers in one exclusive
 group, or write with an updater that compares a stored time.
+
 Due writes reserve no place ahead of ordinary input.
 A newer ordinary body write, or a newer ordinary press whose expected change
 targets that same kept source, can overtake a parked due write. Only requests
@@ -752,15 +755,18 @@ to that source are overtaken; overtaking rejects them and cancels the
 piece's remaining work and aborts every open body. That ordinary change applies after the
 cancelled piece's fields are taken back, so a cancelled consumption marker
 cannot return through an unrelated edit. An older held ordinary write does
-not overtake a newer due request. Ready writes keep call order within
-a piece; across pieces, scheduled moment then `dueSources` order decides.
-Storage saves still run serially.
+not overtake a newer due request. Storage saves still run serially.
 
 #### One current moment
 
-A source exposes one current moment, not a history of timers. When a piece's
-actions settle, the moment the source then describes is its next one, judged
-by when the piece began:
+A source exposes one current moment, not a history of timers. A piece begins
+at the later of its moment and the settlement of the work before it: the same
+source's previous piece. When it is derived with nothing before it, as at a
+mount, it begins at the clock then. Any other work can hold admission without
+moving that begin; `perform` still receives the real clock as `now`.
+
+When a piece's actions settle, the moment the source then describes is its
+next one, judged by when the piece began:
 
 - a future moment is scheduled as usual;
 - a moment already due when the piece began was visible to its `perform`, so
@@ -770,19 +776,22 @@ by when the piece began:
   elapses behind it is skipped with
   `it elapsed while the work before it was catching up`.
 
-A piece begins at the later of its moment and the settlement of the work
-before it, or when a mount derives it. Waiting behind other work does not move
-that begin, though `perform` still receives the real clock as `now`. The piece
-is open only while its own actions run, not while its saves are in flight or
-a follow-on waits. So a hold behind other work, a load or the clock that ends
-before the held piece's next-but-one moment changes no outcome. A longer hold
-runs one missed moment late and skips the rest with the catching-up reason;
-it never replays missed moments. Each hold is judged on its own: a moment that
-elapses between two holds runs as if neither had happened. A new mount may attempt a skipped stored
-moment once. Derive recurrence from the admission's `now`, not its old
-scheduled time: after a mount, an old-time next moment is already due when its
-piece began, and is skipped rather than replayed. A body that outlasts its period once gets one
-late run; one that always outlasts it runs twice and then stops for the mount.
+A piece is open only while its own actions run, not while its saves are in
+flight or a follow-on waits. A hold is the wait from when a piece or follow-on
+is ready until it is admitted, behind other work, a load or the clock. The
+next-but-one moment is the next moment the held piece's settlement would
+derive, if the schedule continues unchanged. For A at +1 s, B at +2 s and C
+at +3 s, C is the next-but-one moment when B is held behind A. A hold ending before it changes no outcome; a longer hold
+runs at most one missed moment late and skips the rest with the catching-up
+reason. Each hold is judged on its own: a moment that elapses between two
+holds runs as if neither had happened.
+
+A new mount may attempt a skipped stored moment once. Derive recurrence from
+the admission's `now`: after a mount, an old-time next moment is already due
+when its piece began, so it is skipped and the recurrence stops for that mount.
+A body that outlasts its period once gets one late run; one that always
+outlasts it runs twice and then stops for the mount.
+
 For a list of reminders whose `due` returns the earliest, a reminder that
 elapses behind an open one runs late. To perform every reminder already
 elapsed at a mount or a late start, have `perform(now)` select every item
