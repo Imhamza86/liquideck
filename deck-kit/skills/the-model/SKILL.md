@@ -793,9 +793,13 @@ A body that outlasts its period once gets one late run; one that always
 outlasts it runs twice and then stops for the mount.
 
 For a list of reminders whose `due` returns the earliest, a reminder that
-elapses behind an open one runs late. To perform every reminder already
-elapsed at a mount or a late start, have `perform(now)` select every item
-reached at `now`, with its action in a non-exclusive group: in an exclusive
+elapses while an earlier one is open runs late, as catching up. A reminder that
+elapses while that catching-up piece is open is skipped, and because `due` still
+returns it, the rest of the list waits until a new mount. One source containing
+a list of elapsed reminders cannot promise each independent reminder in one
+mount; give each required reminder its own source. To perform every reminder
+already elapsed at a mount or a late start, have `perform(now)` select every
+item reached at `now`, with its action in a non-exclusive group: in an exclusive
 group each later reminder would supersede the one before it.
 
 #### Restart and push

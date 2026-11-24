@@ -639,7 +639,7 @@ piece ended, however long its own saves take, however soon a cancelled piece's
 aborted body reports back, and for any hold behind other work that ends before
 the held piece's next-but-one moment. A longer hold runs one missed moment
 late and skips the rest. Each hold is judged on its own, so a moment that
-elapses between two holds runs as it would with neither. An earliest-only reminder list now gets one late run after a hold; to perform all reminders reached at a late start or mount, sweep them in a non-exclusive group.
+elapses between two holds runs as it would with neither. In an earliest-only reminder list, a reminder that elapses while an earlier one is open runs late; one that elapses during that late run is skipped, and the list waits for a new mount; to perform all reminders reached at a late start or mount, sweep them in a non-exclusive group.
 
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain
