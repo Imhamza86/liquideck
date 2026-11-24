@@ -98,7 +98,7 @@ A secret the runtime needs, such as an API key, is declared by name in the sourc
 
 ## Kept obligations
 
-Keep a promised end beside its kept source with pure `due(data)` and
+A due body may write its own or another kept source, subject to the model's [cross-source rule](../skills/the-model/SKILL.md#choosing-when-to-mark-completion). Keep a promised end beside its kept source with pure `due(data)` and
 `perform(now)`. Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by-kept-data) and give the designer the due sources and saved records for its registration test. A start records its end and finishes. Test the source's late feedback choice as described in [Checking a kept obligation](../skills/build-a-key/SKILL.md#checking-a-kept-obligation). The designer checks start settlement and the served restart records.
 
 Choose consumption with the model's
