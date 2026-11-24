@@ -300,6 +300,44 @@ it("survives a plugin restart: the new process loads what was kept", async () =>
   await shows(second.app, "count 2");
 }, 30_000);
 
+it("currently replays an end when an old owed record is restored before a fresh shell (due-work §10 question 9)", async () => {
+  const p = await keptProject();
+  const calls = join(p.root, "ends");
+  const file = join(p.state, "kept-deck/focus.json");
+  const owed = '{"at":"2000-01-01T00:00:00.000Z","done":false}';
+  // The file records actual body executions independently of the kept acknowledgement.
+  await writeFile(p.deckModule, ts`
+import { appendFileSync } from "node:fs";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineKeptSource, key, page } from "@liquideck/core";
+const focus = defineKeptSource({ name: "focus", shape: { at: "date", done: "boolean" }, initial: { at: new Date("2000-01-01T00:00:00.000Z"), done: false },
+  due: data => data.done ? undefined : { at: data.at, perform: () => end() } });
+const { end } = defineActions({ end: action(async (_, { write }) => {
+  appendFileSync(${JSON.stringify(calls)}, "end\n");
+  await write(focus, data => ({ ...data, done: true }));
+}) });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [focus], pages: [page("Home", [
+  at(0, 0, key({ read: view => view.data(focus), show: ({ value }) => ({ type: "text", x: 72, y: 72, children: [String(value?.done)] }) })),
+  at(0, 1, key({ show: () => ({ type: "text", x: 72, y: 72, children: ["hand over"] }) })),
+])] });
+`);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, owed);
+  const first = await install(p);
+  await until(async () => { expect(await text(calls)).toBe("end\n"); expect(JSON.parse((await text(file)) ?? "null")).toEqual({ at: "2000-01-01T00:00:00.000Z", done: true }); });
+  await first.shell.stop();
+  // Model the disk outcome of an old rename; survival of a physical writer is a separate observation.
+  await writeFile(file, owed);
+  const restarted = await start(p, first.stageDir, first.deck);
+  await until(async () => { expect(await text(calls)).toBe("end\nend\n"); });
+  expect(restarted.logs).toEqual(expect.arrayContaining([expect.stringMatching(/^\[warn\] focus: what was due at 2000-01-01T00:00:00\.000Z: end began late, at .*Z$/)]));
+  await until(async () => { expect(JSON.parse((await text(file)) ?? "null")).toEqual({ at: "2000-01-01T00:00:00.000Z", done: true }); });
+  await restarted.shell.stop();
+  const consumed = await start(p, first.stageDir, first.deck);
+  await until(() => { expect(image(consumed.app, 0)).toContain(">true<"); });
+  expect(await text(calls)).toBe("end\nend\n");
+  expect(consumed.logs.some(line => line.includes("end began late"))).toBe(false);
+}, 30_000);
+
 it("holds kept data in memory across a replug, without reading the file again", async () => {
   const p = await keptProject();
   const running = await install(p);

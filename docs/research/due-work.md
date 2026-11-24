@@ -2206,11 +2206,13 @@ reopen those contracts.
    gone silently. [Kept sources](kept-sources.md#limits) records this as a
    known limit. A late save by an unconfirmed old build can also restore a due
    record from before an end that already ran; a fresh shell then loads it and
-   admits that end late again (question 3), so the end replays. This is read
-   from the code and not executed. Open: accept it for owed records, or keep
-   the uncertainty record across shells so a later shell can warn. No
-   recommendation yet: the kept-sources note's "accepted for now" was decided
-   for lost kept values and does not cover owed records. D and E, which prove
+   admits that end late again (question 3), so the end replays. An
+   emulated-app test executes the replay from a restored record; whether a
+   real old writer can survive a restart is unobserved. Open: accept it for
+   owed records, or keep the uncertainty record across shells so a later
+   shell can warn. No recommendation yet: the kept-sources note's earlier
+   acceptance covered only lost kept values, and it now waits on the device
+   observation below. D and E, which prove
    restart behaviour of owed work, wait on it. The device observation that
    decides it is whether an old worker blocked in a rename survives a real
    restart or reinstall and lands its rename after its release was reported

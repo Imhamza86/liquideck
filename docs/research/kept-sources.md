@@ -290,9 +290,18 @@ release. If confirmation never arrives, or the shell restarts or is
 reinstalled first, a value the old writer overwrote is lost with no
 announcement: a fresh shell keeps no record of the unconfirmed writer, so it
 has nothing to confirm later and cannot warn. The fresh shell simply loads
-what the file holds. For kept values this is accepted for now; announcing it
-would need the uncertainty record to outlive the shell, which nothing persists
-today.
+what the file holds. The user sees an apparently normal older value, with no
+warning to prompt inspection or repair. A change may disappear permanently,
+and the user may not remember or discover what to redo. Retaining uncertainty
+across the shell would add persistence and recovery complexity, but the absence
+of that persistence today does not by itself make the loss acceptable.
+
+The earlier acceptance for kept values should wait on the same device
+observation as the owed-record question below. If the old rename cannot land
+after that boundary, the post-restart overwrite is excluded; if it can, the
+silent loss needs a decision weighed against the cost and limitations of
+retaining and reporting uncertainty. An overwrite before restart can still be
+lost without announcement, so the observation does not settle every case.
 
 The limit covers more than lost values. A late save by an unconfirmed old
 build can also restore a due record from before an end that already ran. After
@@ -303,13 +312,15 @@ empty per-mount set of attempted moments (`:2737`). A moment that is already
 past is admitted at once (`:3030`) and logged as began late (`:3260`), so the
 end replays, as [due-work §10 question
 3](due-work.md#10-open-questions-and-limits) describes for late admission
-after a restart. This is read from the code and has not been executed: no test
-restores an old record under a fresh shell.
+after a restart. The emulated-app test “currently replays an end when an old
+owed record is restored before a fresh shell” exercises that outcome and its
+late-admission line. It restores the old file as a controlled condition; it
+does not show that a physical writer survives a restart.
 
 Whether to accept this for owed records is open, as
 [due-work §10 question 9](due-work.md#10-open-questions-and-limits) records.
-"Accepted for now" above was decided for lost kept values only and does not
-cover owed records. The deciding fact is a device observation, listed with
+The earlier acceptance for lost kept values did not cover owed records; both
+should await the device observation, listed with
 the device observations still owed in §4: whether an
 old worker blocked in a rename can survive a real restart or reinstall and land
 its rename after its release was reported but before the fresh shell's sweep
@@ -1320,8 +1331,10 @@ clarifications. The owed-work question remains a separate proposal.
   announced only when the same shell later confirms its release (§3). After a
   restart or reinstall without that confirmation, the loss is never
   announced. A late save can also restore a due record from before an end
-  that ran, so a fresh shell would replay the end; that is read from the code,
-  not executed, and open for owed records (due-work §10 question 9). Whether
+  that ran, so a fresh shell replays the end in an emulated-app test that
+  restores that record. Acceptance remains open for owed records (due-work §10
+  question 9), and the earlier acceptance for lost kept values should also
+  await the observation. Whether
   an old worker blocked in a rename survives a real restart or reinstall and
   lands its rename after its release was reported but before the fresh shell's
   sweep removes its temporary file is the device observation that decides it;
