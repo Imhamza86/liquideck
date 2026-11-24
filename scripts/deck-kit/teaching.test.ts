@@ -7,6 +7,8 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { findReferences } from "./deck-kit.js";
+
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
 
@@ -27,20 +29,18 @@ function markdownSection(markdown: string, heading: string): string {
   return following.slice(0, end < 0 ? undefined : end).join("\n").replace(/^\s*```[^\n]*$/gm, " ").replace(/`([^`\n]*)`/g, "$1").replace(/\s+/g, " ");
 }
 
-/** A sentence must not categorically refuse a due action's change of a source. */
-function categoricalCrossSourceRefusals(text: string): string[] {
-  const sentences = text.split(/(?<=[.!?])\s+/).map(sentence => sentence.trim()).filter(Boolean);
-  const dueWork = /\bdue\s+(?:bod(?:y|ies)|runs?|actions?|pieces?|writes?|work)\b|\bdue\b[^.!?]*\b(?:bod(?:y|ies)|runs?|actions?|pieces?|writes?)\b|\b(?:bod(?:y|ies)|runs?|actions?|pieces?|writes?)\b[^.!?]*\bdue\b/i;
-  const source = /\bsources?\b|\bdueSources\b/i;
-  const shorthand = /\b(?:another|other|different|second)\s+(?:listed\s+)?due\s+sources?\b/i;
-  const refusal = /\b(?:refus\w*|reject\w*|forbid\w*|prohibit\w*|throws?|fails?|den(?:y|ied)|disallow\w*|unsupported|cannot|can't|can\s+not|may\s+not|must\s+not|do\s+not|unable\s+to|not\s+(?:allowed|permitted|supported)|never)\b/i;
-  const ownOnly = /\bonly\b[^.!?]*\b(?:its|their|the)\s+own\b|\bsource\b[^.!?]*\bbut\s+(?:its|their)\s+own\b/i;
-  const activeConflict = /\bsource\s+that\s+another\s+(?:due\s+)?piece\s+is\s+(?:still\s+)?changing\b|\banother\s+(?:due\s+)?piece\s+is\s+(?:still\s+)?changing\s+(?:that|this|the|the\s+same)\s+source\b|\bsource\s+is\s+(?:still\s+)?being\s+changed\s+by\s+another\s+(?:due\s+)?piece\b/i;
-  const missingRegistration = /\b(?:unlisted|not listed)\b[^.!?]*\bdueSources\b/i;
-  const execution = /\b(?:bod(?:y|ies)|runs?|actions?|pieces?|writes?|changing|changes?)\b/i;
-  return sentences.filter(sentence => ((dueWork.test(sentence) && source.test(sentence)) || shorthand.test(sentence))
-    && (refusal.test(sentence) || ownOnly.test(sentence)) && !(missingRegistration.test(sentence) && !execution.test(sentence)) && !activeConflict.test(sentence));
-}
+/** The authoring rule permits a due action to change another listed source. */
+const hasCrossSourceRule = (text: string): boolean => text.split(/[.!?]/).some(sentence =>
+  /\bdue\b/i.test(sentence) && /\b(?:may|can|allowed to)\b/i.test(sentence)
+  && /\b(?:chang\w*|writ\w*|updat\w*|modif\w*)\b/i.test(sentence)
+  && /\b(?:another|other|different)\b/i.test(sentence) && /\b(?:listed due source|dueSources)\b/i.test(sentence)
+  && !/\b(?:may not|cannot|can not|not allowed to)\b/i.test(sentence));
+
+/** A conflict arises while another due piece is still changing the source. */
+const hasConflictCondition = (text: string): boolean => text.split(/[.!?]/).some(sentence =>
+  /\bsource\b/i.test(sentence) && (/\b(?:another|different)\s+(?:due\s+)?piece\b[^.!?]*\bchanging\b/i.test(sentence)
+    || /\bbeing changed\b[^.!?]*\bby\s+(?:another|different)\s+(?:due\s+)?piece\b/i.test(sentence))
+  && !/\b(?:not|never)\s+(?:still\s+)?(?:changing|being changed)\b/i.test(sentence));
 
 describe("motion timing", () => {
   it("teaches the moving-control limit and beat fallback", async () => {
@@ -319,43 +319,28 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 
 describe("kept obligations", () => {
   it.each([
-    "Cross-source due writes are refused.",
-    "A due write to a second listed source is refused.",
-    "A due piece may only change its own source.",
-    "Changing a second due source from due work is refused.",
-    "A due piece's write of another dueSources entry is refused.",
-    "Due work changes only its own kept source.",
-    "The runtime refuses a due write that targets any source but its own.",
-    "A due run must not update a separate kept source.",
-    "A due action can change only its own source.",
-    "A due write to any second source is forbidden.",
-    "Due bodies may change only their own source; changes to another listed due source are refused.",
-    "Writes from a due body to another due source are rejected.",
-    "A due write to another source is refused even when another piece is not changing that source.",
-    "A due write to another source is refused when no other piece is changing that source.",
-    "A due write to another source is refused while another piece is changing a different source.",
-    "A due write to another source is refused if it is not listed in dueSources.",
-    "Another listed due source remains refused.",
-    "A due body's write to another listed due source is refused.",
-    "A due action's expected change of another listed due source is refused.",
-    "Writes to other listed due sources are not allowed.",
-    "Due actions cannot change another listed due source.",
-    "A due action's expected change to a different source listed in dueSources cannot be accepted.",
-    "Due bodies cannot write to a source.",
-    "Due bodies are unable to write to a source.",
-    "Due actions do not write to another listed due source.",
-    "Another listed due source is unsupported.",
-    "A due action cannot write to another registered source.",
-  ])("recognizes a categorical cross-source refusal: %s", (claim) => {
-    expect(categoricalCrossSourceRefusals(claim)).toEqual([claim]);
+    "A due body may change another listed due source.",
+    "A due body is allowed to write another source in dueSources.",
+    "A due body may update another listed due source.",
+    "A different source in dueSources can be changed by a due action.",
+    "Writes by due bodies can update a listed due source other than their own.",
+  ])("recognizes the cross-source rule in %s", (text) => {
+    expect(hasCrossSourceRule(text)).toBe(true);
   });
-  it("permits a refusal caused by another piece changing the source", () => {
-    expect(categoricalCrossSourceRefusals("A due body's write to another listed due source is refused while another due piece is still changing that source.")).toEqual([]);
-    expect(categoricalCrossSourceRefusals("Due bodies may not write to another listed due source while another due piece is still changing that source.")).toEqual([]);
-    expect(categoricalCrossSourceRefusals("A due body's write to another listed due source is refused if that source is being changed by another due piece.")).toEqual([]);
-    expect(categoricalCrossSourceRefusals("A due write of another listed due source that another due piece is still changing is refused.")).toEqual([]);
-    expect(categoricalCrossSourceRefusals("A due action may write another listed due source. Its write is refused if another piece is changing that source.")).toEqual([]);
-    expect(categoricalCrossSourceRefusals("A due source is refused when it is not listed in dueSources.")).toEqual([]);
+  it.each([
+    "A due write is refused while another due piece is still changing that source.",
+    "A due write is refused while another piece is changing that source.",
+    "A due write is refused while a different piece is still changing the source.",
+    "A due write is refused while the source is being changed by another piece.",
+  ])("recognizes the conflict condition in %s", (text) => {
+    expect(hasConflictCondition(text)).toBe(true);
+  });
+  it("does not infer either rule from an unrelated mention", () => {
+    expect(hasCrossSourceRule("Every source in dueSources loads at mount.")).toBe(false);
+    expect(hasCrossSourceRule("A due body may not change another listed due source.")).toBe(false);
+    expect(hasConflictCondition("A piece is still changing its own source.")).toBe(false);
+    expect(hasConflictCondition("Changing another listed due source is an external change, compared when the changing piece settles.")).toBe(false);
+    expect(hasConflictCondition("Another due piece is not changing that source.")).toBe(false);
   });
   it("checks a named section including its subsections, but not the next peer section", () => {
     const markdown = "## Before\nOutside.\n## Owed work\nFirst.\n```md\n## A code heading\n```\n### Detail\nSecond.\n## After\nOutside again.";
@@ -363,15 +348,40 @@ describe("kept obligations", () => {
     expect(markdownSection(markdown, "## Owed work")).not.toContain("Outside");
     expect(() => markdownSection(markdown, "## Missing")).toThrow();
   });
-  it("does not teach that due bodies lack write authority", async () => {
-    for (const [path, heading] of [
-      ["deck-kit/skills/the-model/SKILL.md", "### Work owed by kept data"],
-      ["deck-kit/skills/build-a-key/SKILL.md", "## Checking a kept obligation"],
-      ["deck-kit/agents/curator.md", "## Kept obligations"],
-      ["deck-kit/agents/designer.md", "## Registering and showing owed work"],
-    ] as const) {
-      const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
-      expect(categoricalCrossSourceRefusals(markdownSection(markdown, heading)), `${path}: ${heading}`).toEqual([]);
+  it("teaches cross-source changes and their conflict", async () => {
+    const path = "deck-kit/skills/the-model/SKILL.md";
+    const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+    const section = markdownSection(markdown, "#### Choosing when to mark completion");
+    expect(hasCrossSourceRule(section), "cross-source changes").toBe(true);
+    expect(hasConflictCondition(section), "another piece is changing the source").toBe(true);
+    expect(section).toContain("its write of <name> was refused: what <other> had due at <at> is changing <name>");
+  });
+  it.each([
+    ["deck-kit/skills/build-a-key/SKILL.md", "## Checking a kept obligation"],
+    ["deck-kit/agents/designer.md", "## Registering and showing owed work"],
+    ["deck-kit/agents/curator.md", "## Kept obligations"],
+  ])("links %s to the model's cross-source teaching", async (path, heading) => {
+    const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+    const section = markdownSection(markdown, heading);
+    const links = [...section.matchAll(/\]\(([^)\s]+)\)/g)];
+    expect(links.some(link => {
+      const target = link[1] ?? "";
+      const hash = target.indexOf("#");
+      return hash >= 0 && target.slice(hash + 1) === "choosing-when-to-mark-completion"
+        && findReferences(path, link[0]).some(reference => reference.resolved === "deck-kit/skills/the-model/SKILL.md");
+    })).toBe(true);
+  });
+  it.each([
+    "deck-kit/skills/the-model/SKILL.md",
+    "deck-kit/skills/build-a-key/SKILL.md",
+    "deck-kit/agents/designer.md",
+    "deck-kit/agents/curator.md",
+  ])("does not repeat the stale listed-source sentence in %s", async (path) => {
+    const text = (await prose(path)).toLowerCase();
+    for (const verb of ["remains", "is"]) {
+      for (const form of ["refuse", "refuses", "refused", "refusing", "refusal"]) {
+        expect(text).not.toContain(`another listed due source ${verb} ${form}`);
+      }
     }
   });
   it("teaches registration, fresh late selection, explicit start settlement and post-success acknowledgement", async () => {
