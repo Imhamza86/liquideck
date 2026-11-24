@@ -187,6 +187,17 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("listed due s
     expect(running.read(lights).value).toEqual({ at: s(1), note: 1 }); expect(contextOf(recording, "endFocus").signal.aborted).toBe(false); running.stop();
   });
 
+  it("a cross-source write meeting the owner's own unfinished change is refused", async () => {
+    const lights: KeptSource<Timer> = timer("lights", s(1), () => lightsOn());
+    const { lightsOn, endFocus } = defineActions({ lightsOn: action(() => undefined, { expect: () => lights.patch(data => ({ ...data, at: undefined })) }), endFocus: action(() => undefined) });
+    const focus = timer("focus", s(1.5), () => endFocus()); const recording = recordingWorld();
+    const { running, logs } = mount([lights, focus], MONDAY, recording.world); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(1.5));
+    await expect(contextOf(recording, "endFocus").write(lights, data => ({ ...data, note: 1 }))).rejects.toThrow(`what lights had due at ${iso(s(1))} is changing lights`);
+    expect(logs).toContain(`focus: what was due at ${iso(s(1.5))} was not performed: the remaining work was cancelled after endFocus's cross-piece conflict`);
+    expect(running.read(lights).value).toEqual({ note: 0 }); expect(contextOf(recording, "lightsOn").signal.aborted).toBe(false); running.stop();
+  });
+
   it.each(["restored", "cleared"] as const)("a cross-source due change is compared net, after its piece settles (%s)", async ending => {
     const { lightsOn, endFocus } = defineActions({ lightsOn: action(() => undefined), endFocus: action(() => undefined) });
     const lights = timer("lights", s(2), () => lightsOn()); const focus = timer("focus", s(1), () => endFocus()); const recording = recordingWorld();

@@ -344,11 +344,27 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * exactly-once external completion. A due body may acknowledge successful
    * work with its own source's `write`; only a saved acknowledgement changes
    * what a restart owes. {@link RunContext.write} describes the non-reserving
-   * waits, ordinary overtaking and retirement-grace limits. Body writes and
-   * expected changes may change this source or ordinary kept data. A body
-   * write to another source in `dueSources` rejects before its callback;
-   * an expected change targeting one refuses the entire set.
-   * Ordinary failure take-back still works. Retiring or stopping discards
+   * waits, ordinary overtaking, cross-piece refusal and retirement-grace
+   * limits. Body writes and expected changes may change this source,
+   * ordinary kept data or another source in `dueSources`. That other
+   * source's obligation treats the change as external: its moment is
+   * compared once the changing operation settles, and a pending set that
+   * expects a change of a source another operation is still changing waits.
+   * Ordinary failure take-back still works.
+   *
+   * Once a piece's runs settle, the moment this source then describes is
+   * its next one. A future moment is scheduled. A moment already due when
+   * the piece began was visible to its `perform`, so it is skipped for this
+   * mount with `it was already due when the work before it began`. A moment
+   * that elapsed while the piece was open is admitted at once, late. A piece
+   * admitted that way carries no further late moment: one that elapses
+   * behind it is skipped with `it elapsed while the work before it was catching up`.
+   * This holds however the piece ended and whether or not another operation
+   * touched the source. A skipped moment stays in the record, so a later
+   * mount can attempt it once. Derive a recurrence's next moment from the
+   * run's `now`, and select every item reached at `now` to perform each
+   * elapsed item of a list within one mount.
+   * Retiring or stopping discards
    * unstarted reached work, but future descriptions produce no missed-work
    * diagnostic; the next mount derives them from its loaded record.
    *

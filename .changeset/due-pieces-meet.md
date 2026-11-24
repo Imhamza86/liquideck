@@ -1,0 +1,27 @@
+---
+"@liquideck/core": minor
+---
+
+Let due work change another source listed in `dueSources`. A due action's
+expected change or body write of such a source is now admitted, and that
+source's obligation compares its moment once the whole changing operation
+settles: a final removal or move cancels it, a temporary change restored
+before settlement does not. A due write of a listed due source that another
+due piece is still changing is refused at once and cancels the writer's
+remaining work, logged as
+`its write of <name> was refused: what <other> had due at <at> is changing <name>`
+and `the remaining work was cancelled after <action>'s cross-piece conflict`.
+Due writes of ordinary kept data are unchanged: two pieces' requests never
+hold, refuse or overtake one another, and requests released together apply by
+scheduled moment, then `dueSources` order, then call order.
+
+When a piece settles, a next moment that elapsed while it was open is now
+admitted at once, late, instead of being skipped for the mount. A moment that
+was already due when the piece began is still skipped, now with
+`it was already due when the work before it began`, and a moment that elapses
+behind a piece admitted late is skipped with
+`it elapsed while the work before it was catching up`, so a body that always
+outlasts its period runs twice and then stops for the mount. The outcome no
+longer depends on whether another operation touched the source while the piece
+was open. A cancelled piece whose actions were all aborted no longer delays
+other work on its sources while those aborted actions report back.

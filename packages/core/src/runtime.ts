@@ -237,16 +237,19 @@ export interface MountOptions {
    *   or `<source>: what was due at <at>: <part> is waiting: <why>`;
    *   reasons identify a busy exclusive group, a waiting press of that group,
    *   loading kept data, or an unsettled external change of a named source;
-   * - late dispatch, which does not claim successful completion:
+   * - late dispatch, which does not claim successful completion, including a
+   *   next moment admitted at settlement because it elapsed while the piece
+   *   before it was open:
    *   `<source>: what was due at <at>: <action> began late, at <now>`;
    * - terminal refusal or cancellation, naming a part when applicable:
    *   `<source>: what was due at <at> was not performed: <why>`,
    *   or `<source>: what was due at <at>: <part> was not performed: <why>`;
    *   reasons include invalid effects, a throwing perform,
    *   a moved or removed moment after an external change settles, detach,
-   *   stop, external supersession, already-attempted suppression and a
-   *   next recurring moment that is not in the future. A cross-source
-   *   expectation uses `its effects were refused: <name> is another listed due source`;
+   *   stop, external supersession, already-attempted suppression, a next
+   *   moment skipped at settlement because
+   *   `it was already due when the work before it began`, and one skipped because
+   *   `it elapsed while the work before it was catching up`;
    * - an unavailable required read, using the not-performed form without
    *   consuming the attempt, once per piece/part and reason:
    *   `<source>: what was due at <at> was not performed: <name> could not be read: <why>`,
@@ -289,8 +292,12 @@ export interface MountOptions {
    *   Reasons include `a newer ordinary write overtook it`, `this build detached`,
    *   `it would wait after this build detached`, `the deck stopped`,
    *   `its run has ended`, the abort/cancellation reason, a read/shape failure,
-   *   or `<name> is another listed due source`. Overtaking also cancels the piece:
-   *   `<source>: what was due at <at> was not performed: the remaining work was cancelled after <action>'s overtaken write`.
+   *   or a cross-piece conflict on a listed due source:
+   *   `what <other source> had due at <other at> is changing <name>`.
+   *   Overtaking also cancels the piece:
+   *   `<source>: what was due at <at> was not performed: the remaining work was cancelled after <action>'s overtaken write`,
+   *   and a cross-piece conflict:
+   *   `<source>: what was due at <at> was not performed: the remaining work was cancelled after <action>'s cross-piece conflict`.
    *   The would-wait reason includes unavailable data, ordinary precedence,
    *   and calls made during event handling or an already-running due check:
    *   none may wait for another admission turn during retirement;
