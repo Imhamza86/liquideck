@@ -1964,7 +1964,7 @@ their owners; question 6 records the B decision.
 
 ## 10. Open questions and limits
 
-Questions 1–5 are accepted. C1 (#409) and C2 (#412) built on their recommendations while this section still said they needed acceptance; #415 (`e6c895c`) is where this note first records them as accepted, answering #359's and #361's questions. C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted for C3. Question 9 is open.
+Questions 1–5 were accepted when C1 was scoped; C1's ticket (#290) builds on them and takes this section's decisions as accepted, except question 6. They answer #359's and #361's questions. C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted for C3. Question 9 is open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.
