@@ -113,7 +113,10 @@ export interface RunContext<Secret extends string> {
    * would otherwise wait on that piece. This deliberately refuses some writes
    * that could never be part of a cycle of waits. To wait instead, declare
    * the change of that source as the action's expected change: the set is
-   * then not admitted while another operation is changing the source. On ordinary kept data,
+   * then not admitted while another operation is changing the source. That
+   * moves the refusal rather than removing it: if the declaring set is
+   * admitted first, it holds the source, and the other piece's later write of
+   * it is refused instead. On ordinary kept data,
    * another piece's work never holds, refuses or overtakes a due write.
    * Due writes wait for loading, ordinary precedence and unfinished
    * ordinary changes of that source, without reserving a place in input

@@ -459,11 +459,12 @@ user input, reactions, ordinary runs, and another due piece's writes or take-bac
 
 Batch synchronous admission's planned supersession take-backs and all expected
 writes. If it starts runs, retain the pre-change description until that
-operation's runs, resolved effects, declared follow-ons and outstanding writes
-settle, including failure take-backs. That retention keeps the record the
-comparison starts from; it is not a scope that blocks other work. A declared
-follow-on still waiting to be admitted holds no operation and no scope (see
-"As built in C3" in §9). A run that writes no moment, awaits, then
+operation's runs, resolved effects and outstanding writes settle, including
+failure take-backs. A declared follow-on still waiting to be admitted is not
+waited for: the comparison is made when the runs before it settle, nothing is
+retained across the wait, and the waiting follow-on holds no operation and no
+scope. Its own changes, once admitted, are compared in turn (see "As built in
+C3" in §9). A run that writes no moment, awaits, then
 restores the same moment creates one comparison, not two cancellations. Visible
 data still changes at each write; only due reconciliation waits.
 
@@ -472,8 +473,9 @@ before the first external change with the value after all contributors settle.
 Pending due actions and continuations touching that source cannot admit during
 the unfinished scope. Open due runs can already have affected the world, but
 their new source writes park and their later parts wait. Their own changes do
-not contaminate that comparison. A cancelled run's immediate take-back joins
-the synchronous external batch that cancelled it.
+not contaminate that comparison. A cancelled run's immediate take-back lands
+in the synchronous batch that cancelled it, but it is the piece's own change
+and is not compared as part of that batch (see "As built in C3" in §9).
 
 **Cross-source due work is external to the other piece.** If the focus end
 writes `lightsTimer`, its expected writes, later writes and take-backs belong
@@ -1862,30 +1864,36 @@ the code:
   again when it applies: its operation already holds the source, so any other
   due write of it is refused at its own call and any expected change of it
   waits at admission.
-- **A waiting continuation holds no scope.** §4 retains the pre-change
-  description until an operation's declared follow-ons settle. That retention
-  covers the record the comparison starts from, and only that. Between a run's
-  settlement and its follow-on's admission, the piece's operation has no
-  outstanding run or write, so it holds no scope: other pieces' comparisons of
-  the sources it touched can complete, and their writes of those sources are
-  not refused. The follow-on starts a further scope that holds only what it
-  touches itself. Counting waiting continuations would let two continuations
-  each wait on the other's piece.
+- **A waiting continuation holds no scope.** Between a run's settlement and
+  its follow-on's admission, the piece's operation has no outstanding run or
+  write, so it holds no scope: other pieces' comparisons of the sources it
+  touched are made then, and their writes of those sources are not refused.
+  The follow-on starts a further scope that holds only what it touches
+  itself. Counting waiting continuations would let two continuations each
+  wait on the other's piece.
 - **A cancelled piece's scope ends when its bodies are aborted.** Its
   take-back has applied and an aborted body's writes are refused, so it can
   change nothing more. Its sources no longer hold other work while the aborted
-  executions report back, and its settlement is judged at abort too: the next
-  moment gets the same begin-time judgement whether an aborted body reports
-  back before or after the change that cancelled it settles. Through C2 the
+  executions report back, and its settlement is judged at the cancel too,
+  however it was cancelled. That includes a cross-piece refusal inside its own
+  body's write, where no other operation's settlement follows. The next moment
+  gets the same begin-time judgement whether an aborted body reports back
+  first, the clock moves on first, or it never reports back. Through C2 the
   sources waited: the "external move" case in §6, read there from code as
   admitting Z at once, waited for A's aborted body to settle when measured
   against the C2 code. C3 admits Z at once.
 - **A piece's own changes are never another operation's move.** While an
-  unrelated operation's change of the source is open, the piece's body writes
-  wait for it, and the comparison runs before they apply. A failure's
-  take-back cannot wait: it lands inside the open change. It is the piece's own
-  progression, so the comparison's starting moment moves with it, and the
-  piece is judged as if nothing else had touched the source.
+  ordinary operation's change of the source is open, the piece's body writes
+  wait for it, and the comparison runs before they apply. A body write that
+  meets another due piece's change is refused instead (bullet 1). A take-back
+  of one of the piece's runs cannot wait: it lands inside the open change.
+  Whatever ended the run, whether its failure, a press that superseded it or
+  a press whose own expected change touches the source, the take-back is the
+  piece's own progress. The comparison's starting moment moves with it, and
+  the piece is judged as if nothing else had touched the source. The
+  superseder's own changes are compared as usual, so the outcome is the same
+  whether or not the superseder touches the source, as long as its own change
+  leaves the moment alone.
 
 #### Open questions
 

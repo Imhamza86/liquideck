@@ -727,7 +727,9 @@ The refusal is deliberately broad: it does not check whether the two pieces
 could ever wait on each other. A piece that has not begun waits instead. To
 wait rather than be refused, declare the change of the other source as the
 action's expected change: the set is then not admitted while another piece is
-changing that source.
+changing that source. This moves the refusal rather than removing it: if the
+declaring set is admitted first, it holds the source, and the other piece's
+later write of it is refused instead.
 On ordinary kept data, two pieces' writes never hold, refuse or overtake one
 another. Writes released together apply by scheduled moment, then
 `dueSources` order, then call order, whatever each body's timing; when a

@@ -612,7 +612,8 @@ compared once the changing piece's runs and writes settle, not a follow-on
 still waiting to be admitted. A due write of a listed source that another
 piece is still changing is refused at once and cancels the writer's remaining
 work; declaring the change as the action's expected change makes the set wait
-instead. On ordinary kept data, two pieces' writes never hold, refuse or
+instead, and if that set is admitted first the other piece's later write is
+refused. On ordinary kept data, two pieces' writes never hold, refuse or
 overtake one another.
 
 The model's "One current moment" now judges a piece's next moment by when the

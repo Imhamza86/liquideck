@@ -12,7 +12,8 @@ remaining work, logged as
 `its write of <name> was refused: what <other> had due at <at> is changing <name>`
 and `the remaining work was cancelled after <action>'s cross-piece conflict`.
 Declaring that change as the action's expected change makes the set wait for
-the other piece instead.
+the other piece instead; if the declaring set is admitted first, the other
+piece's later write is refused.
 Due writes of ordinary kept data are unchanged: two pieces' requests never
 hold, refuse or overtake one another, and requests released together apply by
 scheduled moment, then `dueSources` order, then call order.
@@ -25,6 +26,8 @@ behind a piece admitted late is skipped with
 `it elapsed while the work before it was catching up`, so a body that always
 outlasts its period runs twice and then stops for the mount. The outcome no
 longer depends on whether another operation touched the source while the piece
-was open, or on how soon a cancelled piece's aborted actions report back. A
+was open, or on how soon a cancelled piece's aborted actions report back,
+including after a cross-piece refusal. A take-back of the piece's own change,
+after a failure or a supersession, counts as the piece's own progress. A
 cancelled piece whose actions were all aborted no longer delays other work on
 its sources while those aborted actions report back.
