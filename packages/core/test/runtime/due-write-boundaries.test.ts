@@ -99,15 +99,16 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
   it.each(["event", "due check"] as const)("a grace write cannot await the current synchronous admission turn (%s)", async during => {
     const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } }); const other = defineKeptSource({ name: "other", shape: { n: "integer" }, initial: { n: 0 } });
     const { end, input } = defineActions({ end: action(() => undefined), input: action(() => undefined) }); const clock = timer(() => end()); const world = recordingWorld();
-    let nested: Promise<void> | undefined; let refused = false; let entering = false;
+    let nested: Promise<void> | undefined; let refused = false; let entering = false; const logs: string[] = [];
     const attempt = () => { nested = due.write(other, () => ({ n: 9 })).catch(() => { refused = true; }); };
     const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world,
       perform: request => { if (request.action === "input") attempt(); return world.world.perform(request); },
       keep: (source, data) => { if (entering && source === note) { entering = false; attempt(); } return world.world.keep(source, data); },
-    }, log: () => undefined });
+    }, log: line => { logs.push(line); } });
     await deliver(); running.read(note); running.read(other); await deliver(); running.advanceTo(later(1000)); const due = contextOf(world, "end"); running.retire();
     if (during === "event") running.perform(input()); else { entering = true; await due.write(note, () => ({ n: 1 })); }
-    await deliver(); expect(refused).toBe(true); await nested; expect(running.read(other).value).toEqual({ n: 0 }); running.stop();
+    await deliver(); expect(refused).toBe(true); await nested; expect(running.read(other).value).toEqual({ n: 0 });
+    expect(logs).toContain(`timer: what was due at ${later(1000).toISOString()}: end: its write of other was refused: it would wait after this build detached`); running.stop();
   });
 
   it("a grace refusal does not announce a waiting write before rejecting it", async () => {
@@ -156,6 +157,22 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     await deliver(); if (failed) { running.read(note); await deliver(); } running.advanceTo(later(1000)); running.retire();
     await expect(contextOf(world, "end").write(note, () => ({ n: 9 }))).rejects.toThrow("it would wait after this build detached");
     expect(reads).toBe(failed ? 1 : 0); running.stop();
+  });
+
+  it("a replug leaves a parked due write on its in-flight load, and a failed load refuses it", async () => {
+    const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end());
+    const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
+    const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); const logs: string[] = []; let loads = 0;
+    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => { if (source !== slow) return world.world.load(source); loads += 1; return load.promise; } }, log: line => { logs.push(line); } });
+    await deliver(); running.advanceTo(later(1000)); let outcome = "parked";
+    const writing = contextOf(world, "end").write(slow, () => ({ n: 9 })).then(() => { outcome = "applied"; }, () => { outcome = "refused"; });
+    await deliver(); expect(loads).toBe(1);
+    running.replugged(); await deliver();
+    // The replug neither reloads the loading source nor settles the request.
+    expect(loads).toBe(1); expect(outcome).toBe("parked");
+    load.reject(new Error("unreadable")); await deliver(); await writing;
+    expect(outcome).toBe("refused"); expect(world.saves.filter(save => save.source === "slow")).toHaveLength(0);
+    expect(logs).toContain(`timer: what was due at ${later(1000).toISOString()}: end: its write of slow was refused: slow could not be read: unreadable`); running.stop();
   });
 
   it("retirement comparison emits no new planning-failure diagnostic", async () => {

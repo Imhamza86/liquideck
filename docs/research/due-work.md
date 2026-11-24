@@ -23,7 +23,8 @@ input-order position. A due action never supersedes an ordinary run. A press
 can supersede an admitted due run without waiting for its execution to settle.
 That is a direct admission rule: reactions caused by due changes still use the
 ordinary press path, and field take-back has its own documented limit (§5).
-It is not a guarantee that every downstream effect preserves every press. An overtaken acknowledgement can leave the undo owed for a later mount.
+It is not a guarantee that every downstream effect preserves every press. An overtaken acknowledgement can leave the undo owed for a later mount, and
+in this mount too: its moment stays attempted, so the record stays unended until the next mount loads it.
 
 Keep `due(data)` returning `{ at, perform(now) }`. Re-evaluate that pure callback
 at a fresh admission check; first admission or a terminal planning outcome
@@ -317,7 +318,7 @@ it: reject the due request, cancel its remaining piece and log the reason,
 rather than later overwriting newer input. Validate the ordinary change
 against the cancelled runs' restored fields before cancelling anything, and
 apply it after take-back. An invalid ordinary change leaves the piece intact;
-an older held ordinary write cannot overtake a newer due request. An overtaken acknowledgement can leave the undo owed. Ready due requests keep call order
+an older held ordinary write cannot overtake a newer due request. An overtaken acknowledgement can leave the undo owed. A press whose expected change targets the source logs the same `a newer ordinary write overtook it` words as a write does. Ready due requests keep call order
 within a piece. Across pieces, C2 applies ready requests by scheduled moment,
 then due-list order, whatever order they were called in. C3 keeps that
 order, and never makes one piece's request wait on, be refused because of, or
@@ -1330,7 +1331,8 @@ Fresh `perform(now)` sees 18:50 at admission. Began-late is not a success report
 
 ## 6. How a test shows it
 
-C1 and C2 have executed regression coverage for their delivered behavior. Assertions for later slices remain prospective. Use a fixed clock
+C1 and C2 have executed regression coverage for their delivered behavior. Assertions for later slices remain prospective.
+Executed rows name their test file or test. The C3 tables below and the lifecycle rows that cite D or file-backed host evidence are prospective until those slices land; sketches S1 to S10 were run but are not committed tests. A lifecycle-walk row that names no test is derived from the code and not yet matched to one. Use a fixed clock
 and deferred reads/world outcomes, never live services. Mounted-core tests cover
 promise settlement and contexts; deck-author tests use the public test deck.
 Plugin tests use an emulated app, file-backed storage under a temporary home,
@@ -1525,11 +1527,11 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | ------------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Replug before due                    | U loaded at 18:29; no run                                                                    | Replug same worker, retaining data and attempts. Advance to T: one end, no interruption line.                                                                                                                                                                             |
 | Replug while waiting / open          | At T, piece waits on an ordinary group run, or end already dispatched with E in memory       | Preserve wait/run; no repeated wait line. Resolve blocker for one end, or settle existing end with no second call.                                                                                                                                                        |
-| Replug with parked write             | A due write awaits a source still loading                                                    | Replug does not reload the in-flight source. If its load fails, the write is refused because the data could not be read.                                                                                                                                                  |
+| Replug with parked write             | `end` due at T has parked a write of `slow`, whose load has not settled; replug at T, then the load rejects with `unreadable` | Replug does not reload the in-flight source (one load in all) and leaves the write parked. When the load fails, the write is refused with `<source>: what was due at T: end: its write of slow was refused: slow could not be read: unreadable`. Executed: `due-write-boundaries.test.ts`, “a replug leaves a parked due write on its in-flight load, and a failed load refuses it”. |
 | Plugin restart                       | Persist U at 18:29; no due admission                                                         | Restart shell through emulated app at 18:31 with same profile/files. After commit, ownership and load: one end, began-late at 18:31 in full ISO form. Persist E; second restart at 18:32 makes no call.                                                                   |
 | Reinstall                            | Persist U at 18:29; old runs gone                                                            | Replace bundle fixture, retain profile files and mount at 18:31: one late end. Starting from E instead: none. A renamed profile is a different storage identity.                                                                                                          |
-| Push: future description             | U loaded at T-500 ms; no run                                                                 | Detach at T-500 ms. No marker write or not-performed line. Stop at T+500 ms after T passed during grace: still no missed-work line. A successor loading U then admits one late end. C1 mounted-deck proof; D adds file-backed push evidence.                              |
-| Stop: future description             | U loaded at 18:29; T not reached; no run                                                     | Final stop at 18:29 emits no not-performed line and consumes no record. A new mount loading U before T wakes for one end at T; loading at 18:31 admits one late end instead. C1 mounted-deck proof; D adds file-backed stop evidence.                                     |
+| Push: future description             | U loaded 60 s before T; no run                                                                 | Detach 60 s before T: no not-performed line and no run. Advance to T+1 s during grace and stop: still no missed-work line and no run. No marker write is derived from the code; the test does not check saves. A successor loading U then admits one late end. Executed in `packages/core/test/runtime/due-review.test.ts`: “keeps moments beyond retirement outside this build's missed-work report during grace” (retire, pass the moment during grace, stop, then a successor loads and performs one late end with the late `now`), and “hands a future obligation to a successor without reporting it missed (detach, stop)” (no report, successor wakes for one end at the moment). D adds file-backed push evidence.                              |
+| Stop: future description             | U loaded at 18:29; T not reached; no run                                                     | Final stop at 18:29 emits no not-performed line and runs nothing; that it consumes no record is derived from the code, since the test does not check saves. A new mount loading U before T wakes for one end at T; loading at 18:31 admits one late end instead. Executed for the first half only: `packages/core/test/runtime/due-review.test.ts`, “hands a future obligation to a successor without reporting it missed (detach, stop)” (stop variant: no log line, no run, a successor loading 59 s before the moment wakes for one end at it). The late-end half has no test of its own after a stop before T; it is derived from the code. D adds file-backed stop evidence.                                     |
 | Restart: future description          | Persist U at 18:29; no due admission                                                         | D's emulated host test restarts before T and relaunches with the same files at 18:31. U stays unconsumed: one late end. Save E and restart: no call. Stop before T is quiet; abrupt loss promises no final line. Device notification remains unobserved.                  |
 | Reinstall: future description        | Persist U at 18:29; profile identity retained                                                | In D's bundle-replacement test, reinstall before T and load U at 18:31: one late end. Save E; another replacement makes no call. U is not consumed by teardown. A software stop before T is quiet; no device final-stop line is promised without observation.             |
 | Push: waiting piece                  | U at T; ordinary run prevents first admission                                                | Detach before commit at T+300 ms: log detached-before-begin and write no marker. Successor commits reaction history; its due reads wait for predecessor retirement and save drain, then admit from loaded U.                                                              |
@@ -1550,8 +1552,8 @@ within `2026-11-13T11:00:00Z` on the same fake host clock and a 30-second source
 | Push: end outlasts grace             | Same durable E and open end                                                                  | Abort at existing deadline, logging grace interruption then rather than at commitment. Successor loads E and makes no call. Later outcomes start no effect/log.                                                                                                           |
 | Push: mark after success, fails      | Persisted U; no consuming expect; end dispatched T                                           | Detach/reply/commit T+300 ms; old end fails in grace. U stays stored. After retirement/drain and load, successor attempts once. No due attempt history transfers; failure names no expected change.                                                                       |
 | Push: mark after success, succeeds   | U persisted; external end open; no acknowledgement                                           | After commit, success in grace permits a non-waiting in-body ended write. Drain E before hand-over: no successor repeat. A waiting write refuses; failed/deadline save can leave U and permit replay. An acknowledgement follow-on remains dropped. Assert file contents. |
-| Push: admission turn                 | A dispatched body writes during event handling or a due check in grace                       | Refuse the write because it needs another admission turn.                                                                                                                                                                                                                 |
-| Push: unavailable data               | A dispatched body writes unavailable kept data in grace                                      | Refuse before starting a kept read or retry.                                                                                                                                                                                                                              |
+| Push: admission turn                 | `end` dispatched at T (1 s after MONDAY) and open; `other` and `note` loaded; retire, then a press (event) or the first write of a due check calls `write(other)` | The write is refused and `other` is unchanged. Logged: `<source>: what was due at T: end: its write of other was refused: it would wait after this build detached`. Executed: `due-write-boundaries.test.ts`, “a grace write cannot await the current synchronous admission turn (event, due check)”. |
+| Push: unavailable data               | `end` dispatched at T (1 s after MONDAY); `note` has never loaded, or its one load failed; retire at T | A write of `note` is refused with the same `it would wait after this build detached` reason, and no kept read or retry starts: zero loads if `note` was never read, still one if its load had failed. Executed: `due-write-boundaries.test.ts`, “a grace write starts no load of unavailable data (previous failure: false, true)”. |
 | Push: parked due write               | Dispatched due awaits an unapplied write at T                                                | Detach rejects the old parked write; clearing its blocker cannot apply it. A new write from an active dispatched body may apply only without waiting and before release/deadline. No continuation or new due admission starts.                                            |
 | Push: file save already issued       | E issued; A idle at T; carried focus/r1                                                      | E/r1 saved: no replay. Proven U/r0: suppress load; first check replays E with no idle entry, then fresh-baseline/log. Unknown outcome: unknown-revision fallback. Cleanup bound with possible old writer also logs unconfirmed release.                                   |
 | Push: save queued only in core       | U save in flight; E/r1 core-queued; A idle T                                                 | Drain E while A holds files; B loads E/r1, no replay. Failed save with U/r0 suppresses load through first check, then rebases/logs. No refusal merely at commitment.                                                                                                      |
@@ -1736,7 +1738,8 @@ The due API covers:
 - RunContext.write's due-origin ordering, overtaking/drop, cross-piece conflicts
   and authority refusal. Normal write ordering is unchanged. C2 implements
   cancellable requests for own-source and ordinary kept writes,
-  including non-waiting writes from active dispatched bodies during grace. A newer ordinary write or a newer ordinary press whose expected change targets the same source can overtake a parked due write.
+  including non-waiting writes from active dispatched bodies during grace. A newer ordinary write or a newer ordinary press whose expected change targets the same source can overtake a parked due write;
+  both log `a newer ordinary write overtook it`.
   Processed detach disables due admission and pending work. No new host
   readiness permit, authored member or public stop signature is proposed.
 - Exclusive keeps existing supersession. Due admission waits for external
@@ -1968,7 +1971,7 @@ their owners; question 6 records the B decision.
 3. **Shape-reset ordering — C1 integration, delivered and tested in C1.** #301 selects unknown,
    shape reset, unread, then older revision. This ordering composes with C1's
    due-check holds; it does not require a new recovery cause.
-   The same `due-dispatch.test.ts` test runs with and without a shape reset.
+   `due-dispatch.test.ts` runs “holds the carried point through a failed due read and its later permitted first check” with and without a shape reset, against a failed read and an older revision. That varies the shape reset against an older revision only; the position of the unknown and unread causes in the order is #301's and is not retested here.
 
 4. **Advancing through distinct elapsed obligations — owner: C3, with C1's
    attempt model and E's teaching.** Rule 8 cannot distinguish another item in
@@ -2067,7 +2070,7 @@ their owners; question 6 records the B decision.
 
 ## 10. Open questions and limits
 
-Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted and implemented in C3. Question 9 is open.
+Questions 1–5 were accepted when C1 was scoped; C1's ticket (#290) builds on them and takes this section's decisions as accepted, except question 6. They answer #359's and #361's questions. C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted and implemented in C3. Question 9 is open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.
