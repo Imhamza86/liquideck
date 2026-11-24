@@ -295,6 +295,7 @@ describe("kept obligations", () => {
     ]) {
       const text = await prose(path);
       expect(text).not.toMatch(/due.{0,80}(?:bodies|runs|actions).{0,100}(?:cannot|can not|may not|must not|never|are unable to|are not allowed to|do not)\s+(?:\w+\s+){0,3}write/i);
+      expect(text).not.toMatch(/writ(?:e|es|ing).{0,80}due (?:bodies|runs|actions).{0,80}(?:forbidden|prohibited|not allowed)/i);
     }
   });
   it("teaches registration, fresh late selection, explicit start settlement and post-success acknowledgement", async () => {
@@ -304,5 +305,12 @@ describe("kept obligations", () => {
     expect(model).toMatch(/acknowledgement in the dispatched body after all required external steps succeed/i);
     expect(model).toContain("endFocusAfterUndo"); expect(model).not.toMatch(/due.{0,80}bodies.{0,100}cannot write/i);
     expect(build).toContain("workRun(startFocus)"); expect(build).toMatch(/restart.{0,180}late/i);
+  });
+  it("keeps the curator's write-authority rules in the model", async () => {
+    const curator = await prose("deck-kit/agents/curator.md");
+    const section = curator.split("## Kept obligations")[1]?.split("## ")[0];
+    expect(section).toBeDefined();
+    expect(section).not.toMatch(/\b(?:write|writes|writing)\b/i);
+    expect(section).toContain("../skills/the-model/SKILL.md#choosing-when-to-mark-completion");
   });
 });

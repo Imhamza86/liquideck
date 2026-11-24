@@ -715,7 +715,7 @@ that it owes no ending; it does not prove how the marker was saved.
 Only a saved acknowledgement prevents the next mount's replay. `write`
 fulfills when its covering save settles, even if storage failed; failure
 marks the source stale and logs a warning. A refused write rejects. Failed undo,
-an aborted run (an exclusive sibling superseding the end, or a moved moment),
+an aborted run (an exclusive sibling superseding the end, a moved or removed moment, or final stop),
 a refused or failed acknowledgement write, a missed retirement deadline or
 abrupt termination can leave the record owing another undo, even after external
 success. Refusal includes overtaking, detach, a write that would wait during

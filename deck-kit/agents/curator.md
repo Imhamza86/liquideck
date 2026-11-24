@@ -109,6 +109,3 @@ success, without an expectation that consumes it first. Pass the run signal to
 the undo, which must honor it, and check it before undo and acknowledgement. Back the body with
 stand-in tests and hand the designer acknowledged and still-owed restart
 records.
-Due bodies may write their own source and ordinary kept data. Another listed
-due source remains refused. Overtaking and its limits follow the model's
-[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion).

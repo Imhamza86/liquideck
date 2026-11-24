@@ -596,8 +596,8 @@ registration test and explains that authors do not call the framework's
 registration check. A timer's end is owed by its source's `due`; `after` ends
 with its live run. Other role guidance now links to the model for shared rules.
 
-An ordinary press whose expected change targets the same source overtakes a
-parked due write only when the press is newer than that request. Overtaking
+A newer ordinary press whose expected change targets the same source overtakes a
+parked due write. Overtaking
 aborts every open body of the piece. Earlier instrument entries and study
 evidence remain unchanged.
 
