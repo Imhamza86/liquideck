@@ -251,6 +251,105 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     running.advanceTo(s(9)); expect(reminded(recording).filter(id => id === "a")).toHaveLength(1); running.stop();
   });
 
+  // The begin-time rule never depends on latency: a cancelled piece's settlement
+  // is the same whether its aborted body reports back before or after the
+  // change that cancelled it settles.
+  it.each([
+    ["before both", "the aborted body reports first"], ["before both", "the touch settles first"],
+    ["after both", "the aborted body reports first"], ["after both", "the touch settles first"],
+  ] as const)("a supersession touching the source decides B by A's begin time in either order (mount %s; %s)", async (mounted, order) => {
+    const r = reminders({ a: s(1), b: s(2) }, { consume: "body", exclusive: true });
+    const { running, recording, logs } = mount([r.source], mounted === "before both" ? MONDAY : s(3)); await deliver();
+    if (mounted === "before both") running.advanceTo(s(1));
+    await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(3)); running.perform(r.touch());
+    if (order === "the aborted body reports first") { runOf(recording, "remind", "a").fail("offline"); await deliver(); runOf(recording, "touch").work(); await deliver(); }
+    else { runOf(recording, "touch").work(); await deliver(); runOf(recording, "remind", "a").fail("offline"); await deliver(); }
+    if (mounted === "before both") {
+      expect(reminded(recording)).toEqual(["a", "b"]);
+      expect(logs).toContain(beganLate(s(2), s(3)));
+      expect(logs.some(line => line.startsWith(`reminders: what was due at ${iso(s(2))} was not performed`))).toBe(false);
+    } else {
+      expect(reminded(recording)).toEqual(["a"]);
+      expect(logs.filter(line => line === skipped(s(2), SKIP_BEGAN))).toHaveLength(1);
+    }
+    running.advanceTo(s(9)); expect(reminded(recording).filter(id => id === "a")).toHaveLength(1); running.stop();
+  });
+
+  it.each(["the aborted body reports first", "the touch settles first"] as const)("a catching-up piece superseded by a touch carries no further late moment (%s)", async order => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }, { consume: "body", exclusive: true }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(3)));
+    await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    running.advanceTo(s(5)); running.perform(r.touch());
+    if (order === "the aborted body reports first") { runOf(recording, "remind", "b").fail("offline"); await deliver(); runOf(recording, "touch").work(); await deliver(); }
+    else { runOf(recording, "touch").work(); await deliver(); runOf(recording, "remind", "b").fail("offline"); await deliver(); }
+    expect(logs.filter(line => line === skipped(s(4), SKIP_CATCHING_UP))).toHaveLength(1);
+    running.advanceTo(s(9)); expect(reminded(recording)).toEqual(["a", "b"]); running.stop();
+  });
+
+  // The begin-time rule never depends on an unrelated touch: each case below
+  // has the same outcome with and without an ordinary edit of the record's
+  // `note` open across the piece's own changes and its settlement.
+  it.each([false, true])("a body acknowledgement after a mount past both times skips B (edit open: %s)", async touched => {
+    const r = reminders({ a: s(1), b: s(2) }, { consume: "body" }); const { running, recording, logs } = mount([r.source], s(3)); await deliver();
+    if (touched) { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    const acknowledged = contextOf(recording, "remind", "a").write(r.source, data => without(data, "a")); await deliver();
+    if (touched) { runOf(recording, "edit").work(); await deliver(); }
+    await acknowledged; runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a"]);
+    expect(logs.filter(line => line === skipped(s(2), SKIP_BEGAN))).toHaveLength(1);
+    running.advanceTo(s(9)); expect(reminded(recording)).toEqual(["a"]); running.stop();
+  });
+
+  it.each([false, true])("a chain of late reminders acknowledged in their bodies stays bounded (edit open: %s)", async touched => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }, { consume: "body" }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    running.advanceTo(s(5));
+    if (touched) { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    const acknowledged = contextOf(recording, "remind", "b").write(r.source, data => without(data, "b")); await deliver();
+    if (touched) { runOf(recording, "edit").work(); await deliver(); }
+    await acknowledged; runOf(recording, "remind", "b").work(); await deliver();
+    expect(logs.filter(line => line === skipped(s(4), SKIP_CATCHING_UP))).toHaveLength(1);
+    running.advanceTo(s(9)); expect(reminded(recording)).toEqual(["a", "b"]); running.stop();
+  });
+
+  it.each([false, true])("a failure's take-back restoring the piece's own moment leaves it still due (edit open: %s)", async touched => {
+    const r = reminders({ a: s(1), b: s(2) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(2));
+    if (touched) { running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    runOf(recording, "remind", "a").fail("offline"); await deliver();
+    if (touched) { runOf(recording, "edit").work(); await deliver(); }
+    expect(logs.filter(line => line === `reminders: what was due at ${iso(s(1))} is still due after its actions settled; not repeated in this mount`)).toHaveLength(1);
+    running.advanceTo(s(9)); expect(reminded(recording)).toEqual(["a"]); running.stop();
+  });
+
+  it("a next moment exactly at the begin time was already due when the piece began", async () => {
+    const r = reminders({ a: s(1), b: s(2) }); const { running, recording, logs } = mount([r.source], s(2)); await deliver();
+    expect(logs).toContain(beganLate(s(1), s(2)));
+    runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a"]);
+    expect(logs.filter(line => line === skipped(s(2), SKIP_BEGAN))).toHaveLength(1);
+    running.advanceTo(s(9)); expect(reminded(recording)).toEqual(["a"]); running.stop();
+  });
+
+  it("a moment that elapses while a follow-on waits runs late once", async () => {
+    const source: KeptSource<Reminders> = defineKeptSource({ name: "reminders", shape: REMINDERS, initial: { a: s(1), b: s(2), c: undefined, z: undefined, note: 0 },
+      due: (data): DueWork | undefined => { const first = present(data)[0]; return first === undefined ? undefined : { at: first[1], perform: () => remind(first[0]).whenWorked(chime()) }; } });
+    const { remind, chime } = defineActions({ remind: action<Item>(() => undefined, { expect: id => source.patch(data => without(data, id)) }), chime: action(() => undefined) });
+    const { running, recording, logs } = mount([source], MONDAY); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["remind", "chime"]);
+    // The follow-on began at +3 s, after B's moment; the piece began at +1 s.
+    runOf(recording, "chime").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    expect(logs).toContain(beganLate(s(2), s(3)));
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
+  });
+
   it.each(["while A is open", "after A settled"] as const)("an external earlier moment stays eligible (%s)", async timing => {
     const r = reminders({ a: s(1), b: s(2) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
     running.advanceTo(s(1));

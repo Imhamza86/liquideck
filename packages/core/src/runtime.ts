@@ -2784,6 +2784,25 @@ class Running {
     }
   }
 
+  /**
+   * A piece's own change of its source, made while another operation's
+   * change of that source is open, is progression and not part of that
+   * external change. Body writes wait for the other change to settle, so the
+   * one own change that can land inside it is a failure's take-back. When the
+   * moment the external comparison started from is still current, carry that
+   * starting moment across the piece's change, so the comparison sees only
+   * what the other operation moved. Once the other operation has moved the
+   * moment, the starting moment stays as it was.
+   */
+  private carryOwnProgress(piece: DuePiece, state: SourceState, value: unknown): void {
+    const entry = piece.entry;
+    if (state.source !== entry.source || !entry.dirtyExternal || entry.externalMoment === undefined) return;
+    const due = state.kept?.internals.due;
+    try {
+      if (dueWorkOf(due?.(state.value))?.at === entry.externalMoment.at) entry.externalMoment = { at: dueWorkOf(due?.(value))?.at };
+    } catch { /* A description that cannot be worked out leaves the comparison conservative. */ }
+  }
+
   /** Settlement can release due waits, but never starts them from a stale read callback. */
   private endOperation(operation: Operation): void {
     operation.pending -= 1;
@@ -2822,6 +2841,11 @@ class Running {
    * source. A due write of that source would wait on it, which the
    * conservative conflict rule refuses instead, so no due write ever waits on
    * another piece and no cycle of waits can form.
+   *
+   * Checked when a write is called. A parked request needs no second check
+   * when it applies: its operation already holds the source, so any other due
+   * operation that would take the source meanwhile is refused at its own call
+   * or, for an expected change, waits at admission.
    */
   private crossPieceChange(source: Source<unknown>, own: Operation): DuePiece | undefined {
     if (!this.dueEntries.has(source)) return undefined;
@@ -2987,7 +3011,9 @@ class Running {
     piece.entry.attempted.add(piece.at);
     if (!piece.begun) piece.begunAt = this.clock;
     piece.begun = true;
-    const operation = piece.operation ?? { sources: new Set(), pending: 0, due: piece };
+    // A follow-on admitted after everything before it settled starts a further
+    // scope; the sources its earlier runs touched ended with them.
+    const operation = piece.operation !== undefined && piece.operation.pending > 0 ? piece.operation : { sources: new Set<Source<unknown>>(), pending: 0, due: piece };
     piece.operation = operation;
     this.inOperation(() => {
       // Validation already ran against the current data. Record the names
@@ -3031,7 +3057,10 @@ class Running {
         if (this.retired && (piece?.begun !== true || piece.cancelled !== undefined
           || ((piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0))) continue;
         if (!this.externalChange(entry.source, piece)) {
-          const finished = piece?.begun === true && (piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0;
+          // A piece has ended once nothing it admitted can change data any
+          // more. A cancelled piece ends when its bodies are aborted, not when
+          // they report back, so its settlement never depends on that latency.
+          const finished = piece?.begun === true && piece.parts.length === 0 && (piece.operation === undefined || !this.unfinished(piece.operation));
           if (piece?.begun !== true || entry.dirtyExternal || finished) {
             // A piece may already have consumed its own marker. Compare an
             // external change with its actual starting moment, not that piece's
@@ -3634,7 +3663,6 @@ class Running {
           request.refuse(request.piece.cancelled ?? "its run has ended");
           continue;
         }
-        if (this.refuseCrossPiece(request.state.source, request.run, request.piece, why => { request.refuse(why); })) continue;
         const why = this.dueWriteWait(request);
         if (why === undefined) request.apply();
         else if (this.retired) request.refuse("it would wait after this build detached");
@@ -3838,6 +3866,7 @@ class Running {
     }
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
     for (const { state, value } of writes) {
+      if (piece !== undefined && failure !== undefined) this.carryOwnProgress(piece, state, value);
       const observe = piece === undefined || failure === undefined ? undefined : (outcome: SaveOutcome) => {
         if (!outcome.kept) this.dueLog(piece, `take-back of ${state.source.name} was not kept: ${outcome.why ?? "the save did not complete"}`, true);
       };

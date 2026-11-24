@@ -198,6 +198,43 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("listed due s
     expect(running.read(lights).value).toEqual({ note: 0 }); expect(contextOf(recording, "lightsOn").signal.aborted).toBe(false); running.stop();
   });
 
+  it("declaring the cross-source change as an expected change waits instead of being refused", async () => {
+    const lights: KeptSource<Timer> = timer("lights", s(1), () => lightsOn());
+    const { lightsOn, endFocus } = defineActions({ lightsOn: action(() => undefined), endFocus: action(() => undefined, { expect: () => lights.patch(data => ({ ...data, note: 1 })) }) });
+    const focus = timer("focus", s(1.5), () => endFocus()); const recording = recordingWorld();
+    const { running, logs } = mount([lights, focus], MONDAY, recording.world); await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "lightsOn").write(lights, data => ({ ...data, at: undefined }));
+    running.advanceTo(s(1.5));
+    expect(actions(recording)).toEqual(["lightsOn"]);
+    expect(logs).toContain(`focus: what was due at ${iso(s(1.5))} is waiting: an external change of lights has not settled`);
+    runOf(recording, "lightsOn").work(); await deliver();
+    expect(actions(recording)).toEqual(["lightsOn", "endFocus"]);
+    expect(running.read(lights).value).toEqual({ note: 1 });
+    expect(crossPiece(logs)).toEqual([]); running.stop();
+  });
+
+  it("a follow-on that touches nothing holds none of its earlier run's sources", async () => {
+    const { begin, lightsOn } = defineActions({ begin: action(() => undefined), lightsOn: action(() => undefined) });
+    const { finish, hold } = defineActions({ exclusive: true }, { finish: action(() => undefined), hold: action(() => undefined) });
+    const lights = timer("lights", s(2), () => lightsOn()); const focus = timer("focus", s(1), () => begin().whenWorked(finish())); const recording = recordingWorld();
+    const { running, logs } = mount([focus, lights], MONDAY, recording.world); await deliver();
+    running.perform(hold()); running.advanceTo(s(1));
+    await contextOf(recording, "begin").write(lights, data => ({ ...data, note: 1 }));
+    runOf(recording, "begin").work(); await deliver();
+    expect(logs).toContain(`focus: what was due at ${iso(s(1))}: finish is waiting: its exclusive group is busy`);
+    running.advanceTo(s(2)); await contextOf(recording, "lightsOn").write(lights, data => ({ ...data, note: 2 }));
+    runOf(recording, "hold").work(); await deliver();
+    expect(actions(recording)).toEqual(["hold", "begin", "lightsOn", "finish"]);
+    await contextOf(recording, "lightsOn").write(lights, data => ({ ...data, note: 3 }));
+    expect(running.read(lights).value).toEqual({ at: s(2), note: 3 });
+    // Lights settles while the follow-on is still open: its comparison does not wait on it.
+    runOf(recording, "lightsOn").work(); await deliver();
+    expect(logs).toContain(`lights: what was due at ${iso(s(2))} is still due after its actions settled; not repeated in this mount`);
+    expect(contextOf(recording, "lightsOn").signal.aborted).toBe(false);
+    expect(crossPiece(logs)).toEqual([]);
+    runOf(recording, "finish").work(); await deliver(); running.stop();
+  });
+
   it.each(["restored", "cleared"] as const)("a cross-source due change is compared net, after its piece settles (%s)", async ending => {
     const { lightsOn, endFocus } = defineActions({ lightsOn: action(() => undefined), endFocus: action(() => undefined) });
     const lights = timer("lights", s(2), () => lightsOn()); const focus = timer("focus", s(1), () => endFocus()); const recording = recordingWorld();
