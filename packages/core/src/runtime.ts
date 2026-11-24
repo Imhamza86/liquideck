@@ -1083,6 +1083,13 @@ interface DueEntry {
   dirtyExternal: boolean;
   /** The moment before overlapping external work; absence means comparison is not yet established. */
   externalMoment: { readonly at: number | undefined } | undefined;
+  /**
+   * The clock when this source's due work last stopped being held: a piece
+   * or continuation admitted later than it was ready, because other work,
+   * a load or the clock kept it waiting. A moment at or before this that its
+   * work's own timeline still treats as future elapsed during that hold.
+   */
+  heldUntil: number | undefined;
 }
 
 /** Selected work has no queue position until admission; continuations retain only their own effects. */
@@ -1091,11 +1098,21 @@ interface DuePiece {
   readonly at: number;
   begun: boolean;
   /**
-   * The clock at its first admission. A next moment its settlement derives
-   * at or before this was visible to its plan; one after it elapsed while
-   * the piece was open.
+   * The instant the piece begins: the later of its moment and the instant
+   * the work before it reached when its runs settled, or the clock when it
+   * was derived if no work came before it. Data, input and the clock decide
+   * it, so a wait behind another operation before the first admission never
+   * moves it. A next moment its settlement derives at or before this was the
+   * plan's to select; one after it elapsed while the piece was open. The plan
+   * itself still runs at its admission, with the real clock as `now`.
    */
-  begunAt: number | undefined;
+  readonly begunAt: number;
+  /**
+   * The clock at which it could first be admitted: the later of its moment
+   * and the clock when the work before it settled its runs. Admission after
+   * this means it was held.
+   */
+  readonly readyAt: number;
   /**
    * Where the piece's own work had reached when its runs last settled, with
    * no body of it open: the clock at that settlement less `waited`. Once no
@@ -1109,9 +1126,10 @@ interface DuePiece {
    */
   settledAt: number | undefined;
   /**
-   * How long, since it began, the piece has had no body open while a
-   * continuation of it waited for admission. Such a wait is behind other
-   * work, not the piece's own, so it is not counted as open time.
+   * How long, since it began, the piece has had no body open while it
+   * waited for admission: before its first admission, or while a
+   * continuation waited. Such a wait is behind other work, not the piece's
+   * own, so it is not counted as open time.
    */
   waited: number;
   /**
@@ -1120,6 +1138,14 @@ interface DuePiece {
    * at most once in a row.
    */
   readonly catchingUp: boolean;
+  /**
+   * Admitted late for a moment that elapsed while the work before it was
+   * held, though that work's own timeline had not reached it. One such
+   * moment runs per hold; a further one that elapsed during the same hold is
+   * skipped, as behind a catching-up piece, so a long hold never replays a
+   * run of missed moments.
+   */
+  readonly replay: boolean;
   cancelled: string | undefined;
   readonly waits: Set<string>;
   readonly parts: DuePart[];
@@ -2777,7 +2803,7 @@ class Running {
       const definition = sourceInternals(source);
       if (definition.kind !== "kept" || definition.due === undefined) throw new TypeError(`${source.name} in dueSources must be a kept source with due work.`);
       names.add(source.name);
-      this.dueEntries.set(source, { source, attempted: new Set(), version: -1, failure: undefined, description: undefined, piece: undefined, checked: false, dirtyExternal: false, externalMoment: undefined });
+      this.dueEntries.set(source, { source, attempted: new Set(), version: -1, failure: undefined, description: undefined, piece: undefined, checked: false, dirtyExternal: false, externalMoment: undefined, heldUntil: undefined });
     }
   }
 
@@ -2839,9 +2865,13 @@ class Running {
     });
   }
 
-  /** A never-begun piece for one moment; only settlement can make one catching up. */
-  private duePiece(entry: DueEntry, at: number, catchingUp = false): DuePiece {
-    return { entry, at, begun: false, begunAt: undefined, settledAt: undefined, waited: 0, catchingUp, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+  /**
+   * A never-begun piece for one moment; only settlement can make one catching
+   * up or a replay. `before` gives where the work before it reached when its
+   * runs settled, on its own timeline and on the clock.
+   */
+  private duePiece(entry: DueEntry, at: number, late?: "catching up" | "replay", before?: { readonly own: number; readonly clock: number }): DuePiece {
+    return { entry, at, begun: false, begunAt: Math.max(at, before?.own ?? this.clock), readyAt: Math.max(at, before?.clock ?? this.clock), catchingUp: late === "catching up", replay: late === "replay", settledAt: undefined, waited: 0, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
   }
 
   /**
@@ -3056,10 +3086,17 @@ class Running {
   /** Only selected, fully ready effects can permanently claim action names. */
   private dispatchDue(piece: DuePiece, admitted: readonly AdmittedEffect[]): void {
     piece.entry.attempted.add(piece.at);
-    if (!piece.begun) piece.begunAt = this.clock;
-    // A continuation admitted after the piece's runs settled waited behind
-    // other work for the time since then; its own run time counts from here.
-    else if (piece.settledAt !== undefined) piece.waited = this.clock - piece.settledAt;
+    // Time between the begin and the first admission is a wait behind other
+    // work, so the piece's own run time counts from its begin.
+    if (!piece.begun) {
+      if (this.clock > piece.readyAt) piece.entry.heldUntil = this.clock;
+      piece.waited = this.clock - piece.begunAt;
+    } else if (piece.settledAt !== undefined) {
+      // A continuation admitted after the piece's runs settled waited behind
+      // other work for the time since then; its own run time counts from here.
+      if (this.clock > piece.settledAt + piece.waited) piece.entry.heldUntil = this.clock;
+      piece.waited = this.clock - piece.settledAt;
+    }
     piece.begun = true;
     piece.settledAt = undefined;
     // A follow-on admitted after everything before it settled starts a further
@@ -3157,13 +3194,23 @@ class Running {
           // derives that was reached when its runs settled, however the piece
           // ended. One that another operation put in place is judged by the
           // external comparison.
-          let catchingUp = false;
+          //
+          // Reachedness is judged on the piece's own timeline, which leaves
+          // out every wait behind other work, so a short hold decides as no
+          // hold would. A moment that timeline still treats as future but
+          // that elapsed during a hold is late all the same: one such moment
+          // runs, and a further one from the same hold is skipped as behind
+          // a catching-up piece, so a long hold never replays missed moments.
+          let late: "catching up" | "replay" | undefined;
+          let before: { readonly own: number; readonly clock: number } | undefined;
           if (piece !== undefined && settledAt !== undefined && next !== undefined && !(entry.dirtyExternal && moved)) {
+            before = { own: settledAt, clock: settledAt + piece.waited };
+            const duringHold = entry.heldUntil !== undefined && next.at <= entry.heldUntil;
             if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
-            else if (next.at <= settledAt) {
-              const skip = next.at <= (piece.begunAt ?? piece.at) ? "it was already due when the work before it began"
-                : piece.catchingUp ? "it elapsed while the work before it was catching up" : undefined;
-              if (skip === undefined) catchingUp = true;
+            else if (next.at <= settledAt || duringHold) {
+              const skip = next.at <= piece.begunAt ? "it was already due when the work before it began"
+                : (next.at <= settledAt ? piece.catchingUp || (piece.replay && duringHold) : piece.replay) ? "it elapsed while the work before it was catching up" : undefined;
+              if (skip === undefined) late = next.at <= settledAt ? "catching up" : "replay";
               else {
                 entry.attempted.add(next.at);
                 this.dueLog(this.duePiece(entry, next.at), `was not performed: ${skip}`);
@@ -3176,7 +3223,7 @@ class Running {
           entry.description = next;
           entry.dirtyExternal = false;
           entry.externalMoment = undefined;
-          if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, catchingUp);
+          if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, late, before);
         }
       }
     }

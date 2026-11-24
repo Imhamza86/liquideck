@@ -152,26 +152,55 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("elapsed mome
     running.advanceTo(s(9)); expect(reminded(recording)).toEqual(sweep ? ["a", "b", "c"] : ["a", "b"]); running.stop();
   });
 
-  it("old-time recurrence cannot replay; deriving from the run's now stays live", async () => {
-    const MINUTE = 60_000; const t0 = later(15 * MINUTE);
-    const build = (fromNow: boolean) => {
-      const tick: KeptSource<{ readonly at: Date }> = defineKeptSource({ name: "tick", shape: { at: "date" }, initial: { at: t0 }, due: (data): DueWork => ({ at: data.at, perform: now => step(now) }) });
-      const { step, busy } = defineActions({ exclusive: true }, {
-        step: action<Date>(() => undefined, { expect: now => tick.patch(data => ({ at: new Date((fromNow ? now.getTime() : data.at.getTime()) + 15 * MINUTE) })) }),
-        busy: action(() => undefined),
-      });
-      return { tick, step, busy };
-    };
-    const old = build(false); const { running, recording, logs } = mount([old.tick], MONDAY); await deliver();
-    running.perform(old.busy()); running.advanceTo(t0); running.advanceTo(new Date(t0.getTime() + 20 * MINUTE)); runOf(recording, "busy").work(); await deliver();
-    expect(recording.runs.map(run => run.request.action)).toEqual(["busy", "step"]); runOf(recording, "step").work(); await deliver();
-    expect(logs.filter(line => line === `tick: what was due at ${iso(new Date(t0.getTime() + 15 * MINUTE))} was not performed: ${SKIP_BEGAN}`)).toHaveLength(1);
-    running.advanceTo(new Date(t0.getTime() + 60 * MINUTE)); expect(recording.runs).toHaveLength(2); running.stop();
-    const restarted = mount([old.tick], new Date(t0.getTime() + 21 * MINUTE), recording); await deliver(); expect(recording.runs).toHaveLength(3); restarted.running.stop();
-    const live = build(true); const control = mount([live.tick], MONDAY); await deliver();
-    control.running.perform(live.busy()); control.running.advanceTo(t0); control.running.advanceTo(new Date(t0.getTime() + 20 * MINUTE)); runOf(control.recording, "busy").work(); await deliver();
-    runOf(control.recording, "step").work(); await deliver(); expect(control.running.nextDue()).toEqual(new Date(t0.getTime() + 35 * MINUTE));
-    control.running.advanceTo(new Date(t0.getTime() + 35 * MINUTE)); expect(control.recording.runs.map(run => run.request.action)).toEqual(["busy", "step", "step"]); control.running.stop();
+  /** A 15-minute tick due at `t0`; its next moment is derived from its old time, or from the run's `now` when `fromNow`. */
+  const MINUTE = 60_000; const t0 = later(15 * MINUTE); const after = (minutes: number): Date => new Date(t0.getTime() + minutes * MINUTE);
+  const ticking = (fromNow: boolean) => {
+    const tick: KeptSource<{ readonly at: Date }> = defineKeptSource({ name: "tick", shape: { at: "date" }, initial: { at: t0 }, due: (data): DueWork => ({ at: data.at, perform: now => step(now) }) });
+    const { step, busy } = defineActions({ exclusive: true }, {
+      step: action<Date>(() => undefined, { expect: now => tick.patch(data => ({ at: new Date((fromNow ? now.getTime() : data.at.getTime()) + 15 * MINUTE) })) }),
+      busy: action(() => undefined),
+    });
+    return { tick, step, busy };
+  };
+  /** Work every open step at once, as a body that takes no time. */
+  const workSteps = async (recording: RecordingWorld): Promise<void> => { for (let turn = 0; turn < 12; turn += 1) { for (const each of recording.runs) if (each.request.action === "step") each.work(); await deliver(); } };
+  const steps = (recording: RecordingWorld): number => recording.runs.filter(each => each.request.action === "step").length;
+
+  it("old-time recurrence cannot replay after a mount; deriving from the run's now stays live", async () => {
+    const old = ticking(false); const { running, recording, logs } = mount([old.tick], after(20)); await deliver();
+    expect(steps(recording)).toBe(1); await workSteps(recording);
+    // The piece began at the mount, +20 min, and its old-time next moment +15 min was already due then.
+    expect(logs.filter(line => line === `tick: what was due at ${iso(after(15))} was not performed: ${SKIP_BEGAN}`)).toHaveLength(1);
+    running.advanceTo(after(60)); expect(steps(recording)).toBe(1); running.stop();
+    const restarted = mount([old.tick], after(21), recording); await deliver(); expect(steps(recording)).toBe(2); restarted.running.stop();
+    const live = ticking(true); const control = mount([live.tick], after(20)); await deliver(); await workSteps(control.recording);
+    expect(control.running.nextDue()).toEqual(after(35));
+    control.running.advanceTo(after(35)); expect(steps(control.recording)).toBe(2); control.running.stop();
+  });
+
+  // A hold of at most one beat decides as no hold; a longer one runs at most
+  // one missed beat, the held step aside, and skips the rest for the mount.
+  it.each([0, 20, 60, 120])("an old-time recurrence held %i minutes behind its busy group runs at most one missed beat", async held => {
+    const old = ticking(false); const { running, recording, logs } = mount([old.tick], MONDAY); await deliver();
+    if (held > 0) running.perform(old.busy());
+    running.advanceTo(t0); running.advanceTo(after(held));
+    if (held > 0) { runOf(recording, "busy").work(); await deliver(); }
+    await workSteps(recording);
+    if (held === 0) { expect(steps(recording)).toBe(1); running.advanceTo(after(15)); await workSteps(recording); }
+    // The held step and the beat at +15 min.
+    expect(steps(recording)).toBe(2);
+    expect(logs.some(line => line.includes(iso(t0)) && line.includes("was not performed"))).toBe(false);
+    if (held <= 20) {
+      // As with no hold, the next beat is on time.
+      expect(running.nextDue()).toEqual(after(30));
+      running.advanceTo(after(30)); await workSteps(recording); expect(steps(recording)).toBe(3);
+    } else {
+      expect(logs.filter(line => line === `tick: what was due at ${iso(after(30))} was not performed: ${SKIP_CATCHING_UP}`)).toHaveLength(1);
+      running.advanceTo(after(held + 60)); await workSteps(recording); expect(steps(recording)).toBe(2);
+      // The record keeps the skipped beat, so a later mount runs it once.
+      running.stop(); const restarted = mount([old.tick], after(held + 61), recording); await deliver(); expect(steps(recording)).toBe(3); restarted.running.stop();
+    }
+    running.stop();
   });
 });
 
@@ -539,6 +568,46 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(3), s(3.5)));
     expect(logs.some(line => line.includes("was not performed"))).toBe(false);
     running.advanceTo(s(5)); running.stop();
+  });
+
+  // A piece begins at the later of its moment and the settlement of the work
+  // before it. Waiting behind other work after that does not move its begin.
+  // (The mounted clock reads in eighths of a second, so the instants here are multiples of 125 ms.)
+  it.each(["none", "open from +2.625 s to +3.625 s"] as const)("an edit that holds a catching-up piece's begin leaves the next moment to run (edit %s)", async edit => {
+    const r = reminders({ a: s(1), b: s(2), c: s(3.75) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1));
+    if (edit !== "none") { running.advanceTo(s(2.625)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    if (edit !== "none") {
+      expect(reminded(recording)).toEqual(["a"]);
+      running.advanceTo(s(3.625)); runOf(recording, "edit").work(); await deliver();
+    }
+    // B catches up; its body takes 0.5 s from its admission either way.
+    const admittedAt = edit === "none" ? 3 : 3.625;
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(admittedAt)));
+    running.advanceTo(s(admittedAt + 0.5)); runOf(recording, "remind", "b").work(); await deliver();
+    running.advanceTo(s(4.5)); await deliver();
+    // B's own work ended at +3.5 s on its own timeline, before C's moment, so C is ordinary and runs.
+    expect(reminded(recording)).toEqual(["a", "b", "c"]);
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
+  });
+
+  // A moment between a piece's begin and its delayed admission: the plan
+  // still sees the real clock, an earliest-only plan's next piece runs that
+  // moment late once, and a sweeping plan selects it itself. Neither runs it twice.
+  it.each([false, true])("a moment that elapses while an unrelated edit holds a piece's admission runs once (sweep: %s)", async sweep => {
+    const r = reminders({ a: s(1), b: s(2), c: s(3) }, { sweep }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); runOf(recording, "remind", "a").work(); await deliver();
+    running.advanceTo(s(1.875)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 }));
+    running.advanceTo(s(2)); expect(reminded(recording)).toEqual(["a"]);
+    running.advanceTo(s(3.25)); runOf(recording, "edit").work(); await deliver();
+    expect(contextOf(recording, "remind", "b").now).toEqual(s(3.25));
+    expect(reminded(recording)).toEqual(sweep ? ["a", "b", "c"] : ["a", "b"]);
+    running.advanceTo(s(3.375)); runOf(recording, "remind", "b").work(); await deliver();
+    if (!sweep) { expect(logs).toContain(beganLate(s(3), s(3.375))); runOf(recording, "remind", "c").work(); await deliver(); }
+    running.advanceTo(s(9)); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]);
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
   });
 
   // A piece's own save holds its scope until it settles, but a save in flight

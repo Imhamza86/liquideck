@@ -6,8 +6,10 @@
  * touch that expects a change of another field, an edit that writes another
  * field, and an edit whose save is slow) placed at many offsets. Every body
  * takes a fixed time from the moment it starts, so unrelated activity can
- * delay work but never shortens it. Each variant must decide exactly what its
- * baseline decides.
+ * delay work but never shortens it. A variant whose activity holds the work
+ * for at most one moment must decide exactly what its baseline decides. One
+ * that holds it longer is catch-up: no moment runs twice, and no run of
+ * missed moments is replayed.
  *
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece")
  */
@@ -54,8 +56,11 @@ interface Activity {
 /** What a run decided: the reminders performed in order, and every line saying a moment was not performed or not repeated. */
 interface Decisions { readonly performed: readonly unknown[]; readonly lines: readonly string[] }
 
+/** One run of a schedule: its decisions, and when each item's work began and ended, its follow-on included. */
+interface Outcome { readonly decisions: Decisions; readonly work: ReadonlyMap<Item, { readonly began: number; ended: number }> }
+
 /** Run one schedule to the end with the given unrelated activity. */
-async function run(schedule: Schedule, activity: Activity | undefined): Promise<{ readonly decisions: Decisions; readonly begins: ReadonlyMap<Item, number> }> {
+async function run(schedule: Schedule, activity: Activity | undefined): Promise<Outcome> {
   const at = (id: Item): Date | undefined => { const moment = schedule.items[id]; return moment === undefined ? undefined : later(moment); };
   const initial: Reminders = { a: at("a"), b: at("b"), c: at("c"), d: at("d"), note: 0 };
   const source: KeptSource<Reminders> = defineKeptSource({ name: "reminders", shape: REMINDERS, initial,
@@ -92,6 +97,8 @@ async function run(schedule: Schedule, activity: Activity | undefined): Promise<
     if (name === "press" || name === "chime") return schedule.continuation?.takes ?? 100;
     return name === "edit" && activity?.kind === "save" ? 100 : activity?.takes ?? 0;
   };
+  const work = new Map<Item, { readonly began: number; ended: number }>();
+  let current: Item | undefined;
   // A body starts the moment its run is dispatched, and makes its write then.
   const observe = async (): Promise<void> => {
     for (let found = true; found;) {
@@ -102,7 +109,7 @@ async function run(schedule: Schedule, activity: Activity | undefined): Promise<
         started.set(each, clock);
         const name = each.request.action;
         const item = each.request.payload as Item;
-        if (name === "remind") begins.set(item, clock);
+        if (name === "remind") { work.set(item, { began: clock, ended: clock }); current = item; }
         if (name === "edit") {
           if (activity?.kind === "save") holdNext = activity.takes;
           void each.request.context.write(source, data => ({ ...data, note: data.note + 1 }));
@@ -115,7 +122,6 @@ async function run(schedule: Schedule, activity: Activity | undefined): Promise<
       }
     }
   };
-  const begins = new Map<Item, number>();
   await deliver(); await observe();
   for (clock = 0; clock <= END; clock += STEP) {
     running.advanceTo(later(clock)); await deliver(); await observe();
@@ -128,6 +134,9 @@ async function run(schedule: Schedule, activity: Activity | undefined): Promise<
       if (settled.has(each) || clock < at + takes(each)) continue;
       settled.add(each);
       const item = each.request.payload as Item;
+      const name = each.request.action;
+      const owner = name === "remind" ? work.get(item) : name === "press" || name === "chime" ? current === undefined ? undefined : work.get(current) : undefined;
+      if (owner !== undefined) owner.ended = clock;
       const resolved: Do | undefined = each.request.action === "remind" && schedule.continuation?.item === item && schedule.continuation.kind === "press" ? press() : undefined;
       each.work(resolved); await deliver(); await observe();
     }
@@ -138,7 +147,7 @@ async function run(schedule: Schedule, activity: Activity | undefined): Promise<
       performed: recording.runs.filter(each => each.request.action === "remind").map(each => each.request.payload),
       lines: logs.filter(line => line.includes("was not performed") || line.includes("not repeated")),
     },
-    begins,
+    work,
   };
 }
 
@@ -157,34 +166,75 @@ const SCHEDULES: readonly (readonly [string, Schedule])[] = [
   ["a piece with a slow save", { items: { a: 1000, b: 2000, c: 3750 }, consume: "body", remind: { a: 2000, b: 500, c: 500 }, slowSave: { item: "b", takes: 1500 } }],
   // A declares a follow-on that outlasts B's moment; B catches up and C, elapsing behind it, is skipped.
   ["a piece with a continuation", { items: { a: 1000, b: 2000, c: 3250, d: 5000 }, consume: "expect", remind: { a: 600, b: 1000, d: 500 }, continuation: { item: "a", kind: "chime", takes: 900 } }],
+  // Four short reminders a second apart: each runs on time, so a long hold is the only way any of them runs late.
+  ["four short reminders", { items: { a: 1000, b: 2000, c: 3000, d: 4000 }, consume: "expect", remind: { a: 200, b: 200, c: 200, d: 200 } }],
 ];
 
 /** Offsets that cross begins, run settlements, continuation admissions and saves of the schedules above. */
 const OFFSETS: readonly number[] = [500, 900, 1050, 1200, 1300, 1400, 1450, 1550, 1700, 1900, 2050, 2600, 2950, 3050, 3400, 3900];
-const ACTIVITIES: readonly Activity[] = (["touch", "edit", "save"] as const).flatMap(kind => OFFSETS.flatMap(at => [300, 500, 1100].map(takes => ({ kind, at, takes }))));
+/** Short activity, and activity long enough to hold work across more than one moment. */
+const DURATIONS: readonly number[] = [300, 500, 1100, 2300, 3500];
+const ACTIVITIES: readonly Activity[] = (["touch", "edit", "save"] as const).flatMap(kind => OFFSETS.flatMap(at => DURATIONS.map(takes => ({ kind, at, takes }))));
 
 /**
- * Whether the activity moved a piece's begin. A piece waits to begin until
- * another operation's change of its source has settled, and §4 divides the
- * work at the moment the piece actually begins, when its plan sees `now`.
- * Unrelated activity that moves the begin of a piece that begins either way,
- * directly or through the work before it, changes what that plan sees, so such a variant is not compared here.
- * Every other variant must decide exactly what the baseline decides.
+ * Whether the activity can hold work over more than one moment. It can hold
+ * only work it overlaps in the baseline: a piece's begin, its runs, or a
+ * continuation after them. It holds a piece for at most one moment when it
+ * ends before the piece's next-but-one moment.
  */
-const movesABegin = (variant: ReadonlyMap<Item, number>, baseline: ReadonlyMap<Item, number>): boolean => [...variant].some(([item, at]) => baseline.has(item) && baseline.get(item) !== at);
+function holdsLong(schedule: Schedule, baseline: Outcome, activity: Activity): boolean {
+  const ends = activity.at + activity.takes;
+  const moments = ITEMS.flatMap(id => { const moment = schedule.items[id]; return moment === undefined ? [] : [[id, moment] as const]; }).sort((one, other) => one[1] - other[1]);
+  return moments.some(([id], index) => {
+    const work = baseline.work.get(id);
+    const nextButOne = moments[index + 2]?.[1];
+    return work !== undefined && activity.at <= work.ended && ends >= work.began && nextButOne !== undefined && ends >= nextButOne;
+  });
+}
+
+/**
+ * Items whose moments elapsed while the activity was open and that the
+ * variant ran late although the baseline ran them on time or not at all.
+ */
+function newlyLate(schedule: Schedule, baseline: Outcome, variant: Outcome, activity: Activity): readonly Item[] {
+  const late = (outcome: Outcome, id: Item, moment: number): boolean => { const work = outcome.work.get(id); return work !== undefined && work.began > moment; };
+  return ITEMS.filter(id => {
+    const moment = schedule.items[id];
+    return moment !== undefined && moment > activity.at && moment <= activity.at + activity.takes && late(variant, id, moment) && !late(baseline, id, moment);
+  });
+}
 
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("latency independence repetition %i", () => {
-  it.each(SCHEDULES)("%s decides the same whatever unrelated activity overlaps it", async (_, schedule) => {
+  // A hold of at most one moment decides exactly as no hold would.
+  it.each(SCHEDULES)("%s decides the same beside unrelated activity that holds it for at most one moment", async (_, schedule) => {
     const baseline = await run(schedule, undefined);
     const differing: string[] = [];
     let compared = 0;
     for (const activity of ACTIVITIES) {
-      const variant = await run(schedule, activity);
-      if (movesABegin(variant.begins, baseline.begins)) continue;
+      if (holdsLong(schedule, baseline, activity)) continue;
       compared += 1;
+      const variant = await run(schedule, activity);
       if (JSON.stringify(variant.decisions) !== JSON.stringify(baseline.decisions)) differing.push(`${activity.kind} at +${String(activity.at)} ms for ${String(activity.takes)} ms: ${JSON.stringify(variant.decisions)}`);
     }
+    expect(compared).toBeGreaterThan(0);
     expect({ baseline: baseline.decisions, differing }).toEqual({ baseline: baseline.decisions, differing: [] });
-    expect(compared).toBeGreaterThan(ACTIVITIES.length / 3);
+  });
+
+  // A longer hold is catch-up: no moment runs twice, and of the moments that
+  // elapsed while it was open, only the held one and at most one more run
+  // late where the baseline did not.
+  it.each(SCHEDULES)("%s replays at most one moment beside unrelated activity that holds it longer", async (_, schedule) => {
+    const baseline = await run(schedule, undefined);
+    const breaking: string[] = [];
+    let compared = 0;
+    for (const activity of ACTIVITIES) {
+      if (!holdsLong(schedule, baseline, activity)) continue;
+      compared += 1;
+      const variant = await run(schedule, activity);
+      const performed = variant.decisions.performed;
+      if (new Set(performed).size !== performed.length || newlyLate(schedule, baseline, variant, activity).length > 2) breaking.push(`${activity.kind} at +${String(activity.at)} ms for ${String(activity.takes)} ms: ${JSON.stringify(variant.decisions)}`);
+    }
+    expect(compared).toBeGreaterThan(0);
+    expect(breaking).toEqual([]);
   });
 });
