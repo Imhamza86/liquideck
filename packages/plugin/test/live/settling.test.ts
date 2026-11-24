@@ -81,6 +81,8 @@ vi.mock("node:worker_threads", async importOriginal => {
 const nativeTimer = setTimeout;
 /** The real polling deadline must keep advancing when tests replace global performance. */
 const nativeNow = performance.now.bind(performance);
+/** Cancels a native timer even after a test has replaced the global `clearTimeout`. */
+const nativeClearTimer = clearTimeout;
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
@@ -196,6 +198,14 @@ const PUSH_BUDGET_MS = 2_000;
 const RUN_SETTLE_MS = 1_000;
 
 /**
+ * Real time the late-settlement regression allows for its delayed `settle` to
+ * be reached. The delay itself is `RUN_SETTLE_MS + 100`, so this leaves about
+ * two seconds of slack for a slow runner while still failing before the
+ * five-second test timeout when `settle` is never called.
+ */
+const LATE_SETTLE_BOUND_MS = 3_000;
+
+/**
  * Run the rest of a test on one controlled clock. The shell reads
  * `Date.now` when retirement begins and again when settlement starts, then
  * waits out the remainder of the grace on `setTimeout`; an in-process push
@@ -204,6 +214,12 @@ const RUN_SETTLE_MS = 1_000;
  * spend a grace the faked deadline has not reached. Binding `Date.now` to the
  * faked `performance` clock leaves only the test's explicit advances to spend
  * either budget; `until` and other native waits keep their own real bounds.
+ *
+ * Between explicit advances `Date.now` stands still, and while the test runs
+ * it falls further behind real time. A test that compares `Date.now` with a
+ * stamp another process wrote from its real clock, such as a CLI push, would
+ * therefore see skew that grows with the test's own duration; such comparisons
+ * must stay on stamps the shell and the CLI both take from the real clock.
  *
  * Wall-clock stamps from `new Date()` stay real. CLI pushes run in another
  * process and write their request times from its real clock, and the shell
@@ -389,6 +405,10 @@ async function installed(kind: Parameters<typeof deckSource>[1] = "gated", repor
   };
 }
 
+// Real timers on purpose: this test never fakes the clock. Outcomes are
+// released by explicit messages to the worker and awaited through native
+// polling in `until`; the grace deadline is not what is under test, and the
+// test finishes well inside it.
 it.each(["resolve", "reject"] as const)("lets a retired predecessor execution %s, keeps the successor usable, and disposes the real old worker", async outcome => {
   const p = await installed();
   p.tap();
@@ -419,6 +439,9 @@ it.each(["resolve", "reject"] as const)("lets a retired predecessor execution %s
   expect(text(p.images.at(-1))).toContain("LATER0");
 });
 
+// Real timers on purpose: settlement here follows the executions' own
+// outcomes, which the test releases explicitly through the real worker, so the
+// order of real outcomes is what is under test, not a deadline on a faked clock.
 it.each(["serial", "gated", "exclusive"] as const)("waits for real %s executions, including superseded abort-ignoring work, until actual settlement", async kind => {
   const p = await installed(kind);
   p.tap();
@@ -474,7 +497,15 @@ it("measures the grace on the controlled clock when settlement starts late in re
   await until(() => { expect(observations.workers.some(worker => worker !== p.old && produced(worker, "NEW0"))).toBe(true); });
   await vi.advanceTimersByTimeAsync(5);
   await until(async () => { const status = await readStatus(p.original.folder); expect(status?.id).toBe(candidate.id); expect(status?.state).toBe("running"); });
-  await late.promise;
+  // The delayed `settle` runs on native time, which the controlled clock does
+  // not advance, so this wait carries its own real-time bound and fails with a
+  // clear message when `settle` is never reached.
+  let watchdog: ReturnType<typeof nativeTimer> | undefined;
+  const bound = new Promise<never>((_resolve, reject) => {
+    watchdog = nativeTimer(() => { reject(new Error(`The delayed settle was not reached within ${String(LATE_SETTLE_BOUND_MS)}ms of real time.`)); }, LATE_SETTLE_BOUND_MS);
+  });
+  try { await Promise.race([late.promise, bound]); }
+  finally { nativeClearTimer(watchdog); }
   await finishRetiring(p.old);
   expect(lines(p.old)).not.toContain("ABORT:0");
   expect(p.logs.some(line => line.includes("did not settle within"))).toBe(false);
