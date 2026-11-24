@@ -619,13 +619,14 @@ overtake one another.
 The model's "One current moment" now judges a piece's next moment by when the
 piece began. A moment already due then is skipped for the mount; one that
 elapsed while the piece was open runs once, late; one that elapses behind a
-late piece is skipped. Both skips have new log reasons. The piece begins
+catching-up piece is skipped. Both skips have new log reasons. The piece begins
 at the later of its moment and the settlement of the work before it, and is
 open only while its own actions run. So the outcome is the same however the
 piece ended, however long its own saves take, however soon a cancelled piece's
 aborted body reports back, and for any hold behind other work that ends before
 the held piece's next-but-one moment. A longer hold runs one missed moment
-late and skips the rest.
+late and skips the rest. Each hold is judged on its own, so a moment that
+elapses between two holds runs as it would with neither.
 
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain

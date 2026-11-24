@@ -767,7 +767,8 @@ is open only while its own actions run, not while its saves are in flight or
 a follow-on waits. So a hold behind other work, a load or the clock that ends
 before the held piece's next-but-one moment changes no outcome. A longer hold
 runs one missed moment late and skips the rest with the catching-up reason;
-it never replays missed moments. A new mount may attempt a skipped stored
+it never replays missed moments. Each hold is judged on its own: a moment that
+elapses between two holds runs as if neither had happened. A new mount may attempt a skipped stored
 moment once. Derive recurrence from the admission's `now`, not its old
 scheduled time: after a mount, an old-time next moment is already due when its
 piece began, and is skipped rather than replayed. A body that outlasts its period once gets one

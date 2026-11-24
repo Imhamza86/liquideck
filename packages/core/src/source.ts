@@ -370,7 +370,8 @@ export interface KeptSourceSpec<Shape extends DataShape> {
    * before the held piece's next-but-one moment leaves every outcome as it
    * would be with no hold. A longer hold runs one missed moment late and
    * skips the rest with the catching-up reason, so it never replays missed
-   * moments. A skipped moment stays in the record, so a later
+   * moments. Each hold is judged on its own: a moment that elapsed between
+   * two holds belongs to neither. A skipped moment stays in the record, so a later
    * mount can attempt it once. Derive a recurrence's next moment from the
    * run's `now`, and select every item reached at `now` to perform each
    * elapsed item of a list within one mount.

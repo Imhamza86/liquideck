@@ -22,7 +22,7 @@ When a piece's actions settle, a next moment that elapsed while they were
 open is now admitted at once, late, instead of being skipped for the mount. A moment that
 was already due when the piece began is still skipped, now with
 `it was already due when the work before it began`, and a moment that elapses
-behind a piece admitted late is skipped with
+behind a catching-up piece is skipped with
 `it elapsed while the work before it was catching up`, so a body that always
 outlasts its period runs twice and then stops for the mount. A piece now
 begins at the later of its moment and the settlement of the work before it,
@@ -35,7 +35,8 @@ next-but-one moment changes no outcome. For example, when an edit holds B's
 admission past C's moment, an earliest-only plan now performs B and then C
 late once, where C used to be skipped as already due. A longer hold runs one
 missed moment late and skips the rest with the catching-up reason, so it
-never replays missed moments. The outcome also doesn't depend on how soon a
+never replays missed moments. Each hold is judged on its own, so a moment that
+elapses between two holds runs as it would with neither. The outcome also doesn't depend on how soon a
 cancelled piece's aborted actions report back.
 A piece cancelled by a cross-piece refusal of a write made outside any other
 work is judged before the refused write call returns. A refused write made
