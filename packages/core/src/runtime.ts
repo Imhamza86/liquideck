@@ -3677,11 +3677,12 @@ class Running {
     if (other === undefined) return false;
     refuse(`what ${other.entry.source.name} had due at ${new Date(other.at).toISOString()} is changing ${source.name}`);
     this.cancelDue(piece, `the remaining work was cancelled after ${run.action}'s cross-piece conflict`);
-    // A write made outside any operation has nothing after it that would
-    // settle the cancelled piece, so settle it now, before the write returns,
-    // and not at whatever moves the clock or wakes the deck next. A write
-    // made inside a due check, an event or a run's settlement leaves it to
-    // that encloser, which settles it when it ends, in the same turn.
+    // With no operation current, notify now, so the cancelled piece is not
+    // left for whatever moves the clock or wakes the deck next. If no due
+    // check or event is running either, that settles it before the write
+    // returns; if one is, that check or event settles it when it ends, in the
+    // same turn. A write made inside an operation leaves it to whatever
+    // started that operation, which settles it when it ends, in the same turn.
     // Settling here would run reactions inside the enclosing operation and
     // attribute their runs to it.
     if (!this.stopped && this.operation === undefined) this.notify();

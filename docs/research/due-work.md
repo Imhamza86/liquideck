@@ -1875,10 +1875,10 @@ the code:
   take-back has applied and an aborted body's writes are refused, so it can
   change nothing more. Its sources no longer hold other work while the aborted
   executions report back, and its settlement is judged at the cancel too,
-  however it was cancelled. A cross-piece refusal of a body write made outside
-  any operation settles the piece before the write call returns. One made
-  inside a due check, an event or a run's settlement, for example before the
-  body's perform call has returned, is settled when that encloser ends, in the
+  however it was cancelled. A cross-piece refusal of a body write made while
+  no due check, event or operation is running settles the piece before the write call returns. One
+  made while any of them is running, for example before the body's perform
+  call has returned, is settled when the work that started it ends, in the
   same turn; so is any other cancel made while a due check is running, such as
   a refused continuation. Work a reaction enters meanwhile is ordinary work,
   not the cancelled piece's. The next moment gets the same begin-time

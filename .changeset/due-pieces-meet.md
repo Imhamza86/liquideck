@@ -29,8 +29,8 @@ longer depends on whether another operation touched the source while the piece
 was open, or on how soon a cancelled piece's aborted actions report back.
 A piece cancelled by a cross-piece refusal of a write made outside any other
 work is judged before the refused write call returns. A refused write made
-during a due check, an input or a run's settlement, such as one an action makes
-before its perform call returns, is judged when that work ends, in the same
+during a due check, an input, a clock move or a run's settlement, such as one
+an action makes before its perform call returns, is judged when that work ends, in the same
 turn. Either way, moving the clock straight afterwards changes nothing. A
 take-back of the piece's own change,
 after a failure or a supersession, counts as the piece's own progress. A
