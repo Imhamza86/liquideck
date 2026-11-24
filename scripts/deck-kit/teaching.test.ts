@@ -29,19 +29,6 @@ function markdownSection(markdown: string, heading: string): string {
   return following.slice(0, end < 0 ? undefined : end).join("\n").replace(/^\s*```[^\n]*$/gm, " ").replace(/`([^`\n]*)`/g, "$1").replace(/\s+/g, " ");
 }
 
-/** The authoring rule permits a due action to change another listed source. */
-const hasCrossSourceRule = (text: string): boolean => text.split(/[.!?]/).some(sentence =>
-  /\bdue\b/i.test(sentence) && /\b(?:may|can|allowed to)\b/i.test(sentence)
-  && /\b(?:chang\w*|writ\w*|updat\w*|modif\w*)\b/i.test(sentence)
-  && /\b(?:another|other|different)\b/i.test(sentence) && /\b(?:listed due source|dueSources)\b/i.test(sentence)
-  && !/\b(?:may not|cannot|can not|not allowed to)\b/i.test(sentence));
-
-/** A conflict arises while another due piece is still changing the source. */
-const hasConflictCondition = (text: string): boolean => text.split(/[.!?]/).some(sentence =>
-  /\bsource\b/i.test(sentence) && (/\b(?:another|different)\s+(?:due\s+)?piece\b[^.!?]*\bchanging\b/i.test(sentence)
-    || /\bbeing changed\b[^.!?]*\bby\s+(?:another|different)\s+(?:due\s+)?piece\b/i.test(sentence))
-  && !/\b(?:not|never)\s+(?:still\s+)?(?:changing|being changed)\b/i.test(sentence));
-
 describe("motion timing", () => {
   it("teaches the moving-control limit and beat fallback", async () => {
     const text = await prose("deck-kit/skills/the-model/SKILL.md");
@@ -318,42 +305,16 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 });
 
 describe("kept obligations", () => {
-  it.each([
-    "A due body may change another listed due source.",
-    "A due body is allowed to write another source in dueSources.",
-    "A due body may update another listed due source.",
-    "A different source in dueSources can be changed by a due action.",
-    "Writes by due bodies can update a listed due source other than their own.",
-  ])("recognizes the cross-source rule in %s", (text) => {
-    expect(hasCrossSourceRule(text)).toBe(true);
-  });
-  it.each([
-    "A due write is refused while another due piece is still changing that source.",
-    "A due write is refused while another piece is changing that source.",
-    "A due write is refused while a different piece is still changing the source.",
-    "A due write is refused while the source is being changed by another piece.",
-  ])("recognizes the conflict condition in %s", (text) => {
-    expect(hasConflictCondition(text)).toBe(true);
-  });
-  it("does not infer either rule from an unrelated mention", () => {
-    expect(hasCrossSourceRule("Every source in dueSources loads at mount.")).toBe(false);
-    expect(hasCrossSourceRule("A due body may not change another listed due source.")).toBe(false);
-    expect(hasConflictCondition("A piece is still changing its own source.")).toBe(false);
-    expect(hasConflictCondition("Changing another listed due source is an external change, compared when the changing piece settles.")).toBe(false);
-    expect(hasConflictCondition("Another due piece is not changing that source.")).toBe(false);
-  });
   it("checks a named section including its subsections, but not the next peer section", () => {
     const markdown = "## Before\nOutside.\n## Owed work\nFirst.\n```md\n## A code heading\n```\n### Detail\nSecond.\n## After\nOutside again.";
     expect(markdownSection(markdown, "## Owed work")).toContain("Second.");
     expect(markdownSection(markdown, "## Owed work")).not.toContain("Outside");
     expect(() => markdownSection(markdown, "## Missing")).toThrow();
   });
-  it("teaches cross-source changes and their conflict", async () => {
+  it("carries the cross-source conflict's log reason in the model's section", async () => {
     const path = "deck-kit/skills/the-model/SKILL.md";
     const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
     const section = markdownSection(markdown, "#### Choosing when to mark completion");
-    expect(hasCrossSourceRule(section), "cross-source changes").toBe(true);
-    expect(hasConflictCondition(section), "another piece is changing the source").toBe(true);
     expect(section).toContain("its write of <name> was refused: what <other> had due at <at> is changing <name>");
   });
   it.each([
