@@ -8,7 +8,7 @@
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece", §6 "C3 cases")
  */
 import { describe, expect, it } from "vitest";
-import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, showPage, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
+import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, showPage, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordingWorld } from "./helpers.js";
 
 /** Deliver deferred outcomes using microtasks only; the mounted clock owns all timing. */
@@ -336,6 +336,41 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     runOf(recording, "remind", "b").work(); await deliver();
     expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(6), s(7)));
     expect(logs.some(line => line.includes(SKIP_CATCHING_UP))).toBe(false); running.stop();
+  });
+
+  // A body can make its refused cross-piece write before its perform call
+  // returns, while the piece is still being dispatched. The piece is then
+  // settled when that dispatch's due check ends, and a reaction entered on
+  // something the piece's plan did first stays ordinary work: its runs are
+  // not the cancelled piece's, and they do not hold its settlement.
+  it.each(["before perform returns", "after perform returns"] as const)("a reaction entered beside a cross-piece refusal is not the cancelled piece's work (the write is made %s)", async when => {
+    const Q = { "at?": "date", note: "integer" } as const;
+    const q: KeptSource<DataOf<typeof Q>> = defineKeptSource({ name: "q", shape: Q, initial: { at: s(0.5), note: 0 }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => endQ() } });
+    const R = { "at?": "date" } as const;
+    const r: KeptSource<DataOf<typeof R>> = defineKeptSource({ name: "r", shape: R, initial: { at: s(1) }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => [showPage("p2"), hit()] } });
+    const n: KeptSource<{ n: number }> = defineKeptSource({ name: "n", shape: { n: "integer" }, initial: { n: 0 } });
+    const { endQ, hit } = defineActions({ endQ: action(() => undefined), hit: action(() => undefined) });
+    const { ping } = defineActions({ ping: action(() => undefined) });
+    const recording = recordingWorld(); const logs: string[] = []; let refused: Promise<void> | undefined;
+    const writeQ = (context: Omit<RunContext<string>, "secrets">) => context.write(q, data => ({ ...data, note: 2 }));
+    const world: World = { ...recording.world, perform: request => {
+      const execution = recording.world.perform(request);
+      if (request.action === "hit" && when === "before perform returns") refused = writeQ(request.context);
+      return execution;
+    } };
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [q, r], pages: [page("home", []), page("p2", [])],
+      reactions: [reaction({ name: "pager", read: view => view.page, enter: shown => shown === "p2" ? ping() : [] })] });
+    const running = mountDeck(deck, { at: MONDAY, world, log: line => { logs.push(line); } }); await deliver();
+    running.advanceTo(s(0.5)); await runOf(recording, "endQ").request.context.write(q, data => ({ ...data, note: 1 }));
+    running.advanceTo(s(1.5));
+    if (when === "after perform returns") refused = writeQ(contextOf(recording, "hit"));
+    await expect(refused).rejects.toThrow(`what q had due at ${iso(s(0.5))} is changing q`); await deliver();
+    // r's record is unchanged, so its moment is still due once the cancelled piece settles.
+    expect(logs).toContain(`r: what was due at ${iso(s(1))} is still due after its actions settled; not repeated in this mount`);
+    // ping is an ordinary run: no due line names it, and its write of an ordinary source applies.
+    await contextOf(recording, "ping").write(n, data => ({ n: data.n + 1 }));
+    expect(running.read(n).value).toEqual({ n: 1 });
+    expect(logs.filter(line => line.includes("ping"))).toEqual([]); running.stop();
   });
 
   // A take-back of the piece's own change is the piece's own progress

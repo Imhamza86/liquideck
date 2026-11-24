@@ -1514,8 +1514,8 @@ class Running {
   /** Due checks may synchronously trigger reaction reads, but never recursively plan. */
   private checkingDue = false;
   /**
-   * A begun piece was cancelled during the current due check, after that
-   * check had already judged its entry. The check judges it again before it
+   * A begun piece was cancelled during the current due check, while or after
+   * that check judged its entry. The check judges it again before it
    * returns, so the judgement is made at the cancel's clock.
    */
   private dueCancelledInCheck = false;
@@ -2899,9 +2899,9 @@ class Running {
       ended = true;
       this.supersede(run, why);
     }
-    // A cancel inside a due check comes after that check judged the piece's
-    // entry, so the check judges it again before returning. Every other
-    // cancel is followed by its caller's own settlement in the same turn.
+    // A cancel inside a due check comes while or after that check judged the
+    // piece's entry, so the check judges it again before returning. Every
+    // other cancel is followed by its caller's own settlement in the same turn.
     if (ended && piece.begun && this.checkingDue) this.dueCancelledInCheck = true;
   }
 
@@ -3070,7 +3070,7 @@ class Running {
     }
   }
 
-  /** Whether the running due check must judge a piece it cancelled after judging its entry. */
+  /** Whether the running due check must judge a piece it cancelled while or after judging its entry. */
   private mustCheckDueAgain(): boolean {
     return this.dueCancelledInCheck && !this.stopped;
   }
@@ -3677,11 +3677,14 @@ class Running {
     if (other === undefined) return false;
     refuse(`what ${other.entry.source.name} had due at ${new Date(other.at).toISOString()} is changing ${source.name}`);
     this.cancelDue(piece, `the remaining work was cancelled after ${run.action}'s cross-piece conflict`);
-    // The refusal happens inside a body's write, which no event or
-    // settlement encloses. Settle the cancelled piece now, as an applied
-    // write does, so it is judged at the refusal and not at whatever moves
-    // the clock or wakes the deck next.
-    if (!this.stopped) this.notify();
+    // A write made outside any operation has nothing after it that would
+    // settle the cancelled piece, so settle it now, before the write returns,
+    // and not at whatever moves the clock or wakes the deck next. A write
+    // made inside a due check, an event or a run's settlement leaves it to
+    // that encloser, which settles it when it ends, in the same turn.
+    // Settling here would run reactions inside the enclosing operation and
+    // attribute their runs to it.
+    if (!this.stopped && this.operation === undefined) this.notify();
     return true;
   }
 

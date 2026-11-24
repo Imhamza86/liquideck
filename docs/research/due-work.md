@@ -1875,13 +1875,16 @@ the code:
   take-back has applied and an aborted body's writes are refused, so it can
   change nothing more. Its sources no longer hold other work while the aborted
   executions report back, and its settlement is judged at the cancel too,
-  however it was cancelled. A cross-piece refusal inside its own body's write,
-  where no other operation's settlement follows, settles the piece before the
-  write call returns. A cancel made while a due check is running, such as a
-  refused continuation, is judged by that check before it returns. The next
-  moment gets the same begin-time judgement whether an aborted body reports
-  back first, the clock moves on first, even in the same turn as the refused
-  write, or it never reports back. Through C2 the
+  however it was cancelled. A cross-piece refusal of a body write made outside
+  any operation settles the piece before the write call returns. One made
+  inside a due check, an event or a run's settlement, for example before the
+  body's perform call has returned, is settled when that encloser ends, in the
+  same turn; so is any other cancel made while a due check is running, such as
+  a refused continuation. Work a reaction enters meanwhile is ordinary work,
+  not the cancelled piece's. The next moment gets the same begin-time
+  judgement whether an aborted body reports back first, the clock moves on
+  first, even in the same turn once the refused write or its encloser has
+  returned, or it never reports back. Through C2 the
   sources waited: the "external move" case in §6, read there from code as
   admitting Z at once, waited for A's aborted body to settle when measured
   against the C2 code. C3 admits Z at once.
