@@ -307,7 +307,7 @@ after a restart. This is read from the code and has not been executed: no test
 restores an old record under a fresh shell.
 
 Whether to accept this for owed records is open, as
-[due-work §10 question 8](due-work.md#10-open-questions-and-limits) records.
+[due-work §10 question 9](due-work.md#10-open-questions-and-limits) records.
 "Accepted for now" above was decided for lost kept values only and does not
 cover owed records. The deciding fact is a device observation, listed with
 the device observations still owed in §4: whether an
@@ -1321,7 +1321,7 @@ clarifications. The owed-work question remains a separate proposal.
   restart or reinstall without that confirmation, the loss is never
   announced. A late save can also restore a due record from before an end
   that ran, so a fresh shell would replay the end; that is read from the code,
-  not executed, and open for owed records (due-work §10 question 8). Whether
+  not executed, and open for owed records (due-work §10 question 9). Whether
   an old worker blocked in a rename survives a real restart or reinstall and
   lands its rename after its release was reported but before the fresh shell's
   sweep removes its temporary file is the device observation that decides it;

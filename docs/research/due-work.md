@@ -6,7 +6,11 @@ is absent at the frozen base `d4fa280`. C1 now uses the
 [authoring API](#8-public-api-and-later-write-contract) for discovery and admission.
 C2 adds cancellable body writes, ordinary overtaking and non-waiting retirement
 writes. The remaining [implementation slices](#9-implementation-slices), especially
-complete external-change scopes, retain their stated boundaries.
+complete external-change scopes, retain their stated boundaries. For C3, the
+net-scope and conflict policy is accepted; §4 adds two proposed decisions that
+C3 needs before it is built: [what happens when two due pieces meet on one
+source](#when-two-due-pieces-meet-on-one-source), and [which elapsed moments
+still run after a piece settles](#a-moment-that-elapses-behind-an-open-piece).
 C1 proves software-path detach and final stop. Whether plugin restart or
 reinstall requests final stop before process loss remains unobserved; no
 final-stop diagnostic is promised for those device events until D records it.
@@ -312,7 +316,11 @@ rather than later overwriting newer input. Validate the ordinary change
 against the cancelled runs' restored fields before cancelling anything, and
 apply it after take-back. An invalid ordinary change leaves the piece intact;
 an older held ordinary write cannot overtake a newer due request. An overtaken acknowledgement can leave the undo owed. Ready due requests keep call order
-within a piece; across pieces use scheduled moment then due-list order.
+within a piece. Across pieces, C2 applies ready requests by scheduled moment,
+then due-list order, whatever order they were called in. C3 keeps that
+order, and never makes one piece's request wait on, be refused because of, or
+overtake another piece's request on ordinary data
+([§4](#when-two-due-pieces-meet-on-one-source)).
 
 The accepted non-reserving wait and ordinary input precedence are implemented for **due-origin** `RunContext.write` in C2. Ordinary runs retain their input-order contract. Serial physical
 saves remain serial: an ordinary write can await storage I/O already in flight,
@@ -393,9 +401,12 @@ C1 and C2 implement and test the rules within their delivered scope; C3 and late
    stale cancellation or an overtaken write cancels remaining work visibly.
 8. **Own progression only.** One piece is active per source. Its **own changes
    to its owning source** do not invalidate it; derive its own next moment only
-   after all its runs settle. If that next moment is already reached, log it as
-   not performed and consume that skipped recurrence for this mount. Do not
-   defer it to another beat or replay elapsed history. An ordinary operation
+   after all its runs settle. C1 and C2 treat every next moment that is already
+   reached alike: log it as not performed and consume that skipped recurrence
+   for this mount. C3 keeps that outcome only for a moment already reached when
+   the piece began, and admits late a moment that passed while the piece was
+   open; see [§4](#a-moment-that-elapses-behind-an-open-piece). Do not
+   defer a skipped moment to another beat or replay elapsed history. An ordinary operation
    can still introduce a distinct unattempted earlier moment. Changes by other
    operations, including another due piece, follow §4 and can cancel an open
    piece. There is no exemption for an external snooze. A skipped past
@@ -405,9 +416,13 @@ C1 and C2 implement and test the rules within their delivered scope; C3 and late
    finds. It is not a recurring scheduler that remains live without new input.
    Derive the next moment from the run's `now`, not from the old scheduled
    moment; a body lasting longer than its period can still produce a past
-   next moment and hit this bound. This rule also suppresses a distinct elapsed
-   item selected from a list, not just a repeated recurrence; that expressiveness
-   limit remains an [implementation-owned question](#open-questions).
+   next moment. In C1 and C2 that moment hits this bound; in C3 it passed
+   while the piece was open, so it runs late once. A body that always
+   outlasts its period gets one late run per mount, not a run after every
+   settlement (§4). Through C2 this rule also
+   suppresses a distinct elapsed item selected from a list, not just a repeated
+   recurrence. [§4](#a-moment-that-elapses-behind-an-open-piece) decides
+   which of those items C3 performs.
 9. **Failure and restart.** Apply the fields contract in §5 to failed or
    superseded runs; do not infer restoration from source write counts. A run's
    own write may already have ended its take-back. There is no same-mount retry.
@@ -483,6 +498,362 @@ An external writer that never settles can postpone a source forever. The start
 of a timer should write its end and finish, not retain a looping run. Net
 comparison cannot undo an external call already sent. Conflicting actions need
 an exclusive group, including when their expected fields are equal.
+
+The per-source net scopes, the conservative conflict rule and the rule that no
+ordinary press or write depends on a due request are accepted (§10, question
+6). The two subsections below apply them to cases C3 must settle. Both are
+decided (§10, questions 8 and 7). Their tests are in §6 and §9.
+
+### When two due pieces meet on one source
+
+**What C2 does.** Two due pieces can each have a write parked on the same
+ordinary kept source. Ordinary precedence decides when a parked request can
+apply (`dueWriteWait`, `packages/core/src/runtime.ts:3542`); another piece's
+due work never holds it, because that check counts only operations with no due
+piece (`:3548`). Ready requests are then applied in the piece's scheduled
+moment, then `dueSources` order, then call order (`checkDueWrites`, `:3558`).
+Each request applies its change to the value current at that moment
+(`keptChange(state, state.value, change)`, `:3631`). So updater writes, which
+derive the new value from the current one, compose. Only a field an updater
+sets without reading it takes the value of whichever request applied last:
+
+- In `due-writes.test.ts`, “ready requests keep call order within a piece and
+  scheduled moment then list order across pieces” calls writes from pieces at
+  2 s, 1 s, 1 s and 1 s while `note` loads. Every increment lands, and the
+  request called first applies last.
+- With P at 18:30 parked behind a waiting press of its exclusive group, Q at
+  18:31 writes `note` and applies at once. When P's request is released, its
+  updater runs on Q's value: both increments land, and a field both set
+  without reading ends with P's value. This is sketch S9 in §6.
+- Three pieces append to one shared `history` while it loads. All three
+  appends land, in moment order (sketch S10).
+
+Ordinary changes are different. A newer ordinary write or press overtakes an
+older parked due request (`overtakeDueWrites`, `:3516`, called only for
+operations without a due piece at `:3239`). This is shown by “ordinary writes
+overtake a parked due request and cancel every remaining part” in
+`due-writes.test.ts`. Pieces before admission already wait instead:
+`externalChange` (`:2779`) counts due operations too. So a third piece whose
+expected change targets `note` waits with `an external change of note has not
+settled` while P's operation is unfinished (`:2873`). C2 refuses any due change
+to another listed due source (`:2867`, `:3614`; “refuses an expected change to
+another obligation before its set changes anything” in `due-review.test.ts`
+and “refuses another listed due source before evaluating the write callback”
+in `due-writes.test.ts`).
+
+**What the accepted rule decides on ordinary data.** The accepted conflict
+rule concerns a due write that would wait on another due operation's
+unfinished scope. On ordinary data its position has three parts:
+
+- It **excludes** one option: a due write may not queue behind another
+  piece's parked request.
+- It **neither requires nor forbids** refusing a write that does not need to
+  wait.
+- Its rejection remedy is **never triggered**. Under the decision below,
+  a due write on ordinary data waits only on ordinary blockers (`:3548`), so
+  no write waits on due work.
+
+Refusing such a write would therefore be a separate policy, argued on its own
+merits below.
+
+On a **listed due source** the rule decides more. A piece's own write during
+another piece's unfinished external scope of that source is rejected,
+cancels its piece and is logged. This covers the `lightsTimer` example above.
+It also covers a piece writing its own source while another piece's request
+for that source is parked. That case arises only when the piece was admitted
+before the other piece's write was called. A due write touches its
+operation's sources when it is called (`touchOperation`, `:3638`), while its
+open run keeps that operation pending. A piece not yet admitted therefore
+waits for it (`dueReadiness`, `:2857`; `externalChange`, `:2780`, checked at
+`:2873`) and is never refused.
+
+**Decided: keep C2's application order.** On ordinary data, two pieces'
+requests are independent:
+
+- Each request waits only on ordinary blockers, as in C2.
+- No request waits on, is refused because of, or overtakes another piece's
+  request.
+- Requests released together apply by scheduled moment, then `dueSources`
+  order, then call order (`:3558`–`:3559`). Within a piece, requests keep call
+  order.
+- Each updater runs on the value current when it applies.
+
+On a listed due source, the accepted rule above applies. The exact conflict
+is logged as:
+
+```text
+<source>: what was due at <at>: <action>: its write of <name> was refused: what <other> had due at <other at> is changing <name>
+<source>: what was due at <at> was not performed: the remaining work was cancelled after <action>'s cross-piece conflict
+```
+
+Two further rules keep C2's behaviour:
+
+- **Before admission, wait.** A pending piece or continuation whose expected
+  change targets that source waits, as it does in C2. It holds no operation,
+  so it cannot form a cycle (§4 above). On ordinary data this is
+  conservative, not required, and it costs only delay.
+- **An applied write imposes nothing.** If another piece's write has already
+  applied, a later due write applies after it.
+
+**Why due order.** A deck's behaviour then depends only on its data, its
+input and the clock, never on how long a body takes to reach its write.
+Tests on a controlled clock can pin every outcome, and a log read in due
+order tells the same story on every run. In sketch S10, appends called as
+`three`, `one`, `two` end as `one;two;three;` whatever the bodies' latency.
+This needs no code change, and the committed test “ready requests keep call
+order within a piece and scheduled moment then list order across pieces”
+stays as it is.
+
+The two orders differ only for requests released together, such as writes
+waiting on one shared load. A request held by an ordinary blocker applies
+after any later request that was not held, so neither order holds for it,
+whichever is chosen.
+
+**Call order is rejected.** Its deciding case is a set-style field whose
+freshest value should win. Take an ordinary `mode` while its source loads.
+An 18:30 piece's body waits for a fresh weather or presence fetch and sets
+`mode` from it at 18:35. An 18:31 piece set `mode` at 18:31 from older
+information. Due order lands the 18:31 value last; call order would land the
+18:35 value last. The committed test shows the same shape: the request
+called first applies last. Call order is still rejected, because body
+latency would pick the winner: the same deck, data, input and clock could
+end with a different `mode` on each run, and no controlled-clock test could
+pin it.
+
+Freshness is the author's to state, in one of two ways:
+
+- **One exclusive group.** Put such writers in one exclusive group. Two due
+  pieces in one group are serialized, so the later piece begins after the
+  earlier one settles and computes from what then holds.
+- **An updater.** Write with an updater, which reads the current value when
+  the write applies, and keep whichever value is fresher, for example by
+  comparing a stored fetch time.
+
+**Where refusal would be better.** Take an ordinary `lights` source whose
+`mode` field is set without reading it. A focus end sets it to cool, a
+sunset timer sets it to warm, and each has a follow-on that assumes the mode
+it set, such as announcing it. Suppose the earlier-due writer is held behind
+an ordinary blocker and the later one applies first.
+
+- **Under refusal,** the later writer is refused and its piece cancelled,
+  with a log line, before its follow-on runs.
+- **Under the decision,** both apply, so the held mode lands last and
+  unlogged. The later piece's follow-on has meanwhile acted on a mode
+  that no longer holds.
+
+The final `mode` is the same either way; refusal adds the log line and stops
+the stale follow-on. For this deck, refusal is the better outcome. It is
+still rejected, for two reasons:
+
+- Two actions whose effects conflict are already the case §4 assigns to one
+  exclusive group, even when their expected fields are equal. Two due pieces
+  in one group are serialized, not superseded: the later piece waits with
+  `its exclusive group is busy` until the earlier one settles, then runs.
+  The later-admitted mode lands last, and its follow-on announces the mode
+  that holds.
+- Refusal is source-wide. It cannot tell a conflicting set-style field from a
+  composing append on the same source, so it would also cancel the `history`
+  appends above.
+
+The residual cost is real: a deck that leaves such actions ungrouped gets
+an unlogged last-applied value.
+
+| Choice on ordinary data for two pieces' requests                       | Benefits                                                                                                                                                                                                           | Costs                                                                                                                                                                                                                                                                                                                                                                  | Decision                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Keep C2: independent waits, requests released together in due order | Behaviour depends only on data, input and the clock, never on body latency, so controlled-clock tests pin every outcome and a shared log reads in due order on every run (S10). Updaters compose. No refusal, cancellation or code change. | A set-style field released together can end with the value computed from older information (the `mode` case above); the author states freshness with an exclusive group or an updater. A held request still lands after a later unheld one, unlogged, as under any order. | **Decided.** |
+| Call order: independent waits, requests released together in call order | A newer call wins, as within a piece and for ordinary input, so a set-style field ends with the freshest value (the `mode` case above). Updaters compose. | Body latency picks the winner: the same data, input and clock can end differently on each run, and S10's appends would end `three;one;two;`. The held-request gap is the same. Changes `checkDueWrites` and its committed test. | Rejected. |
+| Wait in call order behind the parked request                           | Exact call order, and updaters compose.                                                                                                                                                                            | A due write queued behind another piece's work is the one option the accepted rule excludes, acyclic or not.                                                                                                                                                                                                                                                          | Excluded by the accepted rule.            |
+| Refuse a write that meets another piece's parked request              | No due change lands between an earlier-called parked request and its application, and every collision is logged. Better for an ungrouped set-style field whose writers' follow-ons assume their own value (`lights` above). | Shared ordinary sources lose work whenever requests overlap: three reminders appending to `history` while it loads keep one append, and two pieces are cancelled with take-back. A cancelled piece's later own-source acknowledgement is lost too, leaving its undo owed. Separate sources defeat a shared log, and an exclusive group delays independent timers. Neither required nor forbidden by the accepted rule. | Rejected.                                 |
+| The newer due write overtakes the parked one, as an ordinary write does | Newest value wins without waiting.                                                                                                                                                                                 | The earlier piece's change is dropped and its piece cancelled, including a parked own-source acknowledgement, leaving its undo owed. Ordinary input overtakes because it has precedence over due work; due pieces have none over one another.                                                                                                                         | Rejected.                                 |
+
+Refusal and overtaking both cancel a piece and abort its runs with take-back.
+Under the accepted scope rules, a cross-source due piece's take-backs belong
+to its external scope for each listed source it wrote, so either can cause a
+further comparison. That is C3 behaviour; C2 refuses those writes (`:2867`,
+`:3614`). Neither ordering choice cancels anything. Teaching follows with
+C3's code.
+
+### A moment that elapses behind an open piece
+
+**What C2 does.** After a piece's runs settle, its own source's next moment is
+derived (rule 8). If that moment is already reached, C2 logs `the next
+recurring moment is not in the future`, marks it attempted and makes no call
+(`checkDueWork`, `packages/core/src/runtime.ts:3005`–`:3010`). C2 cannot tell
+an independent list item from a recurrence calculated from an old time. Take
+reminders A at 18:30 and B at 18:31 in one source whose `due` returns the
+earliest:
+
+1. **B passes while A's body is open.** A begins at 18:30 and settles at 18:32.
+   B is skipped in this mount, whether A consumes its item in `expect` or
+   acknowledges it after success.
+2. **A mount after both times.** Loading at 18:32 admits A late. When A
+   settles, B is skipped. A later mount admits B once.
+
+Both outcomes are reproduced by sketches S1 to S3, whose inputs are listed in
+§6. The committed evidence for the skip is “derives its next moment
+after settlement, skips an elapsed recurrence, and permits it after restart”
+in `due-dispatch.test.ts`. C2 has one exception, from the same code: if
+another operation touched the source while the piece was open, the skip
+branch is not taken (`:3005` requires no external change). The elapsed moment
+is then admitted late, so an unrelated note edit during A's body lets B run.
+
+The code takes the same path when the piece ends by failure or supersession
+rather than by working. A reader can check it in five steps:
+
+1. **The own write ends the take-back.** The piece's own write of its source
+   ends that run's take-back of the source (`:3633`, through `endTakeBack` at
+   `:3811`–`:3813`).
+2. **Failure restores nothing there.** Failure restores only the take-backs
+   that remain. `takeBack` (`:3745`–`:3773`) plans its writes with
+   `takeBackWrites` (`:3788`), which reads only the run's remaining
+   take-backs, and applies them at `:3768`–`:3772`. Nothing of that source is
+   restored.
+3. **The piece is cancelled.** It is cancelled after the failure (`:3860`) or
+   the supersession (`:3233`). `cancelDue` empties its remaining parts
+   (`:2807`). A supersession only takes this path if the superseding press
+   never touches A's source. If it expects a change of that source or writes
+   it, that marks the source externally changed (`:3083` and `:3446` call
+   `touchOperation`, which sets the flag at `:2756`–`:2764`). While that press
+   is open, `externalChange` (`:2984`) defers the comparison. Once it settles,
+   the `:3005` guard fails and `:3018` admits B late instead.
+4. **It counts as finished.** Once its runs settle, `finished` holds (`:2985`).
+   The own write never sets the external-change flag, because `touchOperation`
+   skips the piece's own entry (`:2756`).
+5. **B is skipped.** The `:3005` guard holds, and B is skipped at
+   `:3007`–`:3009`, as for a worked piece.
+
+If no own write ended the take-back, failure restores A, and the still-due
+line applies instead (“failure settlement reports still-owed data once
+without retrying”, `due-dispatch.test.ts`). The own-write case has no
+committed test; sketch S7 agrees, and C3's §6 row first pins it.
+
+**Decision.** Divide responsibility at the moment a piece **begins**,
+which is its first admission:
+
+- A moment already reached when the piece began was visible to that piece's
+  `perform(now)`. Its own next moment at or before that time is skipped, as in
+  C2, with the new reason `it was already due when the work before it began`.
+  The record keeps it, so a later mount can attempt it once.
+- A moment after the piece began and reached by its settlement elapsed where
+  no plan could see it. Admit it as a fresh piece at once, with a fresh
+  `perform(now)` and the ordinary began-late line. Such a piece is
+  **catching up**.
+- A catching-up piece does not carry another. If a moment elapses while a
+  catching-up piece is open, it is skipped at that piece's settlement with
+  `it elapsed while the work before it was catching up`. The record keeps
+  it, so a later mount can attempt it once.
+- A future moment schedules normally, and the next piece begins on time.
+
+This is the same rule for a list and for a recurrence. Only the derived
+moment's time relative to the begin decides. It does not depend on whether
+another operation touched the source, which removes C2's exception. A moved
+or removed moment from an external change is still compared as in §4, and a
+distinct earlier unattempted moment introduced by another operation stays
+eligible (“a distinct earlier unattempted moment is not lost to a high-water
+mark” in `due-dispatch.test.ts`). The two statements fit because they judge
+different moments. The begin-time rule judges only the moment the piece's
+own settlement derives. A moment that another operation itself puts in place
+is judged by the external comparison:
+
+- **A touch of another field.** Reminders A at 18:30 and B at 18:31. A's body
+  is open from 18:30 to 18:32. At 18:31 an ordinary edit opens and writes the
+  source's `note`, and it settles after A does. The moment it sees has not
+  moved, so the comparison finds nothing moved (`:2992`). At 18:32 B is
+  derived by A's settlement and judged by the begin time: one late B, exactly
+  as without the edit. In C2 the edit admits B only while it is still open at
+  A's settlement; an edit that settled before then leaves C2 skipping B.
+- **A new earlier moment.** Same reminders, but at 18:31 an ordinary press
+  adds Z at 18:25. The current moment moves from A's 18:30 to 18:25, so
+  when the press settles A's piece is cancelled (`:2998`) and Z, never
+  attempted, is admitted at once (`:3018`). It runs late at 18:31 although
+  18:25 is before A began. With no piece open, the same press after A
+  settled at 18:30 also runs Z at once.
+
+The test also applies whatever way the piece ended: worked, failed, superseded
+or cancelled, including by a cross-piece conflict. What matters is the record
+its own writes left. If a failure comes after the piece's own write already
+consumed A, the next moment B was never covered by A's plan, so whether A
+later worked tells us nothing about B. Skipping B because A failed would
+drop an independent reminder; that is not a retry of A, which rule 9 still
+forbids in this mount. Where no own write ended the take-back, failure
+restores A, and the existing still-due outcome applies.
+
+Under this rule, case 1 gives one late B at 18:32. In case 2, B was already due when A's
+plan ran at 18:32, so the plan decides. A `perform(now)` that selects every
+item reached at `now`, such as one `remind` per elapsed item in a
+non-exclusive group, performs both. A plan that selects only the earliest
+item skips B in this mount and logs it. This plan-time selection is what the
+owed-work earliest-of-a-list pattern needs to promise each reminder within
+one mount.
+
+The late admission in case 1 does not promise every elapsed reminder by
+itself. Add C at 18:31:30, with A still open until 18:32. B is admitted late
+and begins at 18:32. C was already due then, so it is B's plan that decides:
+an earliest-only plan performs B and skips C, and a sweeping plan performs B
+and C. Only a plan that sweeps every item reached at `now` performs each
+elapsed reminder in one mount.
+
+The replay guard is kept. A tick due at 18:30 that begins late at 18:50 and
+writes 18:45 from its old schedule derives a moment already due when it
+began: one skip line, no call on later beats, one late tick after a restart.
+Deriving from the run's `now` (19:05) stays live. A body that outlasts its
+period once differs: the next moment from its `now` elapses while it is
+open, so one late tick follows settlement. That late tick derives its own
+next moment from its own later `now`, so there is no catch-up through missed
+periods. Its `perform(now)` can still select nothing.
+
+**A body that always outlasts its period.** Take a 1-second tick due at
++1 s whose body derives the next moment from its `now` and always takes 4 s.
+
+- **C2.** The first run begins at +1 s and settles at +5 s. Its next moment,
+  +2 s, is reached, so it is skipped with `the next recurring moment is not
+  in the future` (`:3005`–`:3009`). One call, then quiet for the mount.
+- **Admitting every moment that elapsed after the begin.** The +2 s moment
+  passed after the run began, so it is admitted late at +5 s. That run
+  derives +6 s, settles at +9 s, and +6 s has passed after its begin, so it
+  is admitted late again. The tick runs back to back for the whole mount,
+  one call and one began-late line every 4 s, though no new input arrived.
+- **The decided rule.** The +5 s run is catching up. Its next moment, +6 s,
+  elapses while it is open, so at +9 s it is skipped with `it elapsed while
+  the work before it was catching up`. Two calls, then quiet for the mount.
+  A restart from that record admits one late tick (question 3), which can
+  carry one more.
+
+The unbounded version contradicts rule 8. Rule 8 says the runtime is not a
+recurring scheduler that stays live without new input. A tick that can never
+meet its period would be kept running by the runtime alone, through every
+settlement, for as long as the deck is mounted.
+
+The options, each checked against the code at this revision, and what each
+costs reminders A at 18:30 and B at 18:31 behind A's open body, and a third
+reminder C:
+
+| Option                                                                       | The always-long tick                                                                                                                                                                                                                                                                                     | Reminders A, B and C                                                                                                                                                                                                                                                                                                                                                                              | Decision         |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| No bound: admit every moment that elapsed after the piece began              | Back to back for the whole mount. Contradicts rule 8.                                                                                                                                                                                                                                                    | B runs late. A C at 18:33 that elapses behind B's open body also runs late, and so on down any list.                                                                                                                                                                                                                                                                                             | Rejected.        |
+| While a piece is open, a later elapsed moment supersedes an earlier one      | No change. A source exposes one current moment: settlement derives a single `next` (`:2991`) and holds one piece for it (`:3018`), so there is never an earlier and a later moment to merge. Each settlement still yields one elapsed moment.                                                              | No change: after A, `due` exposes only B.                                                                                                                                                                                                                                                                                                                                                         | Rejected.        |
+| Skip a moment the same piece derived; admit late only one another operation introduced | Stops after one call, as in C2. But the runtime cannot tell the two apart. Settlement evaluates `due` on the settled value (`:2991`); the piece's own writes are recorded only as ended take-backs (`:3633`), not as the moments they produced. A tick that writes its next time and a reminder whose acknowledgement exposes B look the same. | If "derived by the same piece" means the piece's own write changed the current moment, then in case 1 A's acknowledgement changes it from 18:30 to 18:31, so B is skipped. That is C2's outcome. Telling them apart needs `due` run on a value the piece never wrote, or an author flag, which is the rejected independence declaration.                                                          | Rejected.        |
+| A catching-up piece does not carry another                                   | Two calls, then quiet; one skip line. A restart admits one late tick, which can carry one more.                                                                                                                                                                                                          | B runs late, because A began on time. C at 18:31:30, already due when B began, is decided by B's plan as before. C at 18:33, elapsing behind B's open body until 18:34, is skipped and logged. The record keeps it, and a later mount performs it once. A piece that began late for any other reason, such as a load or an exclusive group, still carries one, because it was not catching up. | **Decided.**    |
+
+The decided bound keeps the case the begin-time rule exists for: a
+moment that elapsed behind work that began on its own schedule. It limits
+what the runtime does without new input to one extra run per chain, as rule
+8 requires. Its cost falls only on a list where each reminder elapses behind
+the previous one's late body. The third such reminder waits for a later mount,
+with a log line naming why, or for a plan that sweeps every item reached at
+`now`. Whether a piece is catching up is known when settlement creates it
+(`:3018`), so this needs a begin time and a catching-up flag per piece, kept only
+in memory.
+
+| Choice                                                   | Consequence                                                                                                                                                                                                                                                                                                             | Decision                                                                 |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Keep C2's skip of every reached next moment and teach it | Smallest change. Case 1 loses B for the whole mount, and no plan can prevent it, because B was future when the plan ran. A source per reminder is the only remedy, and it does not fit a list that changes. C2's touched-source exception remains. | Rejected.                                                                |
+| Admit every unattempted reached moment at settlement     | Handles both cases without author work. But an old-time recurrence replays history: a 15-minute tick loaded at 20:00 with 18:30 writes 18:45, then 19:00 and so on, six calls in one mount. This contradicts rules 3 and 8.                                                                                            | Rejected.                                                                |
+| Author-declared independence on `DueWork`                | The author states which moments are independent. It is a new API member that can be mislabelled. It adds nothing for case 2, which the plan already sees, and nothing for case 1 that the begin-time boundary does not already give.                                                                                   | Rejected.                                                                |
+| Divide at the piece's begin time                         | No new API. The plan owns what it could see, and the runtime owns what elapsed after it. Replay from an old time is still skipped. Costs: a plan that ignores elapsed items still loses them for the mount, with a log line. A body longer than its period gets one late tick at settlement where C2 skipped it, and a body that always outlasts its period stops after that one. A moment that elapses behind a catching-up piece waits for a later mount. C2's skip test changes its expected outcome. | **Decided.**                                                            |
+
+The runtime needs two more values per piece, its begin time and whether it is
+catching up, beside existing attempt memory. Nothing new is persisted, and nothing crosses a hand-over.
 
 ## 5. Field take-back, downstream effects and lifecycle authority
 
@@ -836,7 +1207,15 @@ external change moved or removed its moment`, `its effects were refused:
 <why>`, `perform failed: <why>`, `<name> could not be read: <why>`,
   `this build detached before it began`, `the deck stopped before it began`,
   `this moment was already attempted in this mount`, and
-  `the next recurring moment is not in the future`.
+  `the next recurring moment is not in the future`. C3 replaces that last
+  reason with `it was already due when the work before it began`; a moment
+  that elapsed while its predecessor was open is admitted instead, unless
+  that predecessor was itself catching up, which logs
+  `it elapsed while the work before it was catching up` (§4).
+- A due write of a listed due source refused under the accepted conflict
+  rule uses
+  `its write of <name> was refused: what <other> had due at <other at> is changing <name>`,
+  and its piece's cancellation names `<action>'s cross-piece conflict` (§4).
 - After a part begins, name external supersession, stale cancellation,
   overtaking, cross-piece conflict or detach. Each known pending part gets
   `this build detached before the continuation began`, or `the remaining work
@@ -992,10 +1371,92 @@ substitute for an attributed own write and can make the piece stale.
 | Refused continuation / 10        | End works, returned/declared continuation's expect throws: named not-performed and pending-part lines, no call. Invalid initial set performs no message/page effects. An externally busy continuation waits rather than being refused.                                                                                                                                                                                                    |
 | False partial work / 11          | A begins, B is refused, A then fails: B's line predicts nothing about A's ownership; A later reports observed field restoration and persistence. Repeat with A already worked and B externally superseded.                                                                                                                                                                                                                                |
 | Logger / 12                      | Throw on due wait/read-ready/validation/failure/detach/deadline lines and fallback. Independent reads/writes settle, later sources admit, presses start and no unhandled rejection escapes.                                                                                                                                                                                                                                               |
-| Recurrence and scopes            | Own progression derives after settlement. Already-past next recurrence logs skip and never replays on later beats of this mount; restart may admit the same record once. External snooze cancels after its whole scope. Cross-source due removal/restoration is net-compared. Conservative cross-piece rejection is tested even for an acyclic wait and logs the conflict.                                                                |
+| Recurrence and scopes            | Own progression derives after settlement. A next moment already due when its piece began logs skip and never replays on later beats of this mount; restart may admit the same record once. External snooze cancels after its whole scope. Cross-source due removal/restoration is net-compared. Conservative cross-piece rejection is tested even for an acyclic wait and logs the conflict.                                                                |
 | Future at detach / stop          | Let T be 18:30; mount {endsAt: T, ended: false} at T-500 ms. Retire or stop before T: no action, marker write or not-performed line. A successor mounted before T wakes for one end at T. Also retire at T-500 ms, advance to T+500 ms during grace, repeat retirement and stop: still no missed-work line; a successor loading the record at T+500 ms performs one late end. Mounted-deck tests cover these boundaries.                  |
 | Validation and memory            | Null, invalid/non-Date, non-function and throwing due descriptions deduplicate and heal. Preserve `this`. Waiting plans do not consume attempts; terminal planning failures do. Late undefined/empty logs selected-no-effects once, later beats are quiet, each restart from unchanged data logs once again. No repeats after admitted failure take-back, replug or backward advance; distinct earlier unattempted moments stay eligible. |
 | Downstream reactions             | Open warmLights; due ends focus; ordinary cool-light reaction may supersede the press. Late restart then end is an entry, so an unconditional ended reaction may chime; the taught clock-guarded alternative does not.                                                                                                                                                                                                                    |
+
+#### C3 cases: two pieces on one source, and elapsed moments
+
+These rows are the C3 tests for the two §4 decisions. Each runs on a mounted
+deck from `MONDAY` with `advanceTo` as the only clock, a recording world whose
+runs settle only when the test calls `work` or `fail`, and deferred loads made
+with `Promise.withResolvers`. No assertion depends on wall time. “C2 today”
+is the interim outcome the C3 test must change, or keep, with its evidence.
+
+| C3 test                                              | Proving assertion                                                                                                                                                                                                                                                                                                                         | C2 today                                                                                                                                                                                                            |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A later piece's write passes a parked request        | P at 18:30 parks an updater write of `note` (`n + 1`, `by: "p"`) behind a waiting press of its exclusive group. Q at 18:31 writes `note` (`n + 1`, `by: "q"`): it applies at once, with no wait, refusal or conflict line. When P's blocker clears, P's updater runs on Q's value: `n` is 2 and `by` is `"p"`. Neither piece is cancelled. | Same (sketch S9; `dueWriteWait`, `runtime.ts:3548`; `keptChange` on the current value, `:3631`). Kept. |
+| Updaters compose on a shared source                  | Pieces at 18:30, 18:31 and 18:32 each append their name to a shared ordinary `history` while it loads, called in the order 18:32, 18:30, 18:31. After the load, `history` holds all three appends in moment order, `18:30;18:31;18:32;`, whatever the call order. No refusal, cancellation or conflict line.                                                                     | Same: all three land in moment order (sketch S10; `checkDueWrites`, `:3558`–`:3559`). Kept.                                                                                                                  |
+| Due order decides across pieces                      | With `note` loading, a piece at 2 s writes first, then pieces at 1 s. Every request applies, by moment, then `dueSources` order, then call order, so the first call applies last. Within one piece, two writes keep call order.                                                                                                                                                                              | Moment, then list, then call order: every increment lands, and the first call applies last (“ready requests keep call order within a piece and scheduled moment then list order across pieces”, `due-writes.test.ts`). Kept; C3 keeps this assertion. |
+| A piece's own write meets another piece's parked request | Accepted rule, listed due source. Q at 18:29 is admitted and its body stays open. P at 18:30 then parks a write of Q's listed source behind a waiting press of P's exclusive group. Q writes its own source: refused at once with the cross-piece line naming P and 18:30, and Q's piece is cancelled with the conflict reason. Q's source then holds only P's change. | Not reachable: P cannot write Q's listed source at all (`runtime.ts:3614`). |
+| A pending piece waits, not conflicts                 | While P's request for `note` is parked, R's initial set expects a change of `note`. R logs `an external change of note has not settled` once, holds nothing, and admits after P's operation settles. No conflict line; an ordinary press of `note` still overtakes P meanwhile.                                                              | Same wait (`externalChange`, `runtime.ts:2779`, `:2873`; the wait line is seen in sketch S9). Kept.                                                                                                                  |
+| An applied write imposes nothing                     | P's write of `note` has applied and P's body is still open. Q's write of `note` applies at once, after P's; no conflict line, no cancellation.                                                                                                                                                                                         | Same (`runtime.ts:3548` ignores due operations). Kept.                                                                                                                                                              |
+| Ordinary input still overtakes                       | With P's request still parked and Q's already applied, a newer ordinary write of `note` overtakes P's request under C2's rule. Q's applied change stays; P's piece is cancelled.                                                                                                                                                           | Ordinary overtaking as in “ordinary writes overtake a parked due request and cancel every remaining part”, `due-writes.test.ts`. Kept.                                                                               |
+| B elapses while A is open                            | Reminders A 18:30 and B 18:31 in one source. A begins 18:30, its body stays open, the clock moves to 18:32, then A works. One late B at 18:32 with began-late and context `now` 18:32; no skip line. Run with A consuming in `expect`, and with A's body acknowledging after success.                                                         | B is skipped with `the next recurring moment is not in the future` and not called in this mount (sketches S1 and S2; `runtime.ts:3005`–`:3010`).                                                                    |
+| A mount after both times, earliest-only plan         | Load at 18:32: A late, then the skip line for B with `it was already due when the work before it began`, no B call; later beats are quiet. A new mount at 18:33 from the same record performs B once.                                                                                                                                       | Same outcome under the old reason (sketch S3). Only the reason changes.                                                                                                                                    |
+| A mount after both times, sweeping plan              | `perform(now)` returns one `remind` per item reached at `now`, in a non-exclusive group. Load at 18:32: A and B in one piece, nothing skipped. The same plan in an exclusive group supersedes A with B, as §5 states.                                                                                                                       | Same (sketch S4). Kept; E teaches it.                                                                                                                                                                     |
+| Old-time recurrence cannot replay                    | A 15-minute tick due 18:30 begins late at 18:50 and writes 18:45 from its old schedule: one skip line, no call on later beats. Restart at 18:51 admits one late tick. Control: writing 19:05 from the run's `now` stays live.                                                                                                                  | Skipped, as in the lifecycle walk's skipped-recurrence row.                                                                                                                                                          |
+| A body outlasting its period                         | A 1-second tick derives its next moment from the run's `now` and stays open 4 s. At settlement, one late tick runs and works at once; its own next moment is future. Two calls in total, not five.                                                                                                                                                         | Skipped (“derives its next moment after settlement, skips an elapsed recurrence, and permits it after restart”, `due-dispatch.test.ts`). C3 replaces that assertion and adds the old-time control above.        |
+| A body that always outlasts its period | A 1-second tick due at +1 s derives its next moment from the run's `now`, and every run stays open 4 s. Runs at +1 s and, catching up, at +5 s with began-late. At +9 s, +6 s is skipped with `it elapsed while the work before it was catching up`. Advance to +30 s: no third call and no further line. Stop and mount again at +31 s on the same world: one late tick at +31 s and one catching-up tick at +35 s, then the skip line at +39 s. | One call at +1 s; at +5 s, +2 s is skipped with `the next recurring moment is not in the future` (`runtime.ts:3005`–`:3009`), then quiet. This is the shape of “derives its next moment after settlement, skips an elapsed recurrence, and permits it after restart”, `due-dispatch.test.ts`. |
+| A chain of late reminders | A 18:30, B 18:31 and C 18:33, earliest-only plan. A's body stays open until 18:32; B is admitted late at 18:32 and its body stays open until 18:34. At 18:34 C is skipped with the catching-up line; no C call in this mount. A new mount at 18:35 from the same record performs C once. Control: B works at once at 18:32, so C schedules normally and runs on time at 18:33. | B is skipped at 18:32 (`runtime.ts:3005`–`:3009`) and stays the current moment, so neither B nor C is called in this mount, as in sketch S8. C3's test first pins it. |
+| An unrelated touch does not change the rule          | As the earliest-only row, but an ordinary edit of another field of the source is open across A's settlement. B is still skipped. Repeat the B-elapses row with the same edit: B still runs late once.                                                                                                                                      | The edit makes C2 admit B late in both rows, because the skip requires no external change (`runtime.ts:3005`; sketches S5 and S6).                                                                                  |
+| A third reminder behind a late one | A 18:30, B 18:31 and C 18:31:30; A's body stays open until 18:32, then works. B is admitted late and begins at 18:32. With an earliest-only plan, B runs and C gets the skip line, with no C call in this mount. With a sweeping plan, B's piece performs B and C. | B is skipped at `runtime.ts:3005`–`:3009`, which marks it attempted, so no piece is made for it (`:3018`). The skip writes nothing, so while the record keeps B, an earliest-only `due` keeps describing B and never C. Sketch S8 agrees: one call, A, and the skip line for B. C3's test first pins it. |
+| Failure after the piece's own write | A 18:30 and B 18:31. A's body writes its acknowledgement of A, the clock moves to 18:32, then A fails. One late B at 18:32. Repeat with an ordinary press of A's exclusive group superseding A after the acknowledgement, once with a press that never touches A's source and once with one that expects a change of it: one late B both times. Control: A fails before any own write, so the record still owes A; one still-due line for A, no B call, no retry of A. | Sketch S7 agrees with this reading for all three variants. Failure logs B's skip with `the next recurring moment is not in the future`, by the §4 path: the own write ends the take-back (`runtime.ts:3633`), the cancelled piece is finished (`:2985`), and the `:3005` guard holds. Supersession gives the same skip only when the press never touches A's source. A press that expects a change of it marks the source externally changed (`:3083`, `:2756`–`:2764`), so the guard fails and B is admitted late (`:3018`). C3's test first pins each variant. The control's still-due outcome is “failure settlement reports still-owed data once without retrying”, `due-dispatch.test.ts`. |
+| An external move stays eligible                      | Reminders A 18:30 and B 18:31. A's body is open from 18:30. At 18:31 an ordinary press adds Z at 18:25; when it settles, A's piece is cancelled for the moved moment and Z runs at once, late. Control: the press after A settled at 18:30 also runs Z at once. Contrast an ordinary edit of only `note` opened at 18:31 and still open at 18:32: nothing moves, and at A's settlement at 18:32 one late B, as with no edit.                                                                                                                                                                                                                                      | Settled control: same (“a distinct earlier unattempted moment is not lost to a high-water mark”, `due-dispatch.test.ts`). Open variant: same, read from code (`runtime.ts:2992`, `:2998`, `:3018`). The still-open `note` edit makes C2 admit B late through its touched-source exception (`:3005`); one that settled before A's settlement does not. Kept, apart from that exception.                                                                                                      |
+
+##### Sketch inputs
+
+The “C2 today” outcomes marked S1 to S10 come from mounted-deck sketches
+against this revision. They are not committed tests; C3's tests first pin the
+same outcomes. Each sketch uses the setup below, with the per-sketch inputs
+in the table.
+
+- **Deck and world.** The deck is
+  `defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources, pages: [page("home", [])] })`,
+  mounted with `mountDeck` on `recordingWorld()` from the core runtime test
+  helpers. Time is `MONDAY` plus an offset (`later(ms)`).
+- **Delivery.** Each step is followed by 40 awaited microtasks.
+- **Moment mapping.** In the reminder sketches, +1 s stands for 18:30, +2 s
+  for 18:31, +2.5 s for 18:31:30, +3 s for 18:32 and +5 s for a late mount.
+- **Reminder source.** `reminders` has shape
+  `{ "a?": "date", "b?": "date", "c?": "date", note: "integer" }`. Its `due`
+  returns the earliest item still present. `perform` returns `remind(id)` for
+  that item, or, when sweeping, one `remind` for every item at or before
+  `now`.
+- **Reminder action.** `remind` either removes its item in `expect`, or, as
+  “body”, has no `expect`, and the test writes the removal through the run's
+  context. Its group is not exclusive, except in S7.
+
+| Sketch | Sources and moments                                                                                                                                  | Mount, clock steps and presses                                                                                                                                                                                                 | Outcome                                                                                                                       |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| S1     | A +1 s, B +2 s; `remind` removes its item in `expect`                                                                                                | Mount at `MONDAY`; advance to +1 s, then +3 s; work A's run; advance to +4 s                                                                                                                                                   | One call (A); B logged `the next recurring moment is not in the future`                                                       |
+| S2     | As S1, body acknowledgement                                                                                                                          | As S1, but before working A's run, write `{ a: undefined }` through its context                                                                                                                                                | As S1                                                                                                                         |
+| S3     | As S1                                                                                                                                                | Mount at +5 s; work A's run; advance to +6 s; stop; mount again at +7 s on the same world                                                                                                                                      | A late at +5 s, B skipped; the second mount calls B once                                                                      |
+| S4     | As S1, sweeping plan                                                                                                                                 | Mount at +5 s; work every run; advance to +6 s                                                                                                                                                                                 | A and B both called, both items removed                                                                                       |
+| S5     | As S1, plus ordinary `edit` with no `expect`                                                                                                         | As S1, but at +3 s press `edit` and write `note: 1` through its context; work A's run, then `edit`'s; advance to +4 s                                                                                                          | B called, began late at +3 s                                                                                                  |
+| S6     | As S5                                                                                                                                                | Mount at +5 s; press `edit` and write `note: 1`; work A's run, then `edit`'s; advance to +6 s                                                                                                                                  | A and B both called late at +5 s                                                                                              |
+| S7     | As S2, with `remind`, `press` (no `expect`) and `touch` (`expect` adds 1 to `note`) in one exclusive group                                           | Advance to +1 s; write `{ a: undefined }` through A's context; advance to +3 s. Then fail A's run (“fail”), or press `press` (“supersede”) or `touch` (“supersede touching”), fail A's run and work the press. Advance to +4 s | Fail and supersede: B skipped. Supersede touching: B called late at +3 s                                                      |
+| S8     | A +1 s, B +2 s, C +2.5 s; as S1                                                                                                                      | As S1, then advance to +9 s                                                                                                                                                                                                    | One call (A); B skipped; no line or call for C                                                                                |
+| S9     | Ordinary `note` `{ n, by }` and `slow`, whose load never settles until rejected. Timers P +1 s (`endP`, exclusive with `waiting`, which expects `slow`), Q +2 s (`endQ`), R +3 s (`endR` expects `note`) | Read `note`; advance to +1 s; press `waiting`; P writes `n + 1, by: "p"`; advance to +2 s; Q writes `n + 1, by: "q"`; advance to +3 s; reject `slow`'s load                                                                     | Q applies at once (`n` 1, `by` q); R waits on `an external change of note`; after the rejection P applies: `n` 2, `by` p |
+| S10    | Ordinary `history` `{ log: "string" }` whose load is deferred; timers at +1 s, +2 s and +3 s with actions `one`, `two`, `three`                         | Advance to +3 s; write appends from `three`, `one`, `two` in that order; resolve the load                                                                                                                                      | `log` is `one;two;three;`: all three land, in moment order                                                                   |
+
+##### What lifecycle events do to these decisions
+
+Both decisions keep their state in mount memory: parked requests, attempt
+memory, and each piece's begin time and catching-up flag. Nothing is persisted beyond the kept
+record. Replug keeps that memory (`replugged`, `runtime.ts:2706`, reloads
+only unreadable sources and retries failed saves). Detach and final stop
+refuse every parked request (`cancelDueAdmissions`, `:2820`). A detached build
+derives no new piece (`:2982`). Rows marked D need its file-backed host
+evidence. Each mounted-core row uses the controlled-clock setup above.
+
+| Event          | Parked request on ordinary data                                                                                                                 | Refused piece and its record (listed due source)                                                                                                                                                                                                 | Elapsed moment                                                                                                                                                                                                                   | Test that pins it                                                                                                                                                                                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Replug         | Stays parked and applies in due order once its blocker clears. If its source's load had failed, the replug reload decides it, as in “Replug with parked write” below. | Stays refused. The moment remains attempted, so no second call in this mount. A record still owed logs still-due once when the piece settles.                                                                                                          | The open piece keeps its begin time and catching-up flag. A moment that passes during the replug and before settlement is admitted late at settlement.                                                                                                | Mounted core: park P and Q requests on loading `note`, replug, resolve the load: both apply in moment order, one wait line each. Refuse a conflicting piece, replug, advance: no second call. Open A across a replug at 18:31 and settle at 18:32: one late B.                                                                                            |
+| Push           | Refused at processed detach with `this build detached` and never applied, as C2 already does. Its change is lost unless the successor's record owes it again. | Refused in the predecessor. After retirement and the covering-save drain, the successor loads the record with no attempt memory. If the take-back was saved, or the post-success acknowledgement never applied, it performs the owed moment once, late. | A moment that elapses during grace is not admitted by the predecessor. The successor admits it late from the loaded record. A moment skipped before detach stays in the record and is admitted once late.                          | Mounted core, then D: `retire` with two parked requests; both log `this build detached` (“rejects every parked request without waiting for its shared load”, `due-writes.test.ts`, detach). Mount a successor on the stored record at 18:32: one late B, and one late attempt for a refused piece whose record still owes it. |
+| Plugin restart | Lost with the process; never applied or saved. If final stop runs first, it is refused with `the deck stopped`.                                | As push, but the new mount reads whatever reached disk, with no retirement drain. An unsaved take-back or acknowledgement leaves the earlier stored record.                                                                                         | As push: the new mount admits any reached moment from the record once, late.                                                                                                                                                    | Mounted core: stop with a parked request (the same test, stop variant), then `mountDeck` a new deck on the same recording world at 18:32: one late B, no applied parked change. D adds the emulated-app restart; whether final stop runs is its open question 5.                                                          |
+| Reinstall      | As plugin restart.                                                                                                                              | As plugin restart, with the profile files retained.                                                                                                                                                                                              | As plugin restart.                                                                                                                                                                                                               | Mounted core: as plugin restart, starting a new deck definition on the same stored record. D adds bundle replacement with retained profile files.                                                                                                                                                                                                    |
 
 ### Lifecycle walk
 
@@ -1237,7 +1698,9 @@ The due API covers:
   Refused requests use `<source>: what was due at <at>: <action>: its write of <name> was refused: <why>`,
   including `a newer ordinary write overtook it`, `this build detached` and
   `it would wait after this build detached` (including an event or due check
-  already in progress). A refused grace write starts no kept read or retry. Overtaking cancels the remaining
+  already in progress). C3 adds
+  `what <other> had due at <other at> is changing <name>` for a cross-piece
+  conflict on a listed due source (§4). Ordinary data has no such refusal. A refused grace write starts no kept read or retry. Overtaking cancels the remaining
   piece with `the remaining work was cancelled after <action>'s overtaken write`.
 - The test deck adds no member. Fired exposes pure late choice; workRun settles
   recorded bodies but does not execute them. Served restart data tests the
@@ -1259,7 +1722,7 @@ an intermediate contract undocumented. No hidden execution trigger is needed.
 | B. Retire before file hand-over           | Keep predecessor file access through accepted ordinary work and the one-second covering-save drain. Ordinary snooze, field take-back and core-queued save survive push; a zero-run report cannot bypass queued saves. Test exact drain-deadline and unconfirmed-release lines, known/unknown provenance and bounded join failure. Build on #301's report for retirement/drain messages, ordinary attribution and known/unknown provenance. No due API or reaction entry logic. Assert normal input proceeds while kept controls load. Preserve native joins across later pushes and report physical write uncertainty. | A; #369 decision; #301 counter/report/detach request; kept persistence/#347; no due API |
 | C1. Discover and dispatch due work        | Add due API/discovery, fresh planning, attempts, clock dispatch, non-reserving waits and same-set exclusivity. Public mount/World and test-deck tests pin late choice, settlement, groups, invisible discovery, equality/jumps, plan errors and no-op outcomes. Consume #301's processed-detach signal: disable due admission and cancel never-begun pieces; C2 owns body-write handling. Expose first loaded-record due-check settlement to #301's hold rule. Do not add a shell hand-over protocol or repeat B's drain.                                                                                              | B; #301; due API/admission and discovery (adopted by C1)                                |
 | C2. Permit non-blocking due writes        | Admit separate cancellable due-body requests observing ordinary precedence and allowing overtaking. HW/HC-shaped never-settling-read tests show ordinary presses/writes progress; detach rejects parked requests. Permit non-waiting writes by already-dispatched bodies before release/deadline. Prove saved acknowledgement prevents replay, with failure/deadline controls. Keep conservative source-operation waits.                                                                                                                                                                                               | C1; due-write ordering acceptance                                                       |
-| C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection. Tests pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection and past-next recurrence/restart. This delivers the full scope policy in §4; until then C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input.                                                                                                           | C2; net-scope and conflict-policy acceptance                                            |
+| C3. Compare complete external changes     | Attribute and merge per-source scopes through runs, own writes and continuations; include cross-source due changes and conservative conflict rejection, replacing C2's refusal of another listed due source. On ordinary data, two pieces' requests stay independent and ready ones keep C2's order; refusal is limited to the accepted rule on listed due sources (§4). A next moment that elapsed after its piece began is admitted late, at most once in a row; one already due at the begin, or elapsing behind a catching-up piece, is skipped (§4). Mounted-deck tests under a controlled clock pin no-moment/same-moment across awaited writes, overlapping operations, obsolete load callbacks, external snooze, acyclic conflict rejection, every row of §6's C3 cases and past-next recurrence/restart. C3's tests first pin each row's “C2 today” outcome against the C2 code, then show the change; this includes the C2 test named there whose expected outcome C3 changes. Until C3, C1/C2 may wait more conservatively but must never cancel per intermediate write or block ordinary input. | C2; net-scope and conflict-policy acceptance (accepted); two pieces on one source (decided); elapsed moments (decided)          |
 | D. Prove generation and storage hand-over | Add file-backed host evidence for C1/C2 readiness and detach controls. Cover grace outcomes, failed/deadline saves, dropped required continuations, serialized successive pushes, accepted serial snooze, restart/reinstall/replug and abrupt termination. No new runtime gate waits until this slice.                                                                                                                                                                                                                                                                                                                 | C3; C1/C2 host controls; interruption-policy acceptance                                 |
 | E. Integrate teaching and API evidence    | Cross-package checks and executable authoring examples cover late guards, no-op/restart, start settlement, both consumption strategies and recurrence. API reports, public docs, deck-kit pages and instrument entry agree with the fully composed feature. Body helpers have their own sentinel tests; no claim that test deck runs them.                                                                                                                                                                                                                                                                             | C1–D and applicable API/design/teaching acceptance                                      |
 
@@ -1361,9 +1824,14 @@ before its write can apply; this never derives or admits successor work or
 adds a new could-not-be-worked-out planning warning after detach.
 
 **C3 enables cross-piece changes** with the attribution, net comparison and
-conflict tests in §4, replacing that explicit interim refusal. C3 must also decide
-how another due piece's expected change or body write overtakes a parked
-request on ordinary kept data; C2 applies overtaking only to ordinary changes.
+conflict tests in §4, replacing that explicit interim refusal. On ordinary
+kept data, another due piece's body write never overtakes, queues behind or
+is refused because of a parked request. Ready requests keep C2's order, by scheduled moment, then due list, then
+call, and a pending piece's expected change waits
+([§4](#when-two-due-pieces-meet-on-one-source)). Refusal is limited to the
+accepted conflict rule on listed due sources. Overtaking stays an
+ordinary-change rule. C3 also applies the begin-time rule for elapsed moments
+([§4](#a-moment-that-elapses-behind-an-open-piece)).
 C1/C2 can wait more conservatively but must not cancel on an intermediate ordinary write or
 add any ordinary input barrier. Each slice ships its actual limited contract
 and teaching. D adds complete file-backed evidence for gates already required
@@ -1372,8 +1840,9 @@ or predecessor due disablement until an integration-only slice.
 
 #### Open questions
 
-Questions 1–3 were delivered and tested in C1. Questions 4, 5 and 7 remain
-open for their owners; question 6 records the B decision.
+Questions 1–3 were delivered and tested in C1. Question 4 is
+decided for C3. This list's questions 5 and 7 remain open for
+their owners; question 6 records the B decision.
 
 1. **Failed-read recovery and retries — C1 integration, delivered and tested in C1.** #301 keeps a
    required unreadable source pending. Inputs and successful reports from another
@@ -1407,11 +1876,18 @@ open for their owners; question 6 records the B decision.
    open. A single source can reliably expose one pending moment, or advance to
    a genuinely future moment after settlement, but the earliest-of-a-list
    pattern in [owed work](owed-work.md#limits) cannot yet
-   promise each independent reminder during one mount. Decide whether to
-   distinguish independent moments from replay, or retain and teach the loss
-   window with the data writes authors must use. No new discriminator or
-   acknowledgement rule is accepted here. Prove both cases, plus the old-time
-   recurrence loop control, before accepting rule 8.
+   promise each independent reminder during one mount.
+
+   **Decided:** distinguish them by the piece's begin time, with no new
+   discriminator or acknowledgement rule
+   ([§4](#a-moment-that-elapses-behind-an-open-piece)). A moment that elapsed
+   after the piece began is admitted late; one already due at the begin was
+   visible to `perform(now)` and is skipped as before. A piece admitted late
+   is catching up and carries no further late moment, so late admission
+   happens at most once in a row (§4). Case 1 then performs B
+   late. Case 2 performs B when the plan selects every item reached at `now`,
+   and otherwise logs the loss for this mount. §6's C3 cases prove both, the
+   old-time recurrence control and C2's touched-source exception.
 
 5. **Restart and reinstall stop semantics — owner: D, using C1/C2 stop controls
    and B's storage outcomes.** Neither the idle restart rows nor app-quit
@@ -1485,7 +1961,7 @@ open for their owners; question 6 records the B decision.
 
 ## 10. Open questions and limits
 
-Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Later recommendations and C3-owned mechanics remain open.
+Questions 1–5 were accepted before C1; C1 and C2 implement and test their delivered portions. Questions 6, 7 and 8 are accepted for C3. Question 9 is open.
 Delivery ownership and ordering remain in the
 [hand-over dependencies](#hand-over-dependencies); the questions below do not
 reopen those contracts.
@@ -1521,18 +1997,87 @@ reopen those contracts.
    or misses the deadline. C1 implements the loss policy; C2 adds
    body writes, and D/E prove both strategies. No graceful app quit is assumed;
    the optional §5 observation gates no slice.
-6. **Complete scopes and conflict policy.** Recommend per-source net scopes
+6. **Complete scopes and conflict policy.** Accepted: per-source net scopes
    through external-operation settlement, including cross-source due writers.
-   The conflict rule deliberately rejects some acyclic due-write waits to avoid
-   cycle tracking. C3–E wait on that cost and the liveness trade. No ordinary
-   press or write is allowed to acquire a dependency on a due request.
-7. **Past next recurrence.** Recommend terminal skip of a newly derived already-
-   reached next moment for this mount, but normal late admission on a later
-   restart from that record. The asymmetry prevents an in-mount replay loop;
-   it does not make a recurring timer self-healing. Teach next-from-run-now and
-   pin both rows in tests. The distinct-reminder case is also unresolved: see
-   the C3-owned question above before accepting this limit. C3–E wait on it.
-8. **Loss without confirmed release.** The late-confirmation warning is the
+   The conservative conflict rule deliberately rejects some acyclic due-write
+   waits to avoid cycle tracking, and logs each conflict. No ordinary press or
+   write ever depends on a due request. C3 implements this policy; questions 7
+   and 8 apply it and do not reopen it.
+7. **Past next recurrence and distinct elapsed moments.** Decided: divide at
+   the piece's begin time (§4). A newly derived next moment already due when
+   the piece began is skipped for this mount, with normal late admission on a
+   later restart from that record. A moment that elapsed after the piece began
+   is admitted late at settlement, unless that piece was itself admitted that
+   way. A moment elapsing behind such a catching-up piece is skipped and
+   logged. Without that bound the rule would contradict rule 8: a 1-second
+   tick whose body always takes 4 s would run back to back for the whole
+   mount, where C2 stops it after one call. With it, the tick runs twice and
+   then stops for the mount. The cost is a reminder C at 18:33 that elapses
+   behind late B's open body: it waits for a later mount. The skip prevents an in-mount replay loop;
+   it does not make a recurring timer self-healing. For reminders A at 18:30
+   and B at 18:31, B passing while A's body is open runs late. A mount after
+   both runs B only if `perform(now)` selects every item reached at `now`; a
+   plan that selects only the earliest item loses B for that mount, with a
+   log line. The late admission is not a promise for every elapsed reminder:
+   a C at 18:31:30 is judged against B's late begin, so only a plan that
+   sweeps every item reached at `now` performs each one. The begin-time test
+   applies however the piece ended. A piece that fails or is superseded after
+   its own write consumed A still admits B late. C2 already sends such a piece
+   through the same settled branch as a worked one. The alternative, skipping every reached moment after a
+   failure, would drop an independent reminder because of A's outcome.
+   Rejected: keeping C2's skip of every reached moment, which no plan
+   can avoid in the first case; admitting every reached moment, which replays
+   an old-time recurrence through each missed period; an author-declared
+   independence flag on `DueWork`; no bound on late admission; letting a later
+   elapsed moment supersede an earlier one, which changes nothing because a
+   source exposes one current moment; and skipping only a moment the piece
+   itself derived, which the runtime cannot distinguish from B and which
+   would restore C2's skip of B. Teach next-from-run-now and the plan-time
+   sweep. §6's C3 cases pin each row. C3 implements it.
+8. **Two due pieces on one ordinary source.** Decided: keep C2's
+   application order. Each request waits only on ordinary blockers; requests
+   released together apply by scheduled moment, then `dueSources` order, then
+   call order; and no request is refused, overtaken or cancelled because of
+   another piece. Updater writes compose on the current value, so a shared
+   `history` keeps every append. The reason is a property: a deck's behaviour
+   depends only on its data, its input and the clock, never on how long a
+   body takes. Tests on a controlled clock can pin every outcome, and a log
+   read in due order tells the same story on every run (S10 ends
+   `one;two;three;`). No code changes, and the committed ordering test stays.
+   A request held by an ordinary blocker still lands after a later unheld
+   one, under this or any order, so a field set without reading the current
+   value can end with the held value, unlogged.
+
+   On ordinary data the accepted conflict rule excludes one option: a due
+   write may not wait behind another piece's parked request. It neither
+   requires nor forbids refusing a write that need not wait, and since no
+   write there waits on due work (`:3548`), its rejection remedy is never
+   triggered. On a listed due source, a write during another piece's
+   external scope is refused and logged (§4).
+
+   Rejected: call order across pieces. Its deciding case is a set-style
+   `mode` that an 18:30 piece sets at 18:35 from a fresh fetch, after an
+   18:31 piece set it at 18:31 from older information; due order lands the
+   older value last. Call order would land the fresher one, but body latency
+   would then pick the winner, and the same data, input and clock could end
+   differently on each run. Freshness is the author's to state: put such
+   writers in one exclusive group, which serializes them, or write with an
+   updater that reads the current value when it applies and keeps the
+   fresher one.
+
+   Also rejected: refusing a write that meets another piece's parked
+   request, and cancelling its piece. It is better for an ungrouped
+   set-style field whose writers' follow-ons assume the value they set, such
+   as a `lights` mode set cool by a focus end and warm by a sunset timer:
+   refusal logs the collision and stops the stale follow-on, where the
+   decision lets the held mode land last, unlogged. The same exclusive group
+   removes that case. Refusal is source-wide: it keeps one of three
+   overlapping appends to a shared source, cancels the other two pieces with
+   take-back, and leaves a cancelled piece's acknowledgement undone. Waiting
+   behind the parked request is excluded by the accepted rule, and letting
+   the newer write overtake drops an earlier piece's change and
+   acknowledgement. §6's C3 cases and its lifecycle table pin each row.
+9. **Loss without confirmed release.** The late-confirmation warning is the
    only announcement that an unconfirmed old writer may have overwritten kept
    data, and it fires only when the same shell later confirms that writer's
    release. After a restart or reinstall without that confirmation, the loss
