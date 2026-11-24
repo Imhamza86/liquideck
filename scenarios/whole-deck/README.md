@@ -644,3 +644,14 @@ elapses between two holds runs as it would with neither. In an earliest-only rem
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain
 unchanged; no study is launched or rescored.
+
+### Instrument change: 2026-11-24 — due-work abort causes and cross-source guidance
+
+The model now names a removed moment and final stop among the causes that can
+abort an end and leave a required undo owed. The curator guide no longer says
+that another listed due source remains refused; the model describes when
+cross-source changes are allowed and when a conflicting write is refused.
+
+These teaching changes apply to later runs and make those results distinct
+from older baselines. Earlier instrument entries and study evidence remain
+unchanged; no study is launched or rescored.

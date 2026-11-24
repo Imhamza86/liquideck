@@ -7,8 +7,27 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { findReferences } from "./deck-kit.js";
+
 /** Read prose with wrapped lines joined, so reflow does not change its contract. */
 const prose = async (path: string): Promise<string> => (await readFile(new URL(`../../${path}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
+
+/** Select a heading's contents and subsections without treating code as a Markdown heading. */
+function markdownSection(markdown: string, heading: string): string {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex(line => line === heading);
+  if (start < 0) throw new Error(`Missing section: ${heading}`);
+  const level = heading.indexOf(" ");
+  const following = lines.slice(start + 1);
+  let fenced = false;
+  const end = following.findIndex(line => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return false; }
+    if (fenced) return false;
+    const match = /^(#{1,6})\s/.exec(line);
+    return match !== null && (match[1]?.length ?? 0) <= level;
+  });
+  return following.slice(0, end < 0 ? undefined : end).join("\n").replace(/^\s*```[^\n]*$/gm, " ").replace(/`([^`\n]*)`/g, "$1").replace(/\s+/g, " ");
+}
 
 describe("motion timing", () => {
   it("teaches the moving-control limit and beat fallback", async () => {
@@ -297,6 +316,46 @@ describe("kept obligations", () => {
       expect(text).not.toMatch(/due.{0,80}(?:bodies|runs|actions).{0,100}(?:cannot|can not|may not|must not|never|are unable to|are not allowed to|do not)\s+(?:\w+\s+){0,3}write/i);
     }
   });
+  it("checks a named section including its subsections, but not the next peer section", () => {
+    const markdown = "## Before\nOutside.\n## Owed work\nFirst.\n```md\n## A code heading\n```\n### Detail\nSecond.\n## After\nOutside again.";
+    expect(markdownSection(markdown, "## Owed work")).toContain("Second.");
+    expect(markdownSection(markdown, "## Owed work")).not.toContain("Outside");
+    expect(() => markdownSection(markdown, "## Missing")).toThrow();
+  });
+  it("carries the cross-source conflict's log reason in the model's section", async () => {
+    const path = "deck-kit/skills/the-model/SKILL.md";
+    const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+    const section = markdownSection(markdown, "#### Choosing when to mark completion");
+    expect(section).toContain("its write of <name> was refused: what <other> had due at <at> is changing <name>");
+  });
+  it.each([
+    ["deck-kit/skills/build-a-key/SKILL.md", "## Checking a kept obligation"],
+    ["deck-kit/agents/designer.md", "## Registering and showing owed work"],
+    ["deck-kit/agents/curator.md", "## Kept obligations"],
+  ])("links %s to the model's cross-source teaching", async (path, heading) => {
+    const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+    const section = markdownSection(markdown, heading);
+    const links = [...section.matchAll(/\]\(([^)\s]+)\)/g)];
+    expect(links.some(link => {
+      const target = link[1] ?? "";
+      const hash = target.indexOf("#");
+      return hash >= 0 && target.slice(hash + 1) === "choosing-when-to-mark-completion"
+        && findReferences(path, link[0]).some(reference => reference.resolved === "deck-kit/skills/the-model/SKILL.md");
+    })).toBe(true);
+  });
+  it.each([
+    "deck-kit/skills/the-model/SKILL.md",
+    "deck-kit/skills/build-a-key/SKILL.md",
+    "deck-kit/agents/designer.md",
+    "deck-kit/agents/curator.md",
+  ])("does not repeat the stale listed-source sentence in %s", async (path) => {
+    const text = (await prose(path)).toLowerCase();
+    for (const verb of ["remains", "is"]) {
+      for (const form of ["refuse", "refuses", "refused", "refusing", "refusal"]) {
+        expect(text).not.toContain(`another listed due source ${verb} ${form}`);
+      }
+    }
+  });
   it("teaches registration, fresh late selection, explicit start settlement and post-success acknowledgement", async () => {
     const model = await prose("deck-kit/skills/the-model/SKILL.md");
     const build = await prose("deck-kit/skills/build-a-key/SKILL.md");
@@ -304,5 +363,11 @@ describe("kept obligations", () => {
     expect(model).toMatch(/acknowledgement in the dispatched body after all required external steps succeed/i);
     expect(model).toContain("endFocusAfterUndo"); expect(model).not.toMatch(/due.{0,80}bodies.{0,100}cannot write/i);
     expect(build).toContain("workRun(startFocus)"); expect(build).toMatch(/restart.{0,180}late/i);
+  });
+  it("links the curator to the model's completion rules", async () => {
+    const curator = await prose("deck-kit/agents/curator.md");
+    const section = curator.split("## Kept obligations")[1]?.split("## ")[0];
+    expect(section).toBeDefined();
+    expect(section).toContain("../skills/the-model/SKILL.md#choosing-when-to-mark-completion");
   });
 });

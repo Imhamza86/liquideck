@@ -437,7 +437,8 @@ export interface DueWork {
    * Purely select effects using the current deck beat, including the endpoint
    * of a clock jump. May be called repeatedly while waiting; no selected set
    * is retained until its first admission. Returns effects without executing
-   * them; `this` is the `DueWork` object returned by `due`.
+   * them. This plans the obligation described by {@link KeptSourceSpec.due}.
+   * `this` is the `DueWork` object returned by `due`.
    * Once begun, parts run once, in order. Exclusive actions in that set
    * supersede their earlier siblings as ordinary actions do. A press may
    * supersede due work; due work waits for external exclusive executions.
