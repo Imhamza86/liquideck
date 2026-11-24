@@ -1097,16 +1097,23 @@ interface DuePiece {
    */
   begunAt: number | undefined;
   /**
-   * The clock when its runs last settled: no body open and no continuation
-   * left to admit. Reachedness of the next moment its settlement derives is
-   * judged at this instant. A save still in flight holds the piece's scope,
-   * and another operation still touching the source holds its comparison.
-   * Either can delay that judgement but never moves the instant it is made
-   * against, so neither storage nor unrelated latency decides whether a
-   * moment elapsed while the piece was open. Cleared whenever it dispatches
-   * more work.
+   * Where the piece's own work had reached when its runs last settled, with
+   * no body of it open: the clock at that settlement less `waited`. Once no
+   * continuation is left to admit, reachedness of the next moment its
+   * settlement derives is judged at this instant. A save still in flight
+   * holds the piece's scope, and another operation still touching the source
+   * holds its comparison and any continuation's admission. Each can delay
+   * the judgement but none moves the instant it is made against, so neither
+   * storage nor unrelated latency decides whether a moment elapsed while the
+   * piece was open. Cleared whenever it dispatches more work.
    */
   settledAt: number | undefined;
+  /**
+   * How long, since it began, the piece has had no body open while a
+   * continuation of it waited for admission. Such a wait is behind other
+   * work, not the piece's own, so it is not counted as open time.
+   */
+  waited: number;
   /**
    * Admitted late for a moment that elapsed while its predecessor was open.
    * Such a piece carries no further late moment, so late admission happens
@@ -2834,7 +2841,7 @@ class Running {
 
   /** A never-begun piece for one moment; only settlement can make one catching up. */
   private duePiece(entry: DueEntry, at: number, catchingUp = false): DuePiece {
-    return { entry, at, begun: false, begunAt: undefined, settledAt: undefined, catchingUp, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+    return { entry, at, begun: false, begunAt: undefined, settledAt: undefined, waited: 0, catchingUp, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
   }
 
   /**
@@ -2851,14 +2858,16 @@ class Running {
   }
 
   /**
-   * Record when a begun piece's runs have settled, once: none of its runs is
-   * open and no continuation of it waits for admission. Its own saves may
-   * still be in flight; they hold its scope, not this instant.
+   * Record where a begun piece's own work had reached when its runs settled,
+   * once: none of its runs is open. A continuation may still wait for
+   * admission; if it is admitted, the time it waited is added to `waited`.
+   * Its own saves may still be in flight; they hold its scope, not this
+   * instant.
    */
   private noteRunsSettled(piece: DuePiece): void {
-    if (!piece.begun || piece.settledAt !== undefined || piece.parts.length > 0) return;
+    if (!piece.begun || piece.settledAt !== undefined) return;
     if ([...this.held].some(run => run.operation.due === piece && run.status === "open")) return;
-    piece.settledAt = this.clock;
+    piece.settledAt = this.clock - piece.waited;
   }
 
   /** An unfinished external writer of a source holds that source's comparison and any admission that touches it. */
@@ -3048,6 +3057,9 @@ class Running {
   private dispatchDue(piece: DuePiece, admitted: readonly AdmittedEffect[]): void {
     piece.entry.attempted.add(piece.at);
     if (!piece.begun) piece.begunAt = this.clock;
+    // A continuation admitted after the piece's runs settled waited behind
+    // other work for the time since then; its own run time counts from here.
+    else if (piece.settledAt !== undefined) piece.waited = this.clock - piece.settledAt;
     piece.begun = true;
     piece.settledAt = undefined;
     // A follow-on admitted after everything before it settled starts a further
@@ -3117,7 +3129,11 @@ class Running {
         // A piece has ended once nothing it admitted can change data any
         // more. A cancelled piece ends when its bodies are aborted, not when
         // they report back, so its settlement never depends on that latency.
-        const finished = piece?.begun === true && piece.parts.length === 0 && (piece.operation === undefined || !this.unfinished(piece.operation));
+        // An ended piece has no run open, so the line above has recorded
+        // where its own work reached; that instant is part of what ending
+        // means here, not a separate condition.
+        const settledAt = piece?.begun === true && piece.parts.length === 0 && (piece.operation === undefined || !this.unfinished(piece.operation)) ? piece.settledAt : undefined;
+        const finished = settledAt !== undefined;
         if (piece?.begun !== true || entry.dirtyExternal || finished) {
           // A piece may already have consumed its own marker. Compare an
           // external change with its actual starting moment, not that piece's
@@ -3142,9 +3158,9 @@ class Running {
           // ended. One that another operation put in place is judged by the
           // external comparison.
           let catchingUp = false;
-          if (finished && next !== undefined && !(entry.dirtyExternal && moved)) {
+          if (piece !== undefined && settledAt !== undefined && next !== undefined && !(entry.dirtyExternal && moved)) {
             if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
-            else if (next.at <= (piece.settledAt ?? this.clock)) {
+            else if (next.at <= settledAt) {
               const skip = next.at <= (piece.begunAt ?? piece.at) ? "it was already due when the work before it began"
                 : piece.catchingUp ? "it elapsed while the work before it was catching up" : undefined;
               if (skip === undefined) catchingUp = true;

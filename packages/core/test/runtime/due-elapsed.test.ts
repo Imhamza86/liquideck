@@ -517,6 +517,30 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     expect(logs.some(line => line.includes("was not performed"))).toBe(false); running.stop();
   });
 
+  // A continuation that waits for admission behind another operation is not
+  // the piece's own work. Its piece is open only while its own runs are, so
+  // the wait never makes a later moment elapse while the piece was open.
+  it.each(["none", "open across A's settlement"] as const)("a continuation held behind an unrelated edit does not make the next moment catching up (edit %s)", async edit => {
+    const r = reminders({ a: s(1), b: s(2), c: s(3) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1));
+    if (edit !== "none") { running.advanceTo(s(1.2)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 })); }
+    running.advanceTo(s(1.5)); runOf(recording, "remind", "a").work(r.press()); await deliver();
+    if (edit !== "none") {
+      expect(logs).toContain(`reminders: what was due at ${iso(s(1))}: press is waiting: an external change of reminders has not settled`);
+      running.advanceTo(s(2.5)); runOf(recording, "edit").work(); await deliver();
+    }
+    // The continuation runs for 0.1 s from its admission either way, so the piece's own work ends 0.1 s after A's body.
+    const admittedAt = edit === "none" ? 1.5 : 2.5;
+    running.advanceTo(s(admittedAt + 0.1)); runOf(recording, "press").work(); await deliver();
+    running.advanceTo(s(Math.max(2, admittedAt + 0.1))); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    running.advanceTo(s(3.5)); runOf(recording, "remind", "b").work(); await deliver();
+    // B was future when A's own work ended at +1.6 s, so B is ordinary, and C, elapsing behind B, runs late once.
+    expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(3), s(3.5)));
+    expect(logs.some(line => line.includes("was not performed"))).toBe(false);
+    running.advanceTo(s(5)); running.stop();
+  });
+
   // A piece's own save holds its scope until it settles, but a save in flight
   // is not an open run: storage latency never decides whether a moment elapsed
   // while the piece was open.
