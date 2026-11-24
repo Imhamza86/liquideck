@@ -305,6 +305,17 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 });
 
 describe("kept obligations", () => {
+  it("does not teach that due bodies lack write authority", async () => {
+    for (const path of [
+      "deck-kit/skills/the-model/SKILL.md",
+      "deck-kit/skills/build-a-key/SKILL.md",
+      "deck-kit/agents/curator.md",
+      "deck-kit/agents/designer.md",
+    ]) {
+      const text = await prose(path);
+      expect(text).not.toMatch(/due.{0,80}(?:bodies|runs|actions).{0,100}(?:cannot|can not|may not|must not|never|are unable to|are not allowed to|do not)\s+(?:\w+\s+){0,3}write/i);
+    }
+  });
   it("checks a named section including its subsections, but not the next peer section", () => {
     const markdown = "## Before\nOutside.\n## Owed work\nFirst.\n```md\n## A code heading\n```\n### Detail\nSecond.\n## After\nOutside again.";
     expect(markdownSection(markdown, "## Owed work")).toContain("Second.");
@@ -350,7 +361,7 @@ describe("kept obligations", () => {
     const build = await prose("deck-kit/skills/build-a-key/SKILL.md");
     expect(model).toContain("dueSources"); expect(model).toMatch(/perform\(now\).{0,300}pure/i);
     expect(model).toMatch(/acknowledgement in the dispatched body after all required external steps succeed/i);
-    expect(model).toContain("endFocusAfterUndo");
+    expect(model).toContain("endFocusAfterUndo"); expect(model).not.toMatch(/due.{0,80}bodies.{0,100}cannot write/i);
     expect(build).toContain("workRun(startFocus)"); expect(build).toMatch(/restart.{0,180}late/i);
   });
   it("links the curator to the model's completion rules", async () => {
