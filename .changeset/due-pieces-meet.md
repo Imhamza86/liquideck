@@ -27,8 +27,8 @@ behind a catching-up piece is skipped with
 outlasts its period runs twice and then stops for the mount. A piece now
 begins at the later of its moment and the settlement of the work before it,
 not when it is finally admitted, and it is open only while its own actions
-run, so outcomes depend on data, input and the clock rather than on how long
-other work takes. Its `perform` still receives the real clock as `now`. A hold
+run, so how long other work takes can change an outcome only within the
+bound below. Its `perform` still receives the real clock as `now`. A hold
 behind other work, such as an unrelated edit, an exclusive group, a slow save
 or a follow-on waiting for admission, that ends before the held piece's
 next-but-one moment changes no outcome. For example, when an edit holds B's

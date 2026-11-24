@@ -763,7 +763,7 @@ timeline, the clock less every wait behind other work since it began.
 
 A hold is any wait between work being ready and its admission: behind another
 operation's change of the source, an exclusive group, a waiting press, a load,
-a slow save or the clock advancing before admission. The next-but-one moment is the next moment the held piece's settlement would derive if the schedule continues unchanged: for A at +1 s, B at +2 s and C at +3 s, C is the next-but-one moment when B is held behind A. A hold that ends before that moment leaves every outcome as it would be with no hold. A longer
+a slow save or the clock advancing before admission. The next-but-one moment is the next moment the held piece's settlement would derive if the schedule continues unchanged: for A at +1 s, B at +2 s and C at +3 s, C is the next-but-one moment when an unrelated edit holds B's admission. A hold that ends before that moment leaves every outcome as it would be with no hold. A longer
 hold is catch-up under the one-late-run limit: one moment that elapsed during
 the hold runs late, whether the piece's own timeline has reached it or still
 treats it as future, and a further one from the same hold is skipped with
@@ -2127,8 +2127,8 @@ reopen those contracts.
    both runs B only if `perform(now)` selects every item reached at `now`; a
    plan that selects only the earliest item loses B for that mount, with a
    log line. The late admission is not a promise for every elapsed reminder:
-   a C at 18:31:30 that elapses while catching-up B is open is skipped, so a plan that
-   sweeps every item reached at `now` is needed to perform each one. The begin-time test
+   a C at 18:31:30 is judged against B's late begin, so only a plan that
+   sweeps every item reached at `now` performs each one. The begin-time test
    applies however the piece ended. A piece that fails or is superseded after
    its own write consumed A still admits B late. C2 already sends such a piece
    through the same settled branch as a worked one. The alternative, skipping every reached moment after a

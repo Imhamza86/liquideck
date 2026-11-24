@@ -781,7 +781,7 @@ flight or a follow-on waits. A hold is the wait from when a piece or follow-on
 is ready until it is admitted, behind other work, a load or the clock. The
 next-but-one moment is the next moment the held piece's settlement would
 derive, if the schedule continues unchanged. For A at +1 s, B at +2 s and C
-at +3 s, C is the next-but-one moment when B is held behind A. A hold ending before it changes no outcome; a longer hold
+at +3 s, C is the next-but-one moment when an unrelated edit holds B's admission. A hold ending before it changes no outcome; a longer hold
 runs at most one missed moment late and skips the rest with the catching-up
 reason. Each hold is judged on its own: a moment that elapses between two
 holds runs as if neither had happened.
