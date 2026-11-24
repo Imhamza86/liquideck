@@ -1532,6 +1532,25 @@ reopen those contracts.
    it does not make a recurring timer self-healing. Teach next-from-run-now and
    pin both rows in tests. The distinct-reminder case is also unresolved: see
    the C3-owned question above before accepting this limit. C3–E wait on it.
+8. **Loss without confirmed release.** The late-confirmation warning is the
+   only announcement that an unconfirmed old writer may have overwritten kept
+   data, and it fires only when the same shell later confirms that writer's
+   release. After a restart or reinstall without that confirmation, the loss
+   is never announced: a fresh shell keeps no record of the unconfirmed writer
+   and loads what the file holds, so a due end the successor had saved can be
+   gone silently. [Kept sources](kept-sources.md#limits) records this as a
+   known limit. A late save by an unconfirmed old build can also restore a due
+   record from before an end that already ran; a fresh shell then loads it and
+   admits that end late again (question 3), so the end replays. This is read
+   from the code and not executed. Open: accept it for owed records, or keep
+   the uncertainty record across shells so a later shell can warn. No
+   recommendation yet: the kept-sources note's "accepted for now" was decided
+   for lost kept values and does not cover owed records. D and E, which prove
+   restart behaviour of owed work, wait on it. The device observation that
+   decides it is whether an old worker blocked in a rename survives a real
+   restart or reinstall and lands its rename after its release was reported
+   but before the fresh shell's sweep removes its temporary file. A rename
+   that lands after that sweep finds its file gone and fails.
 
 The [hand-over contract](#hand-over-dependencies) fixes the composition for
 C1/C2 and the D/E integration evidence. C1 adopted and implements the
