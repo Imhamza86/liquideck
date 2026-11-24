@@ -224,6 +224,23 @@ describe("standaloneWorkspaceSettings", () => {
     expect(await standaloneWorkspaceSettings(join(root, "fixtures", "a-deck"))).toBe("# Why esbuild's script is not run.\nallowBuilds:\n  esbuild: false\n  sharp: true\n");
   });
 
+  it("keeps only the allowBuilds entries for packages the project installs, directly or not, each with its own comment", async () => {
+    const root = await scratch();
+    const project = join(root, "fixtures", "a-deck");
+    await mkdir(join(project, "node_modules"), { recursive: true });
+    await writeFile(join(project, "package.json"), JSON.stringify({ name: "a-deck", devDependencies: { tool: "1.0.0" } }));
+    // `tool` is installed beside the project and depends on `esbuild`, installed at the root as pnpm hoists it.
+    await mkdir(join(project, "node_modules", "tool"), { recursive: true });
+    await writeFile(join(project, "node_modules", "tool", "package.json"), JSON.stringify({ name: "tool", dependencies: { esbuild: "1.0.0" }, devDependencies: { sharp: "1.0.0" } }));
+    await mkdir(join(root, "node_modules", "esbuild"), { recursive: true });
+    await writeFile(join(root, "node_modules", "esbuild", "package.json"), JSON.stringify({ name: "esbuild" }));
+    await writeFile(
+      join(root, "pnpm-workspace.yaml"),
+      ["packages:", "  - fixtures/*", "# Why esbuild's script is not run.", "allowBuilds:", "  esbuild: false", "  # Why the workspace's own tool is not run.", "  nx: false", "  sharp: true", ""].join("\n"),
+    );
+    expect(await standaloneWorkspaceSettings(project)).toBe("# Why esbuild's script is not run.\nallowBuilds:\n  esbuild: false\n");
+  });
+
   it("carries nothing when the workspace sets no install setting", async () => {
     const root = await scratch();
     await mkdir(join(root, "fixtures", "a-deck"), { recursive: true });
