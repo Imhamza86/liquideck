@@ -1513,6 +1513,12 @@ class Running {
   private operation: Operation | undefined;
   /** Due checks may synchronously trigger reaction reads, but never recursively plan. */
   private checkingDue = false;
+  /**
+   * A begun piece was cancelled during the current due check, after that
+   * check had already judged its entry. The check judges it again before it
+   * returns, so the judgement is made at the cancel's clock.
+   */
+  private dueCancelledInCheck = false;
   /** Parked due writes are deliberately absent from the ordinary input walk. */
   private readonly dueWrites: DueWrite[] = [];
   /** Applying a write may notify reactions synchronously, without re-entering this walk. */
@@ -2878,7 +2884,9 @@ class Running {
 
   /** Cancel pending authority without claiming any already-dispatched effect was undone. */
   private cancelDue(piece: DuePiece, why: string, abort = true): void {
+    let ended = false;
     if (piece.cancelled === undefined) {
+      ended = true;
       piece.cancelled = why;
       this.dueLog(piece, `was not performed: ${why}`);
       for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why);
@@ -2888,13 +2896,13 @@ class Running {
     // siblings of a piece whose group supersession already cancelled its parts.
     if (abort) for (const run of this.held) {
       if (run.operation.due !== piece || run.status !== "open") continue;
+      ended = true;
       this.supersede(run, why);
     }
-    // A cancel can end a begun piece outside any event and before its aborted
-    // bodies report back, as a cross-piece refusal does inside a body's write.
-    // Settle it from here, as an operation's end would, so its judgement is
-    // made at the cancel and not at whatever wakes the deck next.
-    if (piece.begun) queueMicrotask(() => { this.settleStep(() => { this.notify(); }); });
+    // A cancel inside a due check comes after that check judged the piece's
+    // entry, so the check judges it again before returning. Every other
+    // cancel is followed by its caller's own settlement in the same turn.
+    if (ended && piece.begun && this.checkingDue) this.dueCancelledInCheck = true;
   }
 
   /** Lifecycle boundaries withdraw reached work; future descriptions belong to the next mount. */
@@ -3052,115 +3060,131 @@ class Running {
     if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.stopped || this.dueEntries.size === 0) return;
     this.checkingDue = true;
     try {
-      // Derive all descriptions first so independent pieces dispatch by time,
-      // then registration order, rather than by the order loads were requested.
-      for (const entry of this.dueEntries.values()) {
-        const state = this.sourceStates.get(entry.source);
-        if (state?.kept?.status !== "loaded") continue;
-        const piece = entry.piece;
-        // Retirement withdraws admission, not ordinary source precedence over
-        // a dispatched body. Reconcile only its still-open piece; deriving a
-        // successor or reporting a settled recurrence belongs to an active deck.
-        if (this.retired && (piece?.begun !== true || piece.cancelled !== undefined
-          || ((piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0))) continue;
-        if (!this.externalChange(entry.source, piece)) {
-          // A piece has ended once nothing it admitted can change data any
-          // more. A cancelled piece ends when its bodies are aborted, not when
-          // they report back, so its settlement never depends on that latency.
-          const finished = piece?.begun === true && piece.parts.length === 0 && (piece.operation === undefined || !this.unfinished(piece.operation));
-          if (piece?.begun !== true || entry.dirtyExternal || finished) {
-            // A piece may already have consumed its own marker. Compare an
-            // external change with its actual starting moment, not that piece's
-            // original identity. Unknown starting data waits conservatively.
-            if (piece?.begun === true && entry.dirtyExternal && entry.externalMoment === undefined && !finished) continue;
-            const next = this.describeDue(entry, state);
-            const moved = piece !== undefined && (piece.begun && entry.dirtyExternal ? entry.externalMoment?.at !== next?.at : next?.at !== piece.at);
-            if (piece?.begun === true && !finished && !moved && piece.cancelled === undefined) {
-              entry.dirtyExternal = false;
-              entry.externalMoment = undefined;
-              continue;
-            }
-            if (moved && !finished) this.cancelDue(piece, "a complete external change moved or removed its moment");
-            if (this.retired) {
-              entry.dirtyExternal = false;
-              entry.externalMoment = undefined;
-              continue;
-            }
-            if (finished || moved || piece?.cancelled !== undefined) entry.piece = undefined;
-            // The piece's begin time divides a reached next moment its own
-            // settlement derives, however the piece ended. One that another
-            // operation put in place is judged by the external comparison.
-            let catchingUp = false;
-            if (finished && next !== undefined && !(entry.dirtyExternal && moved)) {
-              if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
-              else if (next.at <= this.clock) {
-                const skip = next.at <= (piece.begunAt ?? piece.at) ? "it was already due when the work before it began"
-                  : piece.catchingUp ? "it elapsed while the work before it was catching up" : undefined;
-                if (skip === undefined) catchingUp = true;
-                else {
-                  entry.attempted.add(next.at);
-                  this.dueLog(this.duePiece(entry, next.at), `was not performed: ${skip}`);
-                }
-              }
-            }
-            if (next !== undefined && entry.attempted.has(next.at) && entry.description?.at !== next.at && !finished) {
-              this.dueLog(this.duePiece(entry, next.at), "was not performed: this moment was already attempted in this mount");
-            }
-            entry.description = next;
+      do {
+        this.dueCancelledInCheck = false;
+        this.checkDueWorkOnce();
+      } while (this.mustCheckDueAgain());
+    } finally {
+      this.checkingDue = false;
+      this.dueCancelledInCheck = false;
+    }
+  }
+
+  /** Whether the running due check must judge a piece it cancelled after judging its entry. */
+  private mustCheckDueAgain(): boolean {
+    return this.dueCancelledInCheck && !this.stopped;
+  }
+
+  /** One pass of a due check: judge every entry, then admit what is ready. */
+  private checkDueWorkOnce(): void {
+    // Derive all descriptions first so independent pieces dispatch by time,
+    // then registration order, rather than by the order loads were requested.
+    for (const entry of this.dueEntries.values()) {
+      const state = this.sourceStates.get(entry.source);
+      if (state?.kept?.status !== "loaded") continue;
+      const piece = entry.piece;
+      // Retirement withdraws admission, not ordinary source precedence over
+      // a dispatched body. Reconcile only its still-open piece; deriving a
+      // successor or reporting a settled recurrence belongs to an active deck.
+      if (this.retired && (piece?.begun !== true || piece.cancelled !== undefined
+        || ((piece.operation?.pending ?? 0) === 0 && piece.parts.length === 0))) continue;
+      if (!this.externalChange(entry.source, piece)) {
+        // A piece has ended once nothing it admitted can change data any
+        // more. A cancelled piece ends when its bodies are aborted, not when
+        // they report back, so its settlement never depends on that latency.
+        const finished = piece?.begun === true && piece.parts.length === 0 && (piece.operation === undefined || !this.unfinished(piece.operation));
+        if (piece?.begun !== true || entry.dirtyExternal || finished) {
+          // A piece may already have consumed its own marker. Compare an
+          // external change with its actual starting moment, not that piece's
+          // original identity. Unknown starting data waits conservatively.
+          if (piece?.begun === true && entry.dirtyExternal && entry.externalMoment === undefined && !finished) continue;
+          const next = this.describeDue(entry, state);
+          const moved = piece !== undefined && (piece.begun && entry.dirtyExternal ? entry.externalMoment?.at !== next?.at : next?.at !== piece.at);
+          if (piece?.begun === true && !finished && !moved && piece.cancelled === undefined) {
             entry.dirtyExternal = false;
             entry.externalMoment = undefined;
-            if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, catchingUp);
-          }
-        }
-      }
-      // Reconcile the final ordinary value before a released own write can
-      // consume its marker. Otherwise that acknowledgement could be mistaken
-      // for the ordinary operation's final change.
-      this.checkDueWrites();
-      if (this.retired) return;
-      const entries = [...this.dueEntries.values()].sort((one, other) => (one.piece?.at ?? Infinity) - (other.piece?.at ?? Infinity));
-      for (const entry of entries) {
-        const piece = entry.piece;
-        if (piece === undefined || piece.cancelled !== undefined || piece.at > this.clock) continue;
-        if (!piece.begun) {
-          if (this.externalChange(entry.source, piece)) { this.waitDue(piece, `an external change of ${entry.source.name} has not settled`); continue; }
-          let effects: readonly Do[];
-          try { effects = effectsOf(entry.description?.work.perform(this.now())); }
-          catch (error) {
-            entry.attempted.add(piece.at);
-            this.cancelDue(piece, `perform failed: ${error instanceof Error ? error.message : String(error)}`, false);
             continue;
           }
-          const admitted = this.planDue(piece, effects);
-          if (admitted === undefined) continue;
-          if (admitted.length === 0) {
-            entry.attempted.add(piece.at);
-            this.dueLog(piece, "selected no effects; not repeated in this mount");
-            entry.piece = undefined;
-          } else { this.dispatchDue(piece, admitted); this.readReactions(); }
-        }
-        while (piece.parts.length > 0) {
-          const part = piece.parts[0];
-          if (part === undefined) break;
-          const admitted = this.planDue(piece, part.effects, part);
-          if (admitted === undefined) break;
-          piece.parts.shift();
-          this.dispatchDue(piece, admitted);
-          this.readReactions();
+          if (moved && !finished) this.cancelDue(piece, "a complete external change moved or removed its moment");
+          if (this.retired) {
+            entry.dirtyExternal = false;
+            entry.externalMoment = undefined;
+            continue;
+          }
+          if (finished || moved || piece?.cancelled !== undefined) entry.piece = undefined;
+          // The piece's begin time divides a reached next moment its own
+          // settlement derives, however the piece ended. One that another
+          // operation put in place is judged by the external comparison.
+          let catchingUp = false;
+          if (finished && next !== undefined && !(entry.dirtyExternal && moved)) {
+            if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
+            else if (next.at <= this.clock) {
+              const skip = next.at <= (piece.begunAt ?? piece.at) ? "it was already due when the work before it began"
+                : piece.catchingUp ? "it elapsed while the work before it was catching up" : undefined;
+              if (skip === undefined) catchingUp = true;
+              else {
+                entry.attempted.add(next.at);
+                this.dueLog(this.duePiece(entry, next.at), `was not performed: ${skip}`);
+              }
+            }
+          }
+          if (next !== undefined && entry.attempted.has(next.at) && entry.description?.at !== next.at && !finished) {
+            this.dueLog(this.duePiece(entry, next.at), "was not performed: this moment was already attempted in this mount");
+          }
+          entry.description = next;
+          entry.dirtyExternal = false;
+          entry.externalMoment = undefined;
+          if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, catchingUp);
         }
       }
-      // First-check completion is independent of whether a body remains open
-      // or a plan waits. Reactions observe immediate replay before rebasing.
-      this.readReactions();
-      for (const entry of this.dueEntries.values()) {
-        const state = this.sourceStates.get(entry.source);
-        if (state?.kept?.status !== "loaded" || entry.checked) continue;
-        entry.checked = true;
-        state.kept.recovering = false;
-        for (const reaction of this.reactions) if (reaction.inherited?.kept.some(dependency => dependency.name === entry.source.name) === true) reaction.tracked = undefined;
+    }
+    // Reconcile the final ordinary value before a released own write can
+    // consume its marker. Otherwise that acknowledgement could be mistaken
+    // for the ordinary operation's final change.
+    this.checkDueWrites();
+    if (this.retired) return;
+    const entries = [...this.dueEntries.values()].sort((one, other) => (one.piece?.at ?? Infinity) - (other.piece?.at ?? Infinity));
+    for (const entry of entries) {
+      const piece = entry.piece;
+      if (piece === undefined || piece.cancelled !== undefined || piece.at > this.clock) continue;
+      if (!piece.begun) {
+        if (this.externalChange(entry.source, piece)) { this.waitDue(piece, `an external change of ${entry.source.name} has not settled`); continue; }
+        let effects: readonly Do[];
+        try { effects = effectsOf(entry.description?.work.perform(this.now())); }
+        catch (error) {
+          entry.attempted.add(piece.at);
+          this.cancelDue(piece, `perform failed: ${error instanceof Error ? error.message : String(error)}`, false);
+          continue;
+        }
+        const admitted = this.planDue(piece, effects);
+        if (admitted === undefined) continue;
+        if (admitted.length === 0) {
+          entry.attempted.add(piece.at);
+          this.dueLog(piece, "selected no effects; not repeated in this mount");
+          entry.piece = undefined;
+        } else { this.dispatchDue(piece, admitted); this.readReactions(); }
       }
-      this.readReactions();
-    } finally { this.checkingDue = false; }
+      while (piece.parts.length > 0) {
+        const part = piece.parts[0];
+        if (part === undefined) break;
+        const admitted = this.planDue(piece, part.effects, part);
+        if (admitted === undefined) break;
+        piece.parts.shift();
+        this.dispatchDue(piece, admitted);
+        this.readReactions();
+      }
+    }
+    // First-check completion is independent of whether a body remains open
+    // or a plan waits. Reactions observe immediate replay before rebasing.
+    this.readReactions();
+    for (const entry of this.dueEntries.values()) {
+      const state = this.sourceStates.get(entry.source);
+      if (state?.kept?.status !== "loaded" || entry.checked) continue;
+      entry.checked = true;
+      state.kept.recovering = false;
+      for (const reaction of this.reactions) if (reaction.inherited?.kept.some(dependency => dependency.name === entry.source.name) === true) reaction.tracked = undefined;
+    }
+    this.readReactions();
   }
 
   // ------------------------------------------------------------ runs
@@ -3653,6 +3677,11 @@ class Running {
     if (other === undefined) return false;
     refuse(`what ${other.entry.source.name} had due at ${new Date(other.at).toISOString()} is changing ${source.name}`);
     this.cancelDue(piece, `the remaining work was cancelled after ${run.action}'s cross-piece conflict`);
+    // The refusal happens inside a body's write, which no event or
+    // settlement encloses. Settle the cancelled piece now, as an applied
+    // write does, so it is judged at the refusal and not at whatever moves
+    // the clock or wakes the deck next.
+    if (!this.stopped) this.notify();
     return true;
   }
 

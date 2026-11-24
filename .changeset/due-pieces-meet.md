@@ -26,8 +26,10 @@ behind a piece admitted late is skipped with
 `it elapsed while the work before it was catching up`, so a body that always
 outlasts its period runs twice and then stops for the mount. The outcome no
 longer depends on whether another operation touched the source while the piece
-was open, or on how soon a cancelled piece's aborted actions report back,
-including after a cross-piece refusal. A take-back of the piece's own change,
+was open, or on how soon a cancelled piece's aborted actions report back.
+A piece cancelled by a cross-piece refusal is judged before the refused write
+call returns, so moving the clock straight after that call changes nothing. A
+take-back of the piece's own change,
 after a failure or a supersession, counts as the piece's own progress. A
 cancelled piece whose actions were all aborted no longer delays other work on
 its sources while those aborted actions report back.

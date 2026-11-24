@@ -475,7 +475,7 @@ the unfinished scope. Open due runs can already have affected the world, but
 their new source writes park and their later parts wait. Their own changes do
 not contaminate that comparison. A cancelled run's immediate take-back lands
 in the synchronous batch that cancelled it, but it is the piece's own change
-and is not compared as part of that batch (see "As built in C3" in §9).
+and does not count as that batch's move (see "As built in C3" in §9).
 
 **Cross-source due work is external to the other piece.** If the focus end
 writes `lightsTimer`, its expected writes, later writes and take-backs belong
@@ -1875,10 +1875,13 @@ the code:
   take-back has applied and an aborted body's writes are refused, so it can
   change nothing more. Its sources no longer hold other work while the aborted
   executions report back, and its settlement is judged at the cancel too,
-  however it was cancelled. That includes a cross-piece refusal inside its own
-  body's write, where no other operation's settlement follows. The next moment
-  gets the same begin-time judgement whether an aborted body reports back
-  first, the clock moves on first, or it never reports back. Through C2 the
+  however it was cancelled. A cross-piece refusal inside its own body's write,
+  where no other operation's settlement follows, settles the piece before the
+  write call returns. A cancel made while a due check is running, such as a
+  refused continuation, is judged by that check before it returns. The next
+  moment gets the same begin-time judgement whether an aborted body reports
+  back first, the clock moves on first, even in the same turn as the refused
+  write, or it never reports back. Through C2 the
   sources waited: the "external move" case in §6, read there from code as
   admitting Z at once, waited for A's aborted body to settle when measured
   against the C2 code. C3 admits Z at once.

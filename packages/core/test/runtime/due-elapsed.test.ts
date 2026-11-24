@@ -8,7 +8,7 @@
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece", §6 "C3 cases")
  */
 import { describe, expect, it } from "vitest";
-import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
+import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, showPage, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordingWorld } from "./helpers.js";
 
 /** Deliver deferred outcomes using microtasks only; the mounted clock owns all timing. */
@@ -291,8 +291,10 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
 
   // A cross-piece refusal cancels the piece inside its body's write. Its
   // settlement is judged at that cancel, so the clock moving on before the
-  // aborted body reports back, or its never reporting, changes nothing.
-  it.each(["the aborted body reports first", "the clock moves first", "the aborted body never reports"] as const)("a piece cancelled by a cross-piece refusal is judged at the refusal (%s)", async order => {
+  // aborted body reports back, its never reporting, or the clock moving in
+  // the same turn as the refused write, before anything else runs, changes
+  // nothing.
+  it.each(["the aborted body reports first", "the clock moves first", "the aborted body never reports", "the clock moves in the same turn"] as const)("a piece cancelled by a cross-piece refusal is judged at the refusal (%s)", async order => {
     const Q = { "at?": "date", note: "integer" } as const;
     const q: KeptSource<DataOf<typeof Q>> = defineKeptSource({ name: "q", shape: Q, initial: { at: s(0.5), note: 0 }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => endQ() } });
     const { endQ } = defineActions({ endQ: action(() => undefined) });
@@ -300,9 +302,34 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     const { running, recording, logs } = mount([q, r.source], MONDAY); await deliver();
     running.advanceTo(s(0.5)); await runOf(recording, "endQ").request.context.write(q, data => ({ ...data, note: 1 }));
     running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
-    await expect(contextOf(recording, "remind", "a").write(q, data => ({ ...data, note: 2 }))).rejects.toThrow(`what q had due at ${iso(s(0.5))} is changing q`);
-    if (order === "the aborted body reports first") { runOf(recording, "remind", "a").fail("offline"); await deliver(); running.advanceTo(s(5)); }
+    const refused = contextOf(recording, "remind", "a").write(q, data => ({ ...data, note: 2 }));
+    if (order === "the clock moves in the same turn") running.advanceTo(s(5));
+    await expect(refused).rejects.toThrow(`what q had due at ${iso(s(0.5))} is changing q`);
+    if (order === "the clock moves in the same turn") await deliver();
+    else if (order === "the aborted body reports first") { runOf(recording, "remind", "a").fail("offline"); await deliver(); running.advanceTo(s(5)); }
     else { running.advanceTo(s(5)); await deliver(); if (order === "the clock moves first") { runOf(recording, "remind", "a").fail("offline"); await deliver(); } }
+    // B was in the future when A was cancelled, so B is an ordinary piece, not a catching-up one.
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(5)));
+    running.advanceTo(s(7)); await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]); expect(logs).toContain(beganLate(s(6), s(7)));
+    expect(logs.some(line => line.includes(SKIP_CATCHING_UP))).toBe(false); running.stop();
+  });
+
+  // A continuation can be refused while the due check that plans it is
+  // running, after that check has judged the piece's entry. The check judges
+  // the cancelled piece again before it returns, at the refusal's clock, and
+  // does not leave it for whatever wakes the deck next.
+  it("a piece whose continuation is refused during a due check is judged at the refusal", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(6) }, { consume: "body" });
+    // A's save is held until B has begun, so no save's settlement wakes the deck after the refusal.
+    const recording = recordingWorld(); const held = Promise.withResolvers<undefined>(); let holding = false;
+    const world: World = { ...recording.world, keep: (source, data) => holding ? held.promise.then(() => recording.world.keep(source, data)) : recording.world.keep(source, data) };
+    const { running, logs } = mount([r.source], MONDAY, recording, world); await deliver();
+    running.advanceTo(s(1)); holding = true; const consumed = contextOf(recording, "remind", "a").write(r.source, data => without(data, "a")); await deliver();
+    runOf(recording, "remind", "a").work(showPage("nowhere")); await deliver();
+    expect(logs.some(line => line.includes("its effects were refused"))).toBe(true);
+    running.advanceTo(s(5)); holding = false; held.resolve(undefined); await consumed;
     // B was in the future when A was cancelled, so B is an ordinary piece, not a catching-up one.
     expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(5)));
     running.advanceTo(s(7)); await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
