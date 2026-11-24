@@ -1083,6 +1083,18 @@ interface DuePiece {
   readonly entry: DueEntry;
   readonly at: number;
   begun: boolean;
+  /**
+   * The clock at its first admission. A next moment its settlement derives
+   * at or before this was visible to its plan; one after it elapsed while
+   * the piece was open.
+   */
+  begunAt: number | undefined;
+  /**
+   * Admitted late for a moment that elapsed while its predecessor was open.
+   * Such a piece carries no further late moment, so late admission happens
+   * at most once in a row.
+   */
+  readonly catchingUp: boolean;
   cancelled: string | undefined;
   readonly waits: Set<string>;
   readonly parts: DuePart[];
@@ -2775,9 +2787,41 @@ class Running {
     });
   }
 
-  /** Before complete-scope comparison is available, an unfinished external writer always wins. */
+  /** A never-begun piece for one moment; only settlement can make one catching up. */
+  private duePiece(entry: DueEntry, at: number, catchingUp = false): DuePiece {
+    return { entry, at, begun: false, begunAt: undefined, catchingUp, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+  }
+
+  /**
+   * Whether an accepted operation can still change the sources it touched.
+   * A cancelled due piece whose bodies were all aborted has already taken its
+   * changes back and can write nothing more, so its scope ends there even
+   * while an aborted execution has not reported back.
+   */
+  private unfinished(operation: Operation): boolean {
+    if (operation.pending === 0) return false;
+    if (operation.due?.cancelled === undefined) return true;
+    return [...this.held].some(run => run.operation === operation && run.status === "open")
+      || this.dueWrites.some(request => request.run.operation === operation);
+  }
+
+  /** An unfinished external writer of a source holds that source's comparison and any admission that touches it. */
   private externalChange(source: Source<unknown>, piece?: DuePiece): boolean {
-    return [...this.operations].some(operation => operation.pending > 0 && (piece === undefined || operation.due !== piece) && operation.sources.has(source));
+    return [...this.operations].some(operation => this.unfinished(operation) && (piece === undefined || operation.due !== piece) && operation.sources.has(source));
+  }
+
+  /**
+   * The other due piece whose unfinished operation is changing a listed due
+   * source. A due write of that source would wait on it, which the
+   * conservative conflict rule refuses instead, so no due write ever waits on
+   * another piece and no cycle of waits can form.
+   */
+  private crossPieceChange(source: Source<unknown>, own: Operation): DuePiece | undefined {
+    if (!this.dueEntries.has(source)) return undefined;
+    for (const operation of this.operations) {
+      if (operation !== own && operation.due !== undefined && this.unfinished(operation) && operation.sources.has(source)) return operation.due;
+    }
+    return undefined;
   }
 
   /** A due line names the scheduled moment, never kept values or action payloads. */
@@ -2861,12 +2905,9 @@ class Running {
         if (this.waitingPresses.some(press => press.target.group === target.group)) return "a press of its exclusive group is waiting";
         if ([...this.held].some(run => run.target.group === target.group && !run.settled && run.operation.due !== piece)) return "its exclusive group is busy";
       }
-      for (const { source } of expected) {
-        // A separate obligation must decide its own work. Until changes can
-        // carry cross-piece authority, only this owner and ordinary data may change.
-        if (source !== piece.entry.source && this.dueEntries.has(source)) throw new Error(`${source.name} is another listed due source`);
-        required.add(source);
-      }
+      // Another listed due source may change too: this piece's operation is
+      // then an external change of that source, compared once it settles.
+      for (const { source } of expected) required.add(source);
     }
     for (const source of required) {
       const state = this.sourceState(source);
@@ -2937,6 +2978,7 @@ class Running {
   /** Only selected, fully ready effects can permanently claim action names. */
   private dispatchDue(piece: DuePiece, admitted: readonly AdmittedEffect[]): void {
     piece.entry.attempted.add(piece.at);
+    if (!piece.begun) piece.begunAt = this.clock;
     piece.begun = true;
     const operation = piece.operation ?? { sources: new Set(), pending: 0, due: piece };
     piece.operation = operation;
@@ -3002,20 +3044,29 @@ class Running {
               continue;
             }
             if (finished || moved || piece?.cancelled !== undefined) entry.piece = undefined;
-            if (finished && !entry.dirtyExternal && next !== undefined) {
+            // The piece's begin time divides a reached next moment its own
+            // settlement derives, however the piece ended. One that another
+            // operation put in place is judged by the external comparison.
+            let catchingUp = false;
+            if (finished && next !== undefined && !(entry.dirtyExternal && moved)) {
               if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
-              else if (next.at !== piece.at && next.at <= this.clock) {
-                entry.attempted.add(next.at);
-                this.dueLog({ ...piece, at: next.at }, "was not performed: the next recurring moment is not in the future");
+              else if (next.at <= this.clock) {
+                const skip = next.at <= (piece.begunAt ?? piece.at) ? "it was already due when the work before it began"
+                  : piece.catchingUp ? "it elapsed while the work before it was catching up" : undefined;
+                if (skip === undefined) catchingUp = true;
+                else {
+                  entry.attempted.add(next.at);
+                  this.dueLog(this.duePiece(entry, next.at), `was not performed: ${skip}`);
+                }
               }
             }
             if (next !== undefined && entry.attempted.has(next.at) && entry.description?.at !== next.at && !finished) {
-              this.dueLog({ entry, at: next.at, begun: false, cancelled: undefined, waits: new Set(), parts: [], operation: undefined }, "was not performed: this moment was already attempted in this mount");
+              this.dueLog(this.duePiece(entry, next.at), "was not performed: this moment was already attempted in this mount");
             }
             entry.description = next;
             entry.dirtyExternal = false;
             entry.externalMoment = undefined;
-            if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = { entry, at: next.at, begun: false, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+            if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, catchingUp);
           }
         }
       }
@@ -3545,8 +3596,21 @@ class Running {
     if (run.target.group.exclusive && this.waitingPresses.some(press => press.target.group === run.target.group)) return "a press of its exclusive group is waiting";
     if (this.waitingPresses.some(press => press.kept.includes(state))) return `an ordinary press changing ${state.source.name} is waiting`;
     if (this.heldWrites.some(held => held.state === state)) return `an ordinary write of ${state.source.name} is waiting`;
-    if ([...this.operations].some(operation => operation.due === undefined && operation.pending > 0 && operation.sources.has(state.source))) return `an external change of ${state.source.name} has not settled`;
+    if ([...this.operations].some(operation => operation.due === undefined && this.unfinished(operation) && operation.sources.has(state.source))) return `an external change of ${state.source.name} has not settled`;
     return undefined;
+  }
+
+  /**
+   * Refuse a due write of a listed due source that another piece's unfinished
+   * operation is changing, and cancel the writer's piece. Whether the two
+   * operations could actually form a cycle is deliberately not worked out.
+   */
+  private refuseCrossPiece(source: Source<unknown>, run: Run, piece: DuePiece, refuse: (why: string) => void): boolean {
+    const other = this.crossPieceChange(source, run.operation);
+    if (other === undefined) return false;
+    refuse(`what ${other.entry.source.name} had due at ${new Date(other.at).toISOString()} is changing ${source.name}`);
+    this.cancelDue(piece, `the remaining work was cancelled after ${run.action}'s cross-piece conflict`);
+    return true;
   }
 
   /** Ready requests are ordered among themselves only; waiting requests never hold ordinary input. */
@@ -3563,6 +3627,7 @@ class Running {
           request.refuse(request.piece.cancelled ?? "its run has ended");
           continue;
         }
+        if (this.refuseCrossPiece(request.state.source, request.run, request.piece, why => { request.refuse(why); })) continue;
         const why = this.dueWriteWait(request);
         if (why === undefined) request.apply();
         else if (this.retired) request.refuse("it would wait after this build detached");
@@ -3611,7 +3676,6 @@ class Running {
     }
     let state: SourceState;
     try {
-      if (source !== piece.entry.source && this.dueEntries.has(source)) throw new Error(`${source.name} is another listed due source`);
       // Grace may use already-loaded data, but cannot discover a source or
       // retry its failed load merely to reject a write that would wait.
       if (this.retired && this.sourceStates.get(source)?.kept?.status !== "loaded") {
@@ -3625,6 +3689,7 @@ class Running {
       refuse(error instanceof Error ? error : String(error));
       return promise;
     }
+    if (this.refuseCrossPiece(source, run, piece, refuse)) return promise;
     const request: DueWrite = { run, piece, state, calledAt: this.nextInOrder(), waits: new Set(), refuse, apply: () => {
       remove();
       if (state.kept?.status !== "loaded") { refuse(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`); return; }
