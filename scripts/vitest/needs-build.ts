@@ -21,18 +21,15 @@ function newestMtime(path: string): number {
 }
 
 /**
- * Whether the build output of the package in `dir` is missing or older than
- * its inputs: `src/`, `package.json`, `tsconfig.build.json` and every
- * `api-extractor*.json`.
+ * The paths the build of the package in `dir` reads, as files or directories:
+ * `src/`, `package.json`, `tsconfig.build.json`, every `api-extractor*.json`
+ * and `sharedInputs`.
  *
  * @param dir - A package's directory.
  * @param sharedInputs - Files outside the package that every package's build reads, such as the base `tsconfig`.
  */
-export function isPackageStale(dir: string, sharedInputs: readonly string[] = []): boolean {
-  const marker = join(dir, OUTPUT_MARKER);
-  if (!existsSync(marker)) return true;
-  const builtAt = statSync(marker).mtimeMs;
-  const inputs = [
+export function packageInputs(dir: string, sharedInputs: readonly string[] = []): string[] {
+  return [
     join(dir, "src"),
     join(dir, "package.json"),
     join(dir, "tsconfig.build.json"),
@@ -41,7 +38,20 @@ export function isPackageStale(dir: string, sharedInputs: readonly string[] = []
       .filter((name) => name.startsWith("api-extractor") && name.endsWith(".json"))
       .map((name) => join(dir, name)),
   ];
-  return inputs.some((input) => newestMtime(input) > builtAt);
+}
+
+/**
+ * Whether the build output of the package in `dir` is missing or older than
+ * its inputs (see `packageInputs`).
+ *
+ * @param dir - A package's directory.
+ * @param sharedInputs - Files outside the package that every package's build reads, such as the base `tsconfig`.
+ */
+export function isPackageStale(dir: string, sharedInputs: readonly string[] = []): boolean {
+  const marker = join(dir, OUTPUT_MARKER);
+  if (!existsSync(marker)) return true;
+  const builtAt = statSync(marker).mtimeMs;
+  return packageInputs(dir, sharedInputs).some((input) => newestMtime(input) > builtAt);
 }
 
 /**

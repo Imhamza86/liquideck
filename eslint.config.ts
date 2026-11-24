@@ -29,6 +29,8 @@
  * pack test writes beside them while it runs.
  * `scratch/` holds a contributor's throwaway files. Git ignores it, so lint
  * skips it too: `pnpm run check` covers only what the repository tracks.
+ * `.nx/` is Nx's workspace data (see `nx.json`), and its task cache of build
+ * output copies when one is configured there; git ignores it like `scratch/`.
  */
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
@@ -36,7 +38,7 @@ import tsdoc from "eslint-plugin-tsdoc";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/", "packages/plugin/test/dirname-deck/.probe-*/", "scratch/"]),
+  globalIgnores(["**/dist/", "**/types/", "**/temp/", "docs/api/", "experiments/", "scenarios/*/change/", "scenarios/*/results/code/", "deck-kit/examples/", "deck-kit/skills/start-a-project/starter/", "scripts/deck-kit/examples/", "packages/plugin/test/dirname-deck/vendor*/", "packages/plugin/test/dirname-deck/.probe-*/", "scratch/", ".nx/"]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

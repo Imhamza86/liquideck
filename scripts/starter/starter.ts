@@ -25,7 +25,7 @@
  *
  * So the eval measures the start a user gets.
  */
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
 
 import { IGNORED_DIRS } from "../fixtures/workdir.ts";
@@ -149,11 +149,93 @@ function topLevelBlock(text: string, key: string): string[] | undefined {
   return lines.slice(first, end);
 }
 
+/** The manifest fields whose packages install with a project. */
+const INSTALLED_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
+
+/**
+ * The names of every package installed with the project in `projectDir`:
+ * its dependencies of every kind, and theirs (not their development ones),
+ * found as Node finds them from the directory that holds each.
+ *
+ * @returns The names, or `undefined` when the project has no `package.json`.
+ */
+async function installedPackages(projectDir: string): Promise<Set<string> | undefined> {
+  const readManifest = async (dir: string): Promise<Record<string, unknown> | undefined> => {
+    const text = await readFile(join(dir, "package.json"), "utf8").catch(() => undefined);
+    return text === undefined ? undefined : (JSON.parse(text) as Record<string, unknown>);
+  };
+  const root = await readManifest(projectDir);
+  if (root === undefined) {
+    return undefined;
+  }
+  const names = new Set<string>();
+  const visited = new Set<string>();
+  const dependencyNames = (manifest: Record<string, unknown>, fields: readonly string[]): string[] =>
+    fields.flatMap((field) => {
+      const ranges = manifest[field];
+      return isRecord(ranges) ? Object.keys(ranges) : [];
+    });
+  /** The directory a dependency named `name` resolves to from `from`, or `undefined` when it is not installed. */
+  const locate = async (name: string, from: string): Promise<string | undefined> => {
+    for (let dir = from; ; dir = dirname(dir)) {
+      const found = await realpath(join(dir, "node_modules", name)).catch(() => undefined);
+      if (found !== undefined) {
+        return found;
+      }
+      if (dir === parse(dir).root) {
+        return undefined;
+      }
+    }
+  };
+  const visit = async (manifest: Record<string, unknown>, dir: string, fields: readonly string[]): Promise<void> => {
+    for (const name of dependencyNames(manifest, fields)) {
+      names.add(name);
+      const found = await locate(name, dir);
+      if (found === undefined || visited.has(found)) {
+        continue;
+      }
+      visited.add(found);
+      const own = await readManifest(found);
+      if (own !== undefined) {
+        await visit(own, found, ["dependencies", "optionalDependencies"]);
+      }
+    }
+  };
+  await visit(root, projectDir, INSTALLED_FIELDS);
+  return names;
+}
+
+/**
+ * `block` (an `allowBuilds` block as {@link topLevelBlock} returns it) with
+ * only the entries for packages in `installed`, each kept with the indented
+ * comment lines just above it.
+ */
+function keepInstalled(block: readonly string[], installed: ReadonlySet<string>): string[] {
+  const start = block.findIndex((line) => !line.startsWith("#"));
+  const kept = block.slice(0, start + 1);
+  let pending: string[] = [];
+  for (const line of block.slice(start + 1)) {
+    if (/^\s+#/.test(line)) {
+      pending.push(line);
+      continue;
+    }
+    const name = /^\s+['"]?([^'":\s]+)['"]?\s*:/.exec(line)?.[1];
+    if (name === undefined || installed.has(name)) {
+      kept.push(...pending, line);
+    }
+    pending = [];
+  }
+  return kept;
+}
+
 /**
  * The `pnpm-workspace.yaml` a member of a workspace needs to install on its
  * own: the {@link INSTALL_SETTINGS} of the workspace file pnpm would find
  * for it (the nearest above it), copied as the workspace writes them, with
- * their comments.
+ * their comments. Of `allowBuilds`, only the entries for packages the member
+ * installs are kept, with the comment lines indented just above each: the
+ * workspace's own tools, such as Nx, are no concern of a standalone project.
+ * A member with no `package.json` keeps every entry.
  *
  * @param projectDir - The member's directory.
  * @returns The file's text, or `undefined` when no workspace file above it
@@ -169,7 +251,12 @@ export async function standaloneWorkspaceSettings(projectDir: string): Promise<s
       throw error;
     });
     if (text !== undefined) {
-      const blocks = INSTALL_SETTINGS.flatMap((key) => topLevelBlock(text, key) ?? []);
+      const installed = await installedPackages(projectDir);
+      const blocks = INSTALL_SETTINGS.flatMap((key) => {
+        const block = topLevelBlock(text, key) ?? [];
+        // Every install setting so far is `allowBuilds`.
+        return installed === undefined ? block : keepInstalled(block, installed);
+      });
       return blocks.length === 0 ? undefined : `${blocks.join("\n")}\n`;
     }
     if (dir === parse(dir).root) {
