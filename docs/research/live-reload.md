@@ -384,6 +384,9 @@ profileKey, at }` and describes the latest mount result. `request.json` is
   still use one response file. If the shell replaces the first push's successful
   response with the second's before the first producer reads it, the first cannot
   accept the different request id and can report no answer despite that success.
+  [Issue #450](https://github.com/mike-north/liquideck/issues/450) records this
+  lost acknowledgement. The second push also replaces `request.json`, so the
+  shell may never answer the first request at all.
   An expiring lease could let a paused or slow owner be overtaken while it still
   needs its response. Waiting for the claim under the same timeout would spend
   the caller's wait budget behind another push; a separate wait would add its
@@ -499,7 +502,10 @@ stays usable during this wait, and later pushes retain ownership of any unconfir
 Protocol 12 changes push request and response correlation from a request time to
 an opaque request id and adds the request's selection intent. An older shell
 and a newer producer, or a newer shell and an older producer, diagnose the
-protocol mismatch as a reinstall rather than sharing the changed record shape.
+protocol mismatch as a reinstall when status already advertised the other
+protocol. If no status exists when the push begins, that diagnosis is not
+available; without a matching private response, the push exits 2 even if the
+incompatible shell later writes a refusal.
 
 Protocol 11 adds `pending` and `saving` flags to correlated `openRuns` replies,
 a `receipt` to `released`, and required `receipt`, `inherited` and `confirmed`
