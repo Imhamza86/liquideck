@@ -22,9 +22,7 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-// The empty store is named by the public documentation links below.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import { MissingSecretError, noSecrets, type SecretStore } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
 import { secretStoreRecorder } from "./secret-recorder.js";
@@ -85,8 +83,8 @@ export interface World {
    * fetch and connection, and before each log line. It skips these reads only
    * for the exact {@link noSecrets} object; a copy is read like any store.
    *
-   * A line waits for its pending reads to settle or for the 1000 ms
-   * `LOG_SECRET_READ_DEADLINE_MS` timer to fire, whichever happens first;
+   * A line waits for its pending reads to settle or for 1000 ms to pass,
+   * whichever happens first;
    * stop also releases it. The timer uses
    * elapsed time rather than the deck clock, and the event loop may delay it.
    * The line is written with values read so far removed. A value never read
@@ -96,8 +94,11 @@ export interface World {
    *
    * A wrapper that rebuilds a world passes the inner world's store. If it
    * passes another store, values read by the inner world may reach the log.
-   * Core records reads performed by {@link liveWorld}; a custom world that
-   * reads the store itself does not report those reads to the mount.
+   * Only reads made by {@link liveWorld} are shared with the mount. A custom
+   * world that calls `read` itself is covered only by the mount's own reads:
+   * a value it reads that the mount has not also read, for example after a
+   * rotation or while the mount's read is pending or failed, can appear in
+   * log lines. Wrap {@link liveWorld} rather than reading the store directly.
    */
   readonly secrets: SecretStore;
   /**

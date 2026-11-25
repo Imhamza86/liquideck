@@ -8,7 +8,7 @@ Core: `World` now carries the secret store it reads, and `liveWorld` requires
 that store. Hosts without secrets can use `noSecrets` from core. This breaks
 every `World` implementation and every `liveWorld()` call without options.
 
-Stream Deck host: `HostOptions.secrets` is removed; the host uses the store
-on its world. This breaks the previous host API.
+Stream Deck host: the host protects its deck's log with the store on its world,
+so the world it is given must carry `secrets`.
 
 Simulator: deck logs remove declared secret values obtained from the store.
