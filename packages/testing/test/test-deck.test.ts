@@ -11,7 +11,7 @@
  *
  * @see ../src/index.ts
  */
-import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineSource, dial, key, page, showPage, state, stripLayer } from "@liquideck/core";
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, dial, key, page, showPage, state, stripLayer } from "@liquideck/core";
 import type { Node, Reading, Stamped } from "@liquideck/core";
 import { describe, expect, it } from "vitest";
 
@@ -109,6 +109,32 @@ function deck() {
 }
 
 describe("starting the test deck", () => {
+  it("shows the result of ten successive served reads on return", async () => {
+    const sources = Array.from({ length: 10 }, (_, i) => defineSource({ name: `chain${String(i)}`, shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) }));
+    const chain = key({ read: (view) => {
+      for (const source of sources) if (view.data(source).value === undefined) return "loading";
+      return "ready";
+    }, show: label });
+    const live = await startDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, chain)])] }), { at: AT, data: sources.map((source) => serving(source, { n: 1 })) });
+    expect(live.key(0, 0).texts).toEqual(["ready"]);
+  });
+
+  it("refuses data for a feed discovered after a served read", async () => {
+    const later = key({ read: (view) => view.data(counts).value === undefined ? "loading" : String(view.data(pings).value?.length), show: label });
+    const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, later)])] });
+    await expect(startDeck(definition, { at: AT, data: [serving(counts, { overdue: 1 }), serving(pings, [])] })).rejects.toThrow(/pings is a feed/);
+  });
+
+  it("reports the source when drawing keeps producing work", async () => {
+    let sequence = 0;
+    const endless = key({ read: (view) => {
+      const source = defineKeptSource({ name: `endless${String(sequence++)}`, shape: { n: "integer" }, initial: { n: 0 } });
+      return view.data(source).value?.n;
+    }, show: (value) => label(String(value)) });
+    const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, endless)])] });
+    await expect(startDeck(definition, { at: AT })).rejects.toThrow(/settle.*endless/i);
+  });
+
   it("starts at a local time, ISO without a zone, and refuses any other", async () => {
     const live = await startDeck(deck(), { at: AT });
     expect(live.page).toBe("first");

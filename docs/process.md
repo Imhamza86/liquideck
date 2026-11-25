@@ -507,13 +507,13 @@ he reads them, independently of this gate. Draft submission and posting success
 are not extra merge gates. Once these review and CI conditions hold, run:
 
 ```bash
-gh workflow run supervisor-sign-off --repo mike-north/liquideck -f pr=<n>
+gh workflow run supervisor-sign-off --repo mike-north/liquideck -f pr=<n> -f sha=<full-reviewed-sha>
 ```
 
-The run looks up the pull request's current head commit and sets the
-`supervisor-sign-off` status to success on it. A later push to the pull
-request creates a new head commit with no status, so the sign-off must be
-repeated after every push.
+The run checks that the supplied full lowercase SHA is still the pull request's
+head, then sets the `supervisor-sign-off` status to success on that SHA. A
+later push to the pull request creates a new head commit with no status, so the
+sign-off must be repeated after every push.
 
 To see whether a pull request is signed off:
 
