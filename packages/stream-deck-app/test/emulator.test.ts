@@ -16,9 +16,9 @@
  * @see https://docs.elgato.com/streamdeck/sdk/guides/profiles
  */
 import { IMAGES_PER_SECOND, STREAM_DECK_PLUS_XL, at, defineDeck, describeDeck, dial, key, page, type Deck } from "@liquideck/core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { INSTALLED_MS, SWITCH_DELAY_MS, emulateStreamDeckApp, profileLayout, type AppListeners } from "../src/index.js";
+import { INSTALLED_MS, SWITCH_DELAY_MS, emulateStreamDeckApp, profileLayout, type AppListeners, type EmulatedAppOptions, type ViolationKind } from "../src/index.js";
 import { INSTALL_CONNECT_MS, INSTALL_SWITCH_MS, emulateWithInternals, type EmulatedAppInternals, type EmulatedAppSettings } from "../src/emulator.js";
 import { fakeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
@@ -37,6 +37,32 @@ const onePage = (): Deck => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [pa
 
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
 const GOOD_IMAGE = `data:image/svg+xml;base64,${SVG}`;
+
+it("exposes the closed set of violation kinds to handlers", () => {
+  expectTypeOf<ViolationKind>().toEqualTypeOf<
+    "image-invisible" | "key-image-on-dial" | "slice-image-on-key" | "image-encoding" | "image-backlog" |
+    "key-outside-grid" | "dial-outside-grid" | "release-after-disappear" | "alert-invisible" | "unknown-device" | "unknown-page"
+  >();
+  expectTypeOf<NonNullable<EmulatedAppOptions["violation"]>>().parameter(1).toEqualTypeOf<ViolationKind>();
+});
+
+it("releases a long tap at its elapsed deadline with bounded timer waits", () => {
+  const { app, time, events } = installed(onePage());
+  const waits: number[] = [];
+  const schedule = time.timer.schedule;
+  vi.spyOn(time.timer, "schedule").mockImplementation((fire, ms) => {
+    waits.push(ms);
+    return schedule(fire, ms);
+  });
+  const limit = 2_147_483_647;
+  app.tap({ row: 0, column: 0 }, limit + 100);
+  expect(events).toEqual(["down key 0,0"]);
+  time.advance(limit + 99);
+  expect(events).toEqual(["down key 0,0"]);
+  time.advance(1);
+  expect(events).toEqual(["down key 0,0", "up key 0,0"]);
+  expect(waits.every((ms) => ms >= 0 && ms <= limit)).toBe(true);
+});
 
 /** How a test sets the emulation up, past the deck and the clock. */
 type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "timer">;
@@ -257,6 +283,14 @@ describe("swipes", () => {
 });
 
 describe("keys and dials", () => {
+  it.each([Infinity, NaN, -1])("rejects a hold of %s ms before pressing the key", (duration) => {
+    const { app, events } = installed();
+    expect(() => { app.tap({ row: 0, column: 0 }, duration); }).toThrow(RangeError);
+    expect(events).toEqual([]);
+    app.tap({ row: 0, column: 0 }, 0);
+    expect(events).toEqual(["down key 0,0", "up key 0,0"]);
+  });
+
   it("tap: the key goes down now and comes up after it is held", () => {
     const { app, time, events } = installed();
     app.tap({ row: 3, column: 8 }, 100);
@@ -311,9 +345,69 @@ describe("keys and dials", () => {
     app.placeOnAnotherDevice({ row: 9, column: 9 });
     expect(events).toEqual(["appear key 9,9 (no page)"]);
   });
+
+  it("removes an image when an action placed on another device disappears", async () => {
+    const { app } = installed(threePages(), { recordHistory: false });
+    const slot = app.placeOnAnotherDevice({ row: 9, column: 9 });
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
+    app.removeFromAnotherDevice(slot);
+    expect(app.imageAt(slot)).toBeUndefined();
+    expect(() => app.setKeyImage(slot, GOOD_IMAGE)).toThrow(/not a visible slot/);
+    expect(() => { app.removeFromAnotherDevice(app.slotAt({ kind: "key", row: 0, column: 0 })); }).toThrow(/another device/);
+  });
 });
 
 describe("images", () => {
+  it("keeps current images without recording history", async () => {
+    const violations: string[] = [];
+    const { app, time } = installed(threePages(), { recordHistory: false, violation: (message) => { violations.push(message); } });
+    const keySlot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    const slice = app.slotAt({ kind: "slice", dial: 1 });
+    await app.setSliceImage(slice, GOOD_IMAGE);
+    for (let frame = 0; frame < 2_000; frame += 1) {
+      time.advance(10);
+      const image = `data:image/png;base64,${Buffer.from(String(frame)).toString("base64")}`;
+      await app.setKeyImage(keySlot, image);
+      expect(app.imageCommands).toEqual([]);
+      expect(app.imageAt(keySlot)).toBe(image);
+    }
+    const latest = app.imageAt(keySlot);
+    await app.setKeyImage(keySlot, "invalid");
+    expect(app.imageAt(keySlot)).toBe(latest);
+    app.restartPlugin();
+    expect(app.imageAt(keySlot)).toBe(latest);
+    expect(app.imageAt(slice)).toBe(GOOD_IMAGE);
+    await app.alertSlot(keySlot);
+    await app.showDevicePage(app.deviceId, 1);
+    expect(app.alerts).toEqual([]);
+    expect(app.pageRequests).toEqual([]);
+    expect(app.pluginOperations).toEqual([]);
+    app.swipe("next");
+    expect(app.imageAt(keySlot)).toBeUndefined();
+    expect(app.imageAt(slice)).toBeUndefined();
+    expect(app.imageCommands).toEqual([]);
+    await app.setKeyImage(keySlot, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([]);
+    expect(violations).toHaveLength(2);
+  });
+
+  it("keeps the complete image history by default, including departed slots", async () => {
+    const { app, time } = installed();
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    time.advance(10);
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    await app.alertSlot(slot);
+    await app.showDevicePage(app.deviceId, 1);
+    app.swipe("next");
+    expect(app.imageCommands).toHaveLength(2);
+    expect(app.alerts).toEqual([{ slot }]);
+    expect(app.pageRequests).toHaveLength(1);
+    expect(app.pluginOperations).toEqual(["install"]);
+    expect(app.imageAt(slot)).toBeUndefined();
+  });
+
   it("take each image sent to a visible slot", async () => {
     const { app } = installed();
     const slot = app.slotAt({ kind: "key", row: 1, column: 2 });

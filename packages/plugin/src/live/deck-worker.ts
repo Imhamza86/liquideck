@@ -142,9 +142,10 @@ try {
     return Number(Atomics.load(clock, 1));
   };
   let folder: string | Error;
-  try { folder = keptFolder(userHome(process.env), profileName); }
+  let home: string | undefined;
+  try { home = userHome(process.env); folder = keptFolder(home, profileName); }
   catch (error) { folder = error instanceof Error ? error : new Error(String(error)); }
-  const files = keptFiles(folder);
+  const files = keptFiles(folder, home === undefined ? undefined : { home, profileName });
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
   hosted = hostDeck(app, deck, {

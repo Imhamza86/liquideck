@@ -8,10 +8,9 @@
  * This setup makes that build part of `pnpm test`, so a fresh checkout needs
  * no separate step and a test never runs against output older than its source.
  *
- * It builds with the workspace's own `build` script, the one `pnpm run check`
- * uses, and only when `needsBuild` says so. Test runs can start together
- * (`pnpm -r test`), so the build is taken under a lock and re-decided once the
- * lock is held: a run that waited finds the build already done.
+ * It builds with the workspace's own `build` script when the recorded input
+ * inventory or required outputs no longer match. Startup checks and builds
+ * share a lock with focused builds.
  *
  * A focused run (`pnpm run test:focused:<name>`, see `prebuilt.ts`) has
  * already built its packages through Nx and sets `LIQUIDECK_TEST_PREBUILT`.
@@ -20,15 +19,15 @@
  * exactly as that build left them, and fails the run when they are not.
  */
 
-import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { TestProject } from "vitest/node";
 
-import { withLock } from "./build-lock.ts";
-import { needsBuild } from "./needs-build.ts";
+import { acquireLock, releaseAfterError, withLock, type BuildLock } from "./build-lock.ts";
+import { buildInventory, needsBuild, writeBuildRecord } from "./needs-build.ts";
+import { packageDirectories } from "./package-directories.ts";
 import { assertPrebuilt, PREBUILT_ENV } from "./prebuilt.ts";
 
 /** The repository root. */
@@ -38,13 +37,63 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const PACKAGES = join(ROOT, "packages");
 
 /** Files shared by every package's build, which a package's own inputs do not cover. */
-export const SHARED_INPUTS = [join(ROOT, "tsconfig.base.json"), join(ROOT, "api-extractor.base.json")];
+export const SHARED_INPUTS = [join(ROOT, "tsconfig.base.json"), join(ROOT, "api-extractor.base.json"), join(ROOT, "pnpm-lock.yaml"), join(ROOT, "pnpm-workspace.yaml")];
 
 /** Scratch space the workspace's tools write into; the lock lives here. */
 const TEMP = join(ROOT, "temp");
 
 /** Where a focused run records the packages it built (see `prebuilt.ts`). */
 export const PREBUILT_STAMPS = join(TEMP, "prebuilt");
+
+/** The lock and completion record shared by test build entry points. */
+export const BUILD_LOCK = join(TEMP, "test-build.lock");
+export const BUILD_RECORD = join(TEMP, "test-build.complete.json");
+
+/** Invalidate the workspace record while a focused build owns the same output. */
+export async function focusedBuild<T>(lock: string, record: string, build: (holder: BuildLock) => T | Promise<T>): Promise<T> {
+  mkdirSync(dirname(lock), { recursive: true });
+  return await withLock(lock, async (holder) => {
+    rmSync(record, { force: true });
+    return await build(holder);
+  });
+}
+
+/** Keep a prepared build protected until the returned teardown is called. */
+export async function prepareTestRun(lock: string, prepare: (holder: BuildLock) => void | Promise<void>): Promise<() => void> {
+  mkdirSync(dirname(lock), { recursive: true });
+  const holder = await acquireLock(lock);
+  try {
+    await prepare(holder);
+    return () => { holder.release(); };
+  } catch (error) {
+    releaseAfterError(holder, error);
+  }
+}
+
+/** Build and publish a completion record while the caller owns the lock. */
+async function buildIfNeeded(
+  packagesDir: string, sharedInputs: readonly string[], record: string, holder: BuildLock, build: (holder: BuildLock) => void | Promise<void>,
+): Promise<void> {
+  if (!needsBuild(packagesDir, sharedInputs, record)) return;
+  rmSync(record, { force: true });
+  const before = buildInventory(packagesDir, sharedInputs);
+  for (const dir of packageDirectories(packagesDir)) {
+    rmSync(join(dir, "dist"), { recursive: true, force: true });
+  }
+  await build(holder);
+  writeBuildRecord(packagesDir, sharedInputs, record, before);
+}
+
+/**
+ * Ensure a workspace build is complete, using a caller-provided build action.
+ * The action and completion record are protected by the same lock.
+ */
+export async function ensureBuilt(
+  packagesDir: string, sharedInputs: readonly string[], lock: string, record: string, build: (holder: BuildLock) => void | Promise<void>,
+): Promise<void> {
+  mkdirSync(dirname(lock), { recursive: true });
+  await withLock(lock, async (holder) => { await buildIfNeeded(packagesDir, sharedInputs, record, holder, build); });
+}
 
 /**
  * Build the workspace if any package needs it, or, in a focused run, prove
@@ -53,30 +102,23 @@ export const PREBUILT_STAMPS = join(TEMP, "prebuilt");
  * @param project - The root project; its Vitest instance lists the projects this run selected.
  * @throws Error when the build fails, so no test runs against a partial build, or when a focused run's packages are not ready.
  */
-export default async function setup(project: TestProject): Promise<void> {
+export default async function setup(project: TestProject): Promise<() => void> {
   const prebuilt = process.env[PREBUILT_ENV];
-  if (prebuilt !== undefined) {
-    const names = prebuilt.split(",").map((name) => name.trim()).filter((name) => name !== "");
-    const selected = project.vitest.projects.map((each) => each.name);
-    try {
-      assertPrebuilt(names, selected, PACKAGES, PREBUILT_STAMPS, SHARED_INPUTS);
-    } catch (error) {
-      // Vitest 5 can fail while source-mapping an error thrown here and print
-      // only its own TypeError, so the reason is printed first.
-      console.error(`\n${(error as Error).message}\n`);
-      throw error;
+  return await prepareTestRun(BUILD_LOCK, async (holder) => {
+    if (prebuilt !== undefined) {
+      const names = prebuilt.split(",").map((name) => name.trim()).filter((name) => name !== "");
+      const selected = project.vitest.projects.map((each) => each.name);
+      try {
+        assertPrebuilt(names, selected, PACKAGES, PREBUILT_STAMPS, SHARED_INPUTS);
+      } catch (error) {
+        // Vitest may fail to source-map setup errors, so print the reason first.
+        console.error(`\n${(error as Error).message}\n`);
+        throw error;
+      }
+      return;
     }
-    return;
-  }
-  if (!needsBuild(PACKAGES, SHARED_INPUTS)) return;
-  mkdirSync(TEMP, { recursive: true });
-  await withLock(join(TEMP, "test-build.lock"), () => {
-    if (!needsBuild(PACKAGES, SHARED_INPUTS)) return;
-    const build = spawnSync("pnpm", ["run", "build"], { cwd: ROOT, encoding: "utf8" });
-    if (build.status !== 0) {
-      throw new Error(
-        `pnpm run build failed (exit ${String(build.status)}), so the tests cannot run:\n${build.stdout}\n${build.stderr}`,
-      );
-    }
+    await buildIfNeeded(PACKAGES, SHARED_INPUTS, BUILD_RECORD, holder, async (lock) => {
+      await lock.run("pnpm", ["run", "build"], { cwd: ROOT });
+    });
   });
 }

@@ -410,6 +410,20 @@ export function resultsProblems(raw: unknown, scenario: AgentScenario): string[]
       }),
       ...ratioProblem("results.prediction.accuracy", prediction["accuracy"], prediction["right"], prediction["scored"]),
     );
+    const questions = prediction["questions"];
+    if (Array.isArray(questions)) {
+      const template = questions.length === 0 && ["asked", "scored", "right", "accuracy"].every((field) => prediction[field] === null);
+      // An untouched template has no score yet; otherwise its summary is evidence from the retained verdicts.
+      if (!template && questions.every((question: unknown) => isRecord(question) && (question["right"] === null || typeof question["right"] === "boolean"))) {
+        const scored = questions.filter((question: Record<string, unknown>) => typeof question["right"] === "boolean").length;
+        const right = questions.filter((question: Record<string, unknown>) => question["right"] === true).length;
+        for (const [field, expected] of [["asked", questions.length], ["scored", scored], ["right", right]] as const) {
+          if (prediction[field] !== expected) problems.push(`results.prediction.${field} must be ${String(expected)} from the question verdicts.`);
+        }
+        const accuracy = scored === 0 ? null : right / scored;
+        if (prediction["accuracy"] !== accuracy) problems.push(`results.prediction.accuracy must be ${String(accuracy)} from the question verdicts.`);
+      }
+    }
   }
   if (scenario.grading === "whole-deck" && isRecord(delivered) && isRecord(readingTest)) {
     problems.push(
