@@ -22,8 +22,10 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 
-import { PACKAGES, PREBUILT_STAMPS, ROOT, SHARED_INPUTS } from "./ensure-built.ts";
+import { BUILD_LOCK, BUILD_RECORD, focusedBuild, PACKAGES, PREBUILT_STAMPS, ROOT, SHARED_INPUTS } from "./ensure-built.ts";
 import { gitignoredSources, inputDigests, PREBUILT_ENV, withDependencies, workspacePackages, writeStamps } from "./prebuilt.ts";
 
 /** The packages the pilot covers: their builds, and their dependencies' builds, are cached by Nx. */
@@ -38,12 +40,12 @@ function refuse(message: string): never {
   process.exit(2);
 }
 
-/** Run `pnpm <args>` at the root with `env` added, and exit with its status if it fails. */
+/** Run `pnpm <args>` at the root with `env` added, throwing if it fails. */
 function run(args: readonly string[], env: Record<string, string> = {}): void {
   const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== PREBUILT_ENV));
   const result = spawnSync("pnpm", args, { cwd: ROOT, stdio: "inherit", env: { ...base, ...env } });
   if (result.error !== undefined) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0) throw new Error(`pnpm ${args.join(" ")} failed (exit ${String(result.status)}).`);
 }
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
@@ -68,10 +70,16 @@ if (hidden.length > 0) {
       "Rename or remove them, or use pnpm run check.",
   );
 }
-const before = inputDigests(closure, SHARED_INPUTS);
-run(["exec", "nx", "run-many", "--targets=build", `--projects=${selected.join(",")}`, "--output-style=static"]);
 try {
-  writeStamps(PREBUILT_STAMPS, closure, SHARED_INPUTS, before);
+  await focusedBuild(BUILD_LOCK, BUILD_RECORD, async (holder) => {
+    const before = inputDigests(closure, SHARED_INPUTS);
+    // Clear each selected package's output first, so no obsolete file can survive
+    // whether or not a target's own command clears it.
+    for (const pkg of closure) rmSync(join(pkg.dir, "dist"), { recursive: true, force: true });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== PREBUILT_ENV));
+    await holder.run("pnpm", ["exec", "nx", "run-many", "--targets=build", `--projects=${selected.join(",")}`, "--output-style=static"], { cwd: ROOT, env });
+    writeStamps(PREBUILT_STAMPS, closure, SHARED_INPUTS, before);
+  });
 } catch (error) {
   console.error((error as Error).message);
   process.exit(1);

@@ -4,10 +4,9 @@
  *
  * `pnpm run test:focused:<name>` (`scripts/vitest/focused.ts`) builds the
  * selected packages and their workspace dependencies through Nx, which may
- * restore them from its local cache. A restored file keeps the modification
- * time it had when it was first built, and packages outside the selection
- * stay unbuilt, so the modification-time rule in `needs-build.ts` would call
- * the workspace stale and rebuild all of it. Instead, the entry point digests
+ * restore them from its local cache. Packages outside the selection stay
+ * unbuilt, so the startup check in `needs-build.ts`, which covers the whole
+ * workspace, would call it stale and rebuild all of it. Instead, the entry point digests
  * each package's build inputs before Nx runs and again once it has
  * succeeded; if they differ, a file changed during the build and the run
  * stops. Otherwise it records that pre-build digest with a digest of the
@@ -22,11 +21,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { packageInputs } from "./needs-build.ts";
+import { digest, packageInputs } from "./needs-build.ts";
+import { packageDirectories } from "./package-directories.ts";
 
 /** The variable naming the packages a focused run has proven built, comma-separated. */
 export const PREBUILT_ENV = "LIQUIDECK_TEST_PREBUILT";
@@ -51,11 +50,8 @@ interface Stamp {
 /** The packages under `packagesDir`, by name. */
 export function workspacePackages(packagesDir: string): Map<string, WorkspacePackage> {
   const found = new Map<string, WorkspacePackage>();
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(packagesDir, entry.name);
+  for (const dir of packageDirectories(packagesDir)) {
     const manifestPath = join(dir, "package.json");
-    if (!existsSync(manifestPath)) continue;
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       name: string;
       dependencies?: Record<string, string>;
@@ -89,24 +85,6 @@ export function withDependencies(names: readonly string[], packages: ReadonlyMap
   };
   names.forEach(visit);
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Every file under `path` (itself, when it is a file), sorted. */
-function filesUnder(path: string): string[] {
-  if (!existsSync(path)) return [];
-  if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path)
-    .sort()
-    .flatMap((name) => filesUnder(join(path, name)));
-}
-
-/** A digest of the names, relative to `base`, and contents of every file under `paths`. */
-function digest(base: string, paths: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const file of paths.flatMap(filesUnder)) {
-    hash.update(relative(base, file)).update("\0").update(readFileSync(file)).update("\0");
-  }
-  return hash.digest("hex");
 }
 
 /** A digest of the build inputs of `pkg` as they are now. */

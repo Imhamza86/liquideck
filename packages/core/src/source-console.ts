@@ -1,5 +1,5 @@
 /** Console output for a source used on its own, outside a mounted runtime. */
-import type { SourceLogEntry } from "./source-client.js";
+import type { SourceLogEntry } from "./types.js";
 
 /** Standalone sources report data at debug level and failures with their causes. */
 export function logSourceToConsole(entry: SourceLogEntry): void {

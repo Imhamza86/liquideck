@@ -22,7 +22,8 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { defineKeptSource } from "../src/source.js";
 import { schemaViolations } from "../src/schema.js";
 import type { DataOf } from "../src/shape.js";
-import { createSource, compileSource, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
+import { createSource, compileSource, type SourceDefinition } from "../src/source-client.js";
+import type { SourceLogEntry } from "../src/types.js";
 
 /** The moment the tests' tasks are due: fixed, never the clock's. */
 const DUE = new Date("2026-11-02T17:00:00.000Z");

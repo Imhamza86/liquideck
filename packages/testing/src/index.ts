@@ -571,8 +571,8 @@ interface Pushes {
 /** Let what the world answered reach the deck: every settled promise's continuation runs. */
 const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
 
-/** How many rounds of drawing and answering `settle` takes at most; a deck whose reads chain deeper than this is still settling. */
-const SETTLE_ROUNDS = 10;
+/** Bound a deck that continually creates ready work instead of reaching a stable frame. */
+const SETTLE_ROUNDS = 1000;
 
 /**
  * The recording world: runs are held for the test to settle, fetches are
@@ -590,8 +590,13 @@ class RecordingWorld implements World {
   constructor(missingSecrets: ReadonlySet<string>) {
     this.missingSecrets = missingSecrets;
   }
-  /** How many fetches and connections the deck has asked for, so a test step can tell when the deck stops asking. */
-  asked = 0;
+  /** Ready world responses observed while drawing, and the source most recently responsible. */
+  ready = 0;
+  lastReady = "";
+  private answered(source: Source<unknown>): void {
+    this.ready += 1;
+    this.lastReady = source.name;
+  }
   private readonly answers = new Map<Source<unknown>, Answers>();
   private readonly pushes = new Map<Source<unknown>, Pushes>();
   private readonly kinds = new Map<Source<unknown>, "polled" | "feed" | "kept">();
@@ -626,18 +631,17 @@ class RecordingWorld implements World {
 
   fetch(source: Source<unknown>): Promise<unknown> {
     this.kinds.set(source, "polled");
-    this.asked += 1;
     const missing = this.missingOf(source.name, source.secrets);
-    if (missing !== undefined) return Promise.reject(missing);
+    if (missing !== undefined) { this.answered(source); return Promise.reject(missing); }
     const answers = this.answersFor(source);
-    if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
-    if (answers.served) return Promise.resolve(answers.data);
+    if (answers.failing !== undefined) { this.answered(source); return Promise.reject(new Error(answers.failing)); }
+    if (answers.served) { this.answered(source); return Promise.resolve(answers.data); }
     return new Promise((resolve, reject) => { answers.open.push({ resolve, reject }); });
   }
 
   connect(source: Feed<unknown>, connection: Connection): Promise<void> {
     this.kinds.set(source, "feed");
-    this.asked += 1;
+    this.answered(source);
     const missing = this.missingOf(source.name, source.secrets);
     if (missing !== undefined) return Promise.reject(missing);
     const pushes = this.pushesFor(source);
@@ -658,7 +662,7 @@ class RecordingWorld implements World {
 
   load(source: KeptSource<unknown>): Promise<unknown> {
     this.kinds.set(source, "kept");
-    this.asked += 1;
+    this.answered(source);
     const answers = this.answersFor(source);
     if (answers.failing !== undefined) return Promise.reject(new Error(answers.failing));
     // The core decoder validates served values before converting Dates
@@ -823,7 +827,9 @@ function shown(deck: MountedDeck, read: (deck: MountedDeck) => ShownControl): Sh
  * the deck's refusals: overlaps, unknown pages, UI state made while
  * drawing, a stateful key placed twice, and two different actions with
  * one name, and a served due source absent from `dueSources`.
- * Due selections can record late actions during startup; recorded bodies never run.
+ * Rejects if ready work does not settle within 1000 drawing rounds, naming
+ * the last source that produced work. Due selections can record late actions
+ * during startup; recorded bodies never run.
  *
  * @public
  */
@@ -843,12 +849,14 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
       if (!line.includes(standInFailed)) logged.push(line);
     },
   });
-  const feed = (options.data ?? []).find(({ source }) => world.isFeed(source));
-  if (feed !== undefined) {
+  try {
+    await settle(running, world);
+    const feed = (options.data ?? []).find(({ source }) => world.isFeed(source));
+    if (feed !== undefined) throw new TypeError(`${feed.source.name} is a feed, so it has no data to serve; emit its events instead.`);
+  } catch (error) {
     running.stop();
-    throw new TypeError(`${feed.source.name} is a feed, so it has no data to serve; emit its events instead.`);
+    throw error;
   }
-  await settle(running, world);
   return testDeck(deck, running, world, logged);
 }
 
@@ -859,12 +867,14 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
  * once another source's data arrived.
  */
 async function settle(running: MountedDeck, world: RecordingWorld): Promise<void> {
+  await flush();
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
-    const asked = world.asked;
+    const ready = world.ready;
     running.frame();
     await flush();
-    if (world.asked === asked) return;
+    if (world.ready === ready) return;
   }
+  throw new Error(`Could not settle after ${String(SETTLE_ROUNDS)} drawing rounds; ${world.lastReady} was still producing work.`);
 }
 
 /** The test face of a running deck on a recording world, with the lines it logged. */
