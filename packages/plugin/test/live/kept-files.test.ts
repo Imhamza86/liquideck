@@ -1,8 +1,8 @@
 /**
  * The plugin's kept-data files and their hand-over between a push's two
  * builds. Expectations come from `docs/research/kept-sources.md` §3: the
- * folder `~/.local/state/liquideck/<profile name>/`, the profile name reduced
- * as the packer reduces it; one `<name>.json` per kept source, replaced
+ * folder `~/.local/state/liquideck/<profile name>/`, with exact profile names
+ * escaped to distinguish case and punctuation; one `<name>.json` per kept source, replaced
  * whole by a same-folder rename, with each capital letter in the name written
  * as `_` and the letter in lower case, so names that differ only by case keep
  * separate files on a volume that ignores case; one holder at a time, the committed build,
@@ -27,7 +27,7 @@ afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { r
 
 /** An empty temporary folder standing in for a profile's kept-data folder. */
 async function folder(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "kept-files-"));
+  const root = await mkdtemp(join(process.env["HOME"] ?? tmpdir(), "kept-files-"));
   cleanup.push(root);
   return join(root, "kept-deck");
 }
@@ -45,14 +45,41 @@ describe("keptFolder", () => {
     expect(keptFolder("/Users/someone", "my-deck")).toBe("/Users/someone/.local/state/liquideck/my-deck");
   });
 
-  it("reduces the profile name as the packer does, so a scoped name stays one folder", () => {
-    expect(keptFolder("/Users/someone", "@scope/deck")).toBe("/Users/someone/.local/state/liquideck/-scope-deck");
-    expect(keptFolder("/Users/someone", "")).toBe("/Users/someone/.local/state/liquideck/liquideck");
+  it.each(["my-deck", "a.b_c (d)-1", "liquideck", "...", "0", "_"])("preserves the ordinary lowercase name %j exactly", name => {
+    expect(keptFolder("/unused", name)).toBe(join("/unused/.local/state/liquideck", name));
+  });
+
+  it("escapes the exact name into a separate namespace from old folders", () => {
+    expect(keptFolder("/Users/someone", "@scope/deck")).toBe("/Users/someone/.local/state/liquideck/~_0040scope_002fdeck");
+    expect(keptFolder("/Users/someone", "")).toBe("/Users/someone/.local/state/liquideck/~");
   });
 
   it("never leaves the liquideck folder for a name of . or ..", () => {
-    expect(keptFolder("/Users/someone", "..")).toBe("/Users/someone/.local/state/liquideck/liquideck");
-    expect(keptFolder("/Users/someone", ".")).toBe("/Users/someone/.local/state/liquideck/liquideck");
+    expect(keptFolder("/Users/someone", "..")).toBe("/Users/someone/.local/state/liquideck/~_002e_002e");
+    expect(keptFolder("/Users/someone", ".")).toBe("/Users/someone/.local/state/liquideck/~_002e");
+  });
+
+  it("distinguishes punctuation, case, whitespace, Unicode normalization and UTF-16 code units on case-insensitive volumes", () => {
+    const names = ["@team/a-b", "@team-a/b", "deck", "Deck", "DECK", "_0044eck", "", " ", ".", "..", "liquideck", "é", "e\u0301", "\ud800", "\ufffd", "~deck", "a/b", "a\\b"];
+    const folders = names.map(name => keptFolder("/unused", name).toLowerCase());
+    expect(new Set(folders).size).toBe(names.length);
+  });
+
+  it("keeps deck and Deck separate even when folder names are compared without case", () => {
+    expect(keptFolder("/unused", "deck")).toBe("/unused/.local/state/liquideck/deck");
+    expect(keptFolder("/unused", "Deck").toLowerCase()).not.toBe(keptFolder("/unused", "deck").toLowerCase());
+  });
+
+  it("assigns a separate case-insensitive folder to each generated exact name", () => {
+    const atoms = ["a", "A", "z", "Z", "0", " ", ".", "_", "-", "(", ")", "~", "/", "\\", "é", "e\u0301", "😀", "\ud800", "\ufffd"];
+    const names = new Set(["", ".", "..", "liquideck", "@team/a-b", "@team-a/b"]);
+    for (const first of atoms) {
+      for (const second of atoms) {
+        for (const third of atoms) names.add(first + second + third);
+      }
+    }
+    const folders = [...names].map(name => keptFolder("/unused", name).toLowerCase());
+    expect(new Set(folders).size).toBe(names.size);
   });
 
   it("is the path the guide documents, which says a renamed profile starts from initial", () => {
@@ -266,5 +293,57 @@ describe("keptFiles", () => {
     files.hold(true);
     await expect(files.storage.write("count", '{"n":1}')).rejects.toThrow(/EACCES/);
     await chmod(path, 0o700);
+  });
+});
+
+/** Old kept data inside an isolated home, with no app storage or ownership assumptions. */
+async function oldProfile(profileName: string, legacyName: string) {
+  const home = await folder();
+  const legacy = join(home, ".local/state/liquideck", legacyName);
+  await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, "count.json"), '{"n":42}');
+  return { home, profileName, legacy };
+}
+
+describe("old kept folders", () => {
+  it("retains a safe profile's existing folder and value without a move", async () => {
+    const p = await oldProfile("my-deck", "my-deck");
+    const files = keptFiles(keptFolder(p.home, p.profileName), p);
+    files.hold(true);
+    expect(await files.storage.read("count")).toBe('{"n":42}');
+    expect(await readFile(join(p.legacy, "count.json"), "utf8")).toBe('{"n":42}');
+  });
+
+  it("leaves an altered name's old data untouched and refuses access with both folder names", async () => {
+    const p = await oldProfile("@team/a-b", "-team-a-b");
+    await writeFile(join(p.legacy, "count.set-aside.json"), '{"n":"old"}');
+    const target = keptFolder(p.home, p.profileName);
+    const files = keptFiles(target, p);
+    files.hold(true);
+    for (const location of [p.legacy, target]) {
+      await expect(files.storage.read("count")).rejects.toThrow(location);
+      await expect(files.storage.write("count", '{"n":0}')).rejects.toThrow(location);
+    }
+    expect(await readFile(join(p.legacy, "count.json"), "utf8")).toBe('{"n":42}');
+    expect(await readFile(join(p.legacy, "count.set-aside.json"), "utf8")).toBe('{"n":"old"}');
+    await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("never merges existing old and new data", async () => {
+    const p = await oldProfile("@team/a-b", "-team-a-b");
+    const target = keptFolder(p.home, p.profileName);
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, "count.json"), '{"n":99}');
+    const files = keptFiles(target, p);
+    files.hold(true);
+    await expect(files.storage.read("count")).rejects.toThrow(p.legacy);
+    expect(await readFile(join(p.legacy, "count.json"), "utf8")).toBe('{"n":42}');
+    expect(await readFile(join(target, "count.json"), "utf8")).toBe('{"n":99}');
+  });
+
+  it("refuses over-long folder names instead of shortening their identity", () => {
+    for (const name of ["/".repeat(60), "a".repeat(256)]) {
+      expect(() => keptFolder("/unused", name)).toThrow(/255 bytes/);
+    }
   });
 });

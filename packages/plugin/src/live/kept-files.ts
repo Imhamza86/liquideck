@@ -7,8 +7,9 @@
  * what was kept. The file name is the kept source's name with each capital
  * letter written as `_` and the letter in lower case (and `_` as `__`), so
  * names that differ only by case, which are two kept sources, never share a
- * file on a volume that ignores case. The folder is keyed by the profile name, reduced as
- * the packer reduces it, so a renamed profile starts every kept source from
+ * file on a volume that ignores case. Ordinary lower-case profile names keep
+ * their folders; other names are escaped exactly in lower-case ASCII. A
+ * renamed profile starts every kept source from
  * its `initial` in a new folder and leaves the old one on disk. The path is
  * fixed under the home folder the environment names, and does not follow
  * `$XDG_STATE_HOME`, because the plugin runs with the Stream Deck app's
@@ -27,7 +28,7 @@
  * Temporary files are swept only after confirmed revocation: an unconfirmed
  * writer may still own a temporary file needed by its issued save.
  */
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { KeptStore } from "@liquideck/core";
 
@@ -39,15 +40,61 @@ import { atomicWrite, readOptional } from "./live-folder.js";
  *
  * @param home - The user's home folder, from `userHome`.
  * @param profileName - The deck's profile name, as the Stream Deck app lists
- * it; it is reduced to a file name, and a name that would reduce to `.` or
- * `..` keeps its data in `liquideck` instead, so it never leaves the folder.
+ * it. A lower-case name left unchanged by the old folder reduction stays
+ * unchanged. The default macOS file system ignores case, so at most one of
+ * `deck` and `Deck` can retain its spelling: capitals use the escaped form.
+ * All other names start with `~`, which cannot occur in an unchanged old
+ * name. Within them, lower-case ASCII letters, digits and hyphens stay;
+ * other UTF-16 code units become `_` plus four lower-case hex digits.
+ * Escaping `_` makes decoding unambiguous, including lone surrogates and
+ * normalization differences. The two naming sets are disjoint, and neither
+ * has capitals, so different exact names stay distinct when ignoring case.
  * @returns `<home>/.local/state/liquideck/<profile name>`.
  *
  * @internal
  */
 export function keptFolder(home: string, profileName: string): string {
+  const unchanged = oldFolderName(profileName) === profileName && !/[A-Z]/.test(profileName);
+  const name = unchanged ? profileName : `~${profileName.replace(/[^a-z0-9-]/g, character => `_${character.charCodeAt(0).toString(16).padStart(4, "0")}`)}`;
+  // Both forms are ASCII. Reject before I/O: an absent parent directory can
+  // otherwise make an over-long component look like an ordinary missing save.
+  if (name.length > 255) throw new Error("The kept-data folder name exceeds 255 bytes; choose a shorter profile name.");
+  return join(home, ".local", "state", "liquideck", name);
+}
+
+/** Exact profile identity used to detect data requiring manual recovery. @internal */
+export interface KeptProfile {
+  /** Absolute home used by this worker's kept store. */
+  readonly home: string;
+  /** Exact name checked by the shell against the build. */
+  readonly profileName: string;
+}
+
+/** Whether a path exists; permissions and other inspection failures are never treated as absence. */
+async function exists(path: string): Promise<boolean> {
+  try { await lstat(path); return true; }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** The pre-release packer's reduction, including its special handling of dot-only names. */
+function oldFolderName(profileName: string): string {
   const name = safeFileName(profileName);
-  return join(home, ".local", "state", "liquideck", name === "." || name === ".." ? "liquideck" : name);
+  return name === "." || name === ".." ? "liquideck" : name;
+}
+
+/**
+ * Refuse an old reduced folder rather than guessing who owns its values.
+ * Only metadata inside LiquiDeck's state directory is inspected. A read
+ * failure uses core's existing warning deduplication and fences saves until
+ * the user has checked ownership, recovered the data and restarted the deck.
+ */
+async function refuseOldFolder(folder: string, profile: KeptProfile): Promise<void> {
+  const legacy = join(profile.home, ".local", "state", "liquideck", oldFolderName(profile.profileName));
+  if (legacy === folder || !await exists(legacy)) return;
+  throw new Error(`Kept data remains at ${legacy}; this profile uses ${folder}. The old folder may belong to another profile. Check ownership before moving data manually, then restart the plugin.`);
 }
 
 /**
@@ -111,11 +158,13 @@ const SAVE_IN_PROGRESS = /\.json\.[^/]+\.tmp$/;
  * at the first save. Or why there is none, such as the error
  * `userHome` throws: then every read and write is refused with it,
  * and nothing is written.
+ * @param profile - Exact identity for detecting old data that needs manual
+ * recovery; omitted for a store already given its final folder.
  * @returns The storage and its hand-over.
  *
  * @internal
  */
-export function keptFiles(folder: string | Error): KeptFiles {
+export function keptFiles(folder: string | Error, profile?: KeptProfile): KeptFiles {
   let state: "waiting" | "holding" | "released" = "waiting";
   let markReady: () => void = () => undefined;
   /** Settles once the folder may be used: after `hold` has removed stray temporary files, or at a `release` that came first. */
@@ -133,17 +182,23 @@ export function keptFiles(folder: string | Error): KeptFiles {
     // no authority to initiate additional attempts after a read has failed.
     canRetryRead: () => state !== "released",
     async read(name) {
-      const file = fileOf(name);
+      // A known location failure is independent of file ownership. Report it
+      // immediately, including during core's read-before-write retry.
+      if (folder instanceof Error) throw folder;
       await ready;
-      return readOptional(file);
+      return readOptional(fileOf(name));
     },
     async write(name, text) {
-      const file = fileOf(name);
+      if (folder instanceof Error) throw folder;
       if (state === "waiting") await ready;
       if (state === "released") throw new Error(RELEASED);
       // Under way from here, so a release waits for it, even while the
       // folder is still being cleared of stray temporary files.
-      const save = ready.then(() => mkdir(located(), { recursive: true })).then(() => atomicWrite(file, text));
+      const save = ready.then(async () => {
+        const file = fileOf(name);
+        await mkdir(located(), { recursive: true });
+        await atomicWrite(file, text);
+      });
       saving.add(save);
       try { await save; }
       finally { saving.delete(save); }
@@ -157,13 +212,17 @@ export function keptFiles(folder: string | Error): KeptFiles {
       state = "holding";
       // A predecessor stopped mid-save leaves its temporary file; only the
       // holder writes here, so any such file is stray once it is handed over.
-      if (sweepFiles) void sweep(folder).then(markReady, markReady);
-      else markReady();
+      const prepare = async (): Promise<void> => {
+        if (typeof folder === "string" && profile !== undefined) await refuseOldFolder(folder, profile);
+        if (sweepFiles) await sweep(folder);
+      };
+      void prepare().catch((error: unknown) => { folder = error instanceof Error ? error : new Error(String(error)); }).then(markReady);
     },
     async release() {
       const held = state !== "waiting";
       state = "released";
       if (!held) markReady();
+      else await ready;
       await Promise.allSettled([...saving]);
     },
   };

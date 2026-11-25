@@ -101,10 +101,19 @@ The plugin keeps each kept source in one file:
   `count: could not be read: The user's home folder cannot be found: HOME is empty. Set HOME to the absolute path of the home folder the deck should use, in the environment the deck runs in.`
   Nothing is written anywhere. The secret store and the `PATH` a deck's code runs with follow the same rule.
 - `<profile name>` is the deck's profile name, the one the Stream Deck app
-  lists (the project's `package.json` name by default). It is reduced to a
-  file name as the packer reduces it: each run of characters other than
-  letters, digits, `.`, `_`, `(`, `)`, space and `-` becomes `-`, so
-  `@me/deck` keeps its data in `-me-deck`.
+  lists (the project's `package.json` name by default). A lowercase name
+  already safe as a folder stays unchanged: `my-deck` uses `my-deck`.
+  These names use ASCII letters, digits, `.`, `_`, `(`, `)`, space and `-`,
+  without leading or trailing spaces; empty names, `.` and `..` are escaped.
+  Other names use reversible escaping with a leading `~`. Within that form,
+  lowercase ASCII letters, digits and hyphens stay; every other UTF-16 code
+  unit becomes `_` followed by four lowercase hexadecimal digits. `Deck`
+  uses `~_0044eck`, and `@me/deck` uses `~_0040me_002fdeck`. Capitals must
+  be escaped because the default macOS file system ignores case: `deck` and
+  `Deck` need folders that differ by more than case. The `~` marker cannot
+  appear in an unchanged name, so escaped and unchanged names cannot collide.
+  Names whose folder exceeds 255 bytes make kept data unavailable rather
+  than being shortened.
 - `<kept source name>` is the kept source's `name`: 1 to 64 letters and
   digits, starting with a letter, with each capital letter written as `_`
   and the letter in lower case, so `focus` keeps its data in `focus.json`,
@@ -118,6 +127,25 @@ push and a reinstall all leave it alone.
 **The folder is keyed by the profile name.** A renamed profile is a new
 folder: every kept source starts from its `initial` there, and the old
 folder is left on disk. Moving the project folder changes nothing.
+
+If an escaped profile name has data in its former reduced folder, that folder
+stays untouched. Kept sources are unavailable, and the `could not be read`
+warning names both the old and new folders, once per source and reason.
+No value is loaded from the old folder. The plugin inspects only its own
+kept-data directory; it does not infer ownership from app profiles.
+
+**Check ownership before recovering data.** A reduced folder may contain
+another profile's values when names collided. With Stream Deck quit and the
+destination folder absent, move only data you have confirmed belongs to this
+profile. For `@team/a-b`, the manual move is:
+
+```sh
+mv -n -- "$HOME/.local/state/liquideck/-team-a-b" "$HOME/.local/state/liquideck/~_0040team_002fa-b"
+```
+
+Restart the plugin to load the recovered value. If both folders already
+exist, inspect their values and preserve the copies while choosing which
+belongs to the profile; the plugin never merges them.
 
 ## What the file holds
 

@@ -139,10 +139,18 @@ writes it, like every other source.
 - **Not `~/Library/Application Support`.** Agents working on decks are barred
   from that tree, and a shell prompt should not need a path with a space in it.
 - **`<profile name>`** is the deck's profile name, the one the Stream Deck
-  app lists (the project's `package.json` name by default), reduced to a safe
-  file name as the packer already does (`safeFileName`). It stays the same
-  across pushes and reinstalls, and two projects packed in turn do not read
-  each other's timers.
+  app lists (the project's `package.json` name by default). A lowercase name
+  left unchanged by the former folder reduction keeps its folder. Other
+  names start with `~`; within that form, lowercase ASCII letters, digits
+  and hyphens stay, and every other UTF-16 code unit becomes `_` plus four
+  lowercase hex digits. The marker cannot occur in an unchanged name, so
+  the two sets of folder names are disjoint. The default macOS file system
+  ignores case: at most one of `deck` and `Deck` can keep its spelling, so
+  capital letters are escaped. This preserves distinct identities even when
+  comparing folders without case. Over 255 bytes, the folder is refused
+  rather than shortened. Existing data under an altered name's former
+  reduction is left in place and reported with both paths for manual
+  recovery; see [the guide](../kept-sources.md).
 - **`<kept source name>`** is the kept source's `name`. So the name follows
   the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
   is then a safe file name and one another tool can type. All six of 032's

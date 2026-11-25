@@ -1,9 +1,7 @@
 /**
  * A user-chosen name reduced to a file name. The packer names the profile it
- * saves inside the plugin with it, and the deck's worker names the folder
- * it keeps kept data in with it, so both reduce the same profile name the
- * same way. It is its own module because the worker is bundled on its own
- * and must not pull in the packer.
+ * saves inside the plugin with it. Kept data uses an exact-name encoding;
+ * this reduction identifies old data requiring manual recovery. The worker must not pull in the packer to locate it.
  */
 
 /**
