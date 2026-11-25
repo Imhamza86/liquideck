@@ -165,14 +165,16 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("listed due s
     expect(f.running.read(f.q).value).toEqual({ at: s(0.5), note: 5 }); expect(contextOf(f.recording, "endP").signal.aborted).toBe(false); f.running.stop();
   });
 
-  it("a refused piece stays refused across a replug", async () => {
+  it("a refused piece stays refused and reports its owed record across a replug", async () => {
     const f = conflictFixture(); await deliver(); f.running.advanceTo(s(0.5)); f.running.advanceTo(s(1)); f.running.perform(f.waiting());
     void contextOf(f.recording, "endP").write(f.q, data => ({ ...data, note: 5 })).catch(() => undefined);
     await contextOf(f.recording, "endQ").write(f.q, data => data).catch(() => undefined);
     expect(f.logs.some(line => line.endsWith("endQ's cross-piece conflict"))).toBe(true);
     f.running.replugged(); await deliver(); f.running.advanceTo(s(5)); await deliver();
     expect(actions(f.recording).filter(name => name === "endQ")).toHaveLength(1);
-    f.load.reject(new Error("unavailable")); await deliver(); f.running.stop();
+    f.load.reject(new Error("unavailable")); await deliver(); runOf(f.recording, "endP").work(); await deliver();
+    expect(f.logs.filter(line => line === `q: what was due at ${iso(s(0.5))} is still due after its actions settled; not repeated in this mount`)).toHaveLength(1);
+    f.running.stop();
   });
 
   it("a cross-source write is refused even though the other piece needs nothing from it", async () => {
