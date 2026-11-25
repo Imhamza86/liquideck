@@ -84,15 +84,31 @@ export type FieldValue<Kind extends FieldKind> =
                 : never;
 
 /**
- * The data a shape describes, preserving closed choices and optional fields.
- * An optional field may be absent or undefined.
+ * The data a shape describes: one readonly property per field, with closed
+ * choices narrowed to their values. A key ending in `?` becomes an optional
+ * property named without the `?`; it may be absent or undefined, whether or
+ * not `exactOptionalPropertyTypes` is enabled. Every other field is required.
  *
- * @typeParam Shape - The shape.
+ * @typeParam Shape - The source's {@link DataShape}, as given to
+ * {@link defineSource}, {@link defineFeed}, or {@link defineKeptSource}; its
+ * keys name the properties, without a trailing `?`.
+ *
+ * @example
+ * ```ts
+ * type Focus = DataOf<{ name: "string"; "at?": "date" }>;
+ * // { readonly name: string; readonly at?: Date | undefined }
+ * ```
  *
  * @public
  */
 export type DataOf<Shape extends DataShape> = {
-  readonly [Field in keyof Shape as Field extends `${string}?` ? never : Field]: FieldValue<Shape[Field]>;
-} & {
-  readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : never]?: FieldValue<Shape[Field]> | undefined;
+  [Key in keyof ({
+    readonly [Field in keyof Shape as Field extends `${string}?` ? never : Field]: FieldValue<Shape[Field]>;
+  } & {
+    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : never]?: FieldValue<Shape[Field]> | undefined;
+  })]: ({
+    readonly [Field in keyof Shape as Field extends `${string}?` ? never : Field]: FieldValue<Shape[Field]>;
+  } & {
+    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : never]?: FieldValue<Shape[Field]> | undefined;
+  })[Key];
 };

@@ -669,3 +669,12 @@ The model’s [“One current moment”](../../deck-kit/skills/the-model/SKILL.m
 The “due timing and author guidance” entry does not name three things the model already taught when it was made: the begin falls back to the clock at derivation when an external change moved or removed the moment, a hold includes a wait for a later clock step, and the tick example of a moment due at 18:30 with a mount at 18:50.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Instrument change: 2026-11-24 — optional fields may be absent
+
+`deck-kit/agents/curator.md` and `deck-kit/skills/build-a-key/SKILL.md` now
+explain that a fetch may omit a `?` field or set it to `undefined`; either
+form reads as `undefined`. A `null` value is still refused.
+
+This teaching change applies to later runs. Earlier instrument entries and
+study evidence remain unchanged.

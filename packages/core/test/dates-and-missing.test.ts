@@ -19,6 +19,7 @@
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import { defineKeptSource } from "../src/source.js";
 import { schemaViolations } from "../src/schema.js";
 import type { DataOf } from "../src/shape.js";
 import { createSource, compileSource, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
@@ -184,13 +185,12 @@ describe("a refresh of a source with a date and a field that may be missing", ()
 describe("the types of a date and a field that may be missing", () => {
   it("types a date field as Date and a marked field as its kind or undefined, named without the ?", () => {
     type Task = DataOf<{ title: "string"; at: "date"; "due?": "date"; "tags?": [{ name: "string" }] }>;
-    expectTypeOf<keyof Task>().toEqualTypeOf<"title" | "at" | "due" | "tags">();
-    expectTypeOf<Pick<Task, "title" | "at">>().toEqualTypeOf<{ readonly title: string; readonly at: Date }>();
-    expectTypeOf<Pick<Task, "due">>().toEqualTypeOf<{ readonly due?: Date | undefined }>();
-    expectTypeOf<Pick<Task, "tags">>().toEqualTypeOf<{ readonly tags?: Task["tags"] }>();
-    expectTypeOf<NonNullable<Task["tags"]>>().toExtend<readonly { readonly name: string }[]>();
-    expectTypeOf<readonly { readonly name: string }[]>().toExtend<NonNullable<Task["tags"]>>();
-    expectTypeOf<Pick<NonNullable<Task["tags"]>[number], "name">>().toEqualTypeOf<{ readonly name: string }>();
+    expectTypeOf<Task>().toEqualTypeOf<{
+      readonly title: string;
+      readonly at: Date;
+      readonly due?: Date | undefined;
+      readonly tags?: readonly { readonly name: string }[] | undefined;
+    }>();
   });
 
   it("accepts absent and undefined optional fields, but requires other fields and their declared types", () => {
@@ -199,11 +199,35 @@ describe("the types of a date and a field that may be missing", () => {
     expectTypeOf<{ title: string; due: undefined }>().toExtend<Task>();
     expectTypeOf<{ title: string; due: string }>().not.toExtend<Task>();
     expectTypeOf<{ due: Date }>().not.toExtend<Task>();
+    const mutate = (task: Task) => {
+      // @ts-expect-error Shape data is readonly, including required fields.
+      task.title = "changed";
+      // @ts-expect-error Optional fields are readonly too.
+      task.due = undefined;
+    };
+    expectTypeOf(mutate).toBeFunction();
     compileSource({
       name: "forgetful",
       shape: { title: "string", "due?": "date" },
       fetch: () => Promise.resolve({ title: "Someday" }),
     });
+  });
+
+  it("accepts a kept source with an absent optional date and rejects a wrong value", () => {
+    const focus = defineKeptSource({
+      name: "focus",
+      shape: { "at?": "date", "result?": "date" },
+      initial: { at: new Date("2026-11-02T10:41:00Z") },
+    });
+    expect(focus.name).toBe("focus");
+    // This invalid definition is checked by TypeScript, not evaluated at runtime.
+    const invalidFocus = () => defineKeptSource({
+      name: "invalidFocus",
+      shape: { "at?": "date", "result?": "date" },
+      // @ts-expect-error Optional date fields cannot contain strings.
+      initial: { at: "nope" },
+    });
+    expectTypeOf(invalidFocus).toBeFunction();
   });
 
   it("refuses a fetch that returns null or a string for a date", () => {
