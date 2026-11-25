@@ -7,7 +7,7 @@
 
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
-import type { SecretStore } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, MissingSecret } from "./types.js";
 
@@ -432,12 +432,34 @@ interface Scrubber {
  * @internal
  */
 export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
-  const entries = Object.entries(secrets);
+  const entries = Object.entries(secrets).sort(([, first], [, second]) => second.length - first.length);
   if (entries.length === 0) {
     return { text: (text) => text, cause: (cause) => cause };
   }
   function text(raw: string): string {
-    const scrubbed = entries.reduce((result, [name, value]) => result.replaceAll(value, `[secret ${name}]`), raw);
+    const matches: { start: number; end: number; name: string }[] = [];
+    for (const [name, value] of entries) {
+      for (let start = raw.indexOf(value); start !== -1; start = raw.indexOf(value, start + 1)) {
+        matches.push({ start, end: start + value.length, name });
+      }
+    }
+    matches.sort((first, second) => first.start - second.start || second.end - first.end);
+    const spans: typeof matches = [];
+    for (const match of matches) {
+      const previous = spans.at(-1);
+      if (previous !== undefined && match.start < previous.end) previous.end = Math.max(previous.end, match.end);
+      else spans.push({ ...match });
+    }
+    const replace = (label: (name: string) => string): string => {
+      let result = "";
+      let position = 0;
+      for (const span of spans) {
+        result += raw.slice(position, span.start) + label(span.name);
+        position = span.end;
+      }
+      return result + raw.slice(position);
+    };
+    const scrubbed = replace(name => `[secret ${name}]`);
     if (!entries.some(([, value]) => scrubbed.includes(value))) return scrubbed;
     // A secret may itself occur in a replacement label. A separator absent
     // from every value prevents replacements from creating another value.
@@ -445,7 +467,7 @@ export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber 
       const code = (0x2588 + offset) % 0x110000;
       const separator = String.fromCodePoint(code);
       if (entries.every(([, value]) => !value.includes(separator))) {
-        return entries.reduce((result, [, value]) => result.replaceAll(value, separator), raw);
+        return replace(() => separator);
       }
     }
     return "";
@@ -457,7 +479,14 @@ export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber 
     if (!(raw instanceof Error)) {
       return text(String(raw));
     }
-    const plain = new Error(text(raw.message), depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {});
+    const options = depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {};
+    const plain = raw instanceof MissingSecretError
+      ? new MissingSecretError("", { name: text(raw.missingSecret.name), howToStore: text(raw.missingSecret.howToStore) })
+      : new Error(text(raw.message), options);
+    if (raw instanceof MissingSecretError) {
+      plain.message = text(raw.message);
+      if ("cause" in options) plain.cause = options.cause;
+    }
     plain.name = text(raw.name);
     if (raw.stack !== undefined) {
       plain.stack = text(raw.stack);

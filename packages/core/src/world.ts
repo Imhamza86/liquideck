@@ -25,6 +25,7 @@
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
+import { protectWriteChange } from "./write-protection.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -300,11 +301,13 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
       request.context.signal.throwIfAborted();
+      const scrub = scrubberOf(secrets);
+      const context = { ...request.context, secrets, write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => request.context.write(source, protectWriteChange(change, text => scrub.text(text))) };
       try {
-        const next = await request.run(request.payload, { ...request.context, secrets });
+        const next = await request.run(request.payload, context);
         return next ?? undefined;
       } catch (error) {
-        throw scrubberOf(secrets).cause(error);
+        throw scrub.cause(error);
       }
     },
     async fetch(source, reads) {

@@ -90,6 +90,7 @@ import { inPhase, stateDefinition, type ContentScope, type StateDefinition } fro
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
+import { protectWriteText } from "./write-protection.js";
 
 /**
  * How a deck is mounted.
@@ -3703,12 +3704,12 @@ class Running {
     const { promise: written, resolve, reject } = Promise.withResolvers<void>();
     const settled = new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
     const drop = (why: Error) => {
-      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`);
+      this.log(protectWriteText(change, `${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`));
       written.catch(() => undefined);
       reject(why);
     };
     const fail = (why: Error) => {
-      this.log(`${source.name}: a write from the run of ${run.action} failed: ${why.message}`);
+      this.log(protectWriteText(change, `${source.name}: a write from the run of ${run.action} failed: ${why.message}`));
       written.catch(() => undefined);
       reject(why);
     };
@@ -3865,7 +3866,7 @@ class Running {
       remove();
       // Final stop owns the last due outcome. Late body callbacks lose
       // authority without extending that already-published report.
-      if (!this.stopped) this.dueLog(piece, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`, true);
+      if (!this.stopped) this.dueLog(piece, protectWriteText(change, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`), true);
       reject(why instanceof Error ? why : new Error(why));
     };
     const aborted = () => { refuse(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted"); };
