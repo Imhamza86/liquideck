@@ -709,3 +709,14 @@ These teaching changes apply to later runs; earlier instrument entries and study
 The model now names the stored result's path through the owed piece's action payload and expected changes. It describes the stale source and warning after a failed save, and the effect of a later successful save on recovery.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Instrument change: 2026-11-25 — busy push handoff
+
+The designer, handoff skill and starter now explain that exit 3 can mean a
+push owns the live folder or a claim remains. They pass the message to the
+user, wait for a confirmed running push and push the pending change once more,
+and leave claim removal to the user. Exits 1 through 3 do not confirm that the
+change is on the device.
+
+These teaching changes apply to later runs; earlier instrument entries and
+study evidence remain unchanged.

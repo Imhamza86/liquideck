@@ -46,6 +46,7 @@ afterEach(async () => {
 
 it("reports an overlapping push as busy while the first producer has not read its answer", async () => {
   const p = await project();
+  await mkdir(join(p.built.folder, ".push-claim"));
   let release!: () => void;
   let published!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -63,6 +64,8 @@ it("reports an overlapping push as busy while the first producer has not read it
     expect(second.code).toBe(3);
     expect(second.message).toMatch(/busy/i);
     expect(second.message).toContain(String(process.pid));
+    expect(second.message).toContain(join(p.built.folder, ".push-claim"));
+    expect(second.message).toMatch(/if no push is running.*remove.*retry/i);
   } finally { release(); }
   expect((await first).code).toBe(0);
 });
@@ -94,14 +97,21 @@ it("treats a producer that cannot be signalled as alive", async () => {
   const result = await pushDeck(p.options);
   expect(result.code).toBe(3);
   expect(result.message).toContain(String(process.pid));
-  expect(result.message).not.toContain("remove");
+  expect(result.message).toMatch(/if no push is running.*remove.*retry/i);
   expect(await readdir(claim)).toEqual([`owner-${String(process.pid)}-sentinel`]);
+});
+
+it("reclaims an empty claim left after its owner exits", async () => {
+  const p = await project();
+  await mkdir(join(p.built.folder, ".push-claim"));
+  outcomeGate.publish = (folder, request) => writeJson(join(folder, "response.json"), { ...request, state: "running", protocol: PROTOCOL, profileKey: p.built.profileKey });
+  expect((await pushDeck(p.options)).code).toBe(0);
 });
 
 it.each(["directory", "file"] as const)("does not guess the owner of an unrecognized claim %s", async kind => {
   const p = await project();
   const claim = join(p.built.folder, ".push-claim");
-  if (kind === "directory") await mkdir(claim);
+  if (kind === "directory") { await mkdir(claim); await writeFile(join(claim, "unknown"), ""); }
   else await writeFile(claim, "unknown");
   const result = await pushDeck(p.options);
   expect(result.code).toBe(3);

@@ -80,6 +80,20 @@ describe("finishing a change on an installed deck", () => {
     expect(text).toMatch(/never.{0,60}success.{0,100}(retry|loop).{0,100}start/i);
   });
 
+  it.each([
+    "deck-kit/skills/tell-the-user/SKILL.md",
+    "deck-kit/agents/designer.md",
+    "deck-kit/README.md",
+    "deck-kit/skills/start-a-project/starter/README.md",
+  ])("teaches the next step after exit 3 in %s", async (path) => {
+    const text = await prose(path);
+    expect(text).toMatch(/exit (?:\*\*)?3(?:\*\*)?.{0,120}(another push|push holds).{0,100}claim.{0,50}left behind/i);
+    expect(text).toMatch(/wait.{0,100}finish.{0,100}push once more/i);
+    expect(text).toMatch(/delivers only its own build/i);
+    expect(text).toMatch(/otherwise.{0,80}(tell|report).{0,60}message/i);
+    expect(text).toMatch(/(never|do not).{0,30}remove.{0,40}\.push-claim/i);
+  });
+
   it("assigns the final push to the designer through the arc", async () => {
     const text = await prose("deck-kit/skills/arc/SKILL.md");
     expect(text).toMatch(/4\. \*\*Tell the user\*\*.{0,300}designer.{0,200}push:deck/);

@@ -36,8 +36,9 @@ function hasCode(error: unknown, code: string): boolean {
  * One live-folder producer owns selection and its response until release.
  * A prepared directory publishes ownership atomically. Only ESRCH proves an
  * owner dead; reclaiming its exact entry and releasing only our own entry
- * prevent a competing producer from losing its claim. Reused process ids
- * remain busy because they cannot safely establish that the owner has exited.
+ * prevent a competing producer from losing its claim. An empty claim can be
+ * replaced atomically. Reused process ids remain busy because they cannot
+ * safely establish that the owner has exited.
  */
 function claimPush(folder: string): { readonly release: () => void } | { readonly busy: string } {
   const token = randomUUID();
@@ -63,16 +64,24 @@ function claimPush(folder: string): { readonly release: () => void } | { readonl
         if (hasCode(error, "ENOTDIR")) return { busy: `The owner of "${claim}" cannot be checked. If no push is running, remove it and retry.` };
         throw error;
       }
+      if (entries.length === 0) {
+        try { renameSync(prepared, claim); break; }
+        catch (error) {
+          if (hasCode(error, "ENOENT") || hasCode(error, "EEXIST") || hasCode(error, "ENOTEMPTY") || hasCode(error, "ENOTDIR") || hasCode(error, "EISDIR")) continue;
+          throw error;
+        }
+      }
       const match = entries.length === 1 ? /^owner-(\d+)-([a-zA-Z0-9-]+)$/.exec(entries[0] ?? "") : null;
       const pid = Number(match?.[1]);
       if (match === null || !Number.isSafeInteger(pid) || pid <= 0) {
         return { busy: `This live folder has an unrecognized claim. If no push is running, remove "${claim}" and retry.` };
       }
+      const busy = `This live folder is busy with push process ${String(pid)}. If no push is running, remove "${claim}" and retry.`;
       try {
         process.kill(pid, 0);
-        return { busy: `This live folder is busy with push process ${String(pid)}.` };
+        return { busy };
       } catch (error) {
-        if (hasCode(error, "EPERM")) return { busy: `This live folder is busy with push process ${String(pid)}.` };
+        if (hasCode(error, "EPERM")) return { busy };
         if (!hasCode(error, "ESRCH")) return { busy: `The owner of "${claim}" cannot be checked. If no push is running, remove it and retry.` };
       }
       try { renameSync(join(claim, match[0]), join(claim, owner)); break; }

@@ -1273,15 +1273,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     const incoming = await readJson<PushRequest>(join(options.folder, "request.json"));
     if (incoming !== undefined && typeof incoming.id === "string" && typeof incoming.at === "string" && typeof incoming.requestId !== "string") {
       const legacyKey = `protocol:${incoming.id}:${incoming.at}`;
-      // Old producers poll status, so keep this refusal visible until their
-      // request is replaced; slot changes cannot acknowledge that request.
-      if (legacyKey === observedRequest) return;
-      const id = buildId(incoming.id);
-      const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
-      if (info !== undefined && info.protocol !== PROTOCOL) {
-        observedRequest = legacyKey;
-        await announceRefusal(id, "This build uses another protocol; the deck needs a reinstall.");
-        return;
+      if (legacyKey !== observedRequest) {
+        const id = buildId(incoming.id);
+        const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
+        if (info !== undefined && info.protocol !== PROTOCOL) {
+          observedRequest = legacyKey;
+          await announceRefusal(id, "This build uses another protocol; the deck needs a reinstall.");
+          return;
+        }
       }
     }
     // Answer each push even before installed evidence arrives. A compatible
@@ -1296,7 +1295,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       observedCurrent = current;
       const request = incoming;
       if (request === undefined || typeof request.requestId !== "string" || request.requestId.length === 0 || typeof request.select !== "boolean") {
-        if (changed) await refuse(current, NO_APPEARANCES);
+        // Keep a legacy producer's refusal readable while the selected build
+        // waits for its first slots; slot arrival will reconsider selection.
+        const legacyRefused = request !== undefined && observedRequest === `protocol:${request.id}:${request.at}`;
+        if (changed && !legacyRefused) await refuse(current, NO_APPEARANCES);
       } else if (request.requestId !== observedRequest) {
         const requested = buildId(request.id);
         if (request.select && requested !== current) return;

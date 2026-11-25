@@ -550,9 +550,11 @@ it("publishes a protocol refusal for an older producer's request", async () => {
     expect(status?.reason).not.toContain("No shell answered");
     expect((status?.at ?? "") >= requestedAt).toBe(true);
   });
-  app.install();
-  await new Promise(resolve => setTimeout(resolve, 250));
+  await writeFile(join(p.options.folder, "wake"), "");
+  await new Promise(resolve => setTimeout(resolve, 150));
   expect(await readStatus(p.options.folder)).toMatchObject({ id: oldBuild, protocol: 12, state: "refused" });
+  app.install();
+  await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, protocol: 12, state: "running" }); });
   await writeJson(join(p.options.folder, "request.json"), { id: p.oldId, requestId: "new-request", select: true, at: new Date().toISOString() });
   await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, protocol: 12, state: "running" }); });
 }, 30_000);

@@ -351,12 +351,13 @@ profileKey, at }` and describes the latest mount result. `request.json` is
   installable. No self-contained mode, no flag.
 - **`push`**: `liquideck-plugin push <deck-module> [--out <dir>] [--timeout <s>]`,
   10 s by default. Builds the deck build, compares its key and protocol with
-  `status.json`, writes `current` when compatible, and publishes its exact
-  request. It waits for the matching fresh private response, independently of
+  `status.json`, publishes its exact request, and writes `current` when
+  compatible. It waits for the matching fresh private response, independently of
   later mounted status. An already-advertised unsupported protocol can only
   diagnose reinstall through a fresh matching-build refused status; running,
   stale, other-build and current-protocol status cannot use that diagnostic.
-  Exits 0 running, 1 reinstall needed, 2 no shell answered.
+  Exits 0 running, 1 refused, 2 no shell answered, 3 another push holds the
+  folder or its claim needs attention.
 - **Docs.** Rewrite "On hardware" in `docs/process.md` (install once, `push` after
   each change, the exit codes); add a `push:deck` script and a README line to
   `examples/sample-deck`; changesets for `@liquideck/plugin` (the new command) and
