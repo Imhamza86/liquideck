@@ -44,7 +44,9 @@ the agent finishes each change after green checks and tests with
 old deck running and prints the reason and the `open` command for the user
 to reinstall; exit 2 means no shell answered; exit 3 means another push holds
 the folder or a claim was left behind. None of 1–3 confirms the change is
-running. The agent reports the message. If the named push is running, wait
-until it finishes and push once more; it delivers only its own build.
-Otherwise tell the user the message. Never remove `.push-claim` yourself.
+running. The agent reports the message. If the message names a push process,
+wait about ten seconds and push once more; the other push delivers only its own build.
+If exit 3 occurs again, or the message names a claim left behind without naming
+a push process, hand the message back to the agent that started the work. Never
+remove `.push-claim` yourself.
 The agent never installs, retries in a loop or starts the app itself.

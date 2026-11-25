@@ -720,3 +720,14 @@ change is on the device.
 
 These teaching changes apply to later runs; earlier instrument entries and
 study evidence remain unchanged.
+
+### Instrument change: 2026-11-25 — readable busy-push handoff
+
+The final-push guidance now uses the message itself to choose the next step.
+When it names a push process, the designer waits about ten seconds and retries
+once; a second busy result or a leftover-claim message goes back to the calling
+agent. The designer always hands back the message and never removes a claim.
+The deck-kit overview links to the full handoff instead of restating it.
+
+These teaching changes apply to later runs; earlier instrument entries and
+study evidence remain unchanged.

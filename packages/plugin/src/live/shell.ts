@@ -1279,6 +1279,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
         if (info !== undefined && info.protocol !== PROTOCOL) {
           observedRequest = legacyKey;
           await announceRefusal(id, "This build uses another protocol; the deck needs a reinstall.");
+          // Continue selection even if our status publication produces no watch event.
+          enqueue();
           return;
         }
       }

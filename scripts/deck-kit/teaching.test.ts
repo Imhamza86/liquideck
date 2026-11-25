@@ -83,15 +83,28 @@ describe("finishing a change on an installed deck", () => {
   it.each([
     "deck-kit/skills/tell-the-user/SKILL.md",
     "deck-kit/agents/designer.md",
-    "deck-kit/README.md",
     "deck-kit/skills/start-a-project/starter/README.md",
   ])("teaches the next step after exit 3 in %s", async (path) => {
     const text = await prose(path);
     expect(text).toMatch(/exit (?:\*\*)?3(?:\*\*)?.{0,120}(another push|push holds).{0,100}claim.{0,50}left behind/i);
-    expect(text).toMatch(/wait.{0,100}finish.{0,100}push once more/i);
+    expect(text).toMatch(/message.{0,60}names.{0,30}push process.{0,100}wait.{0,50}(ten|10)[ -]second.{0,80}push once more/i);
     expect(text).toMatch(/delivers only its own build/i);
-    expect(text).toMatch(/otherwise.{0,80}(tell|report).{0,60}message/i);
+    expect(text).toMatch(/exit 3.{0,60}again.{0,80}(hand|report|tell).{0,60}message/i);
+    expect(text).toMatch(/claim.{0,30}left behind.{0,100}(hand|report|tell).{0,60}message/i);
     expect(text).toMatch(/(never|do not).{0,30}remove.{0,40}\.push-claim/i);
+    expect(text).not.toMatch(/if the named push is running/i);
+  });
+
+  it("links the exit 3 handoff to the full instructions", async () => {
+    const text = await prose("deck-kit/README.md");
+    expect(text).toMatch(/exit 3.{0,240}\[tell-the-user\]\(skills\/tell-the-user\/SKILL\.md\)/i);
+    expect(text).toMatch(/other push delivers only its own build/i);
+  });
+
+  it("makes the designer hand the exit 3 message back to its caller", async () => {
+    const text = await prose("deck-kit/agents/designer.md");
+    expect(text).toMatch(/exit 3.{0,100}hand the message back/i);
+    expect(text).not.toMatch(/tell the user the message/i);
   });
 
   it("assigns the final push to the designer through the arc", async () => {

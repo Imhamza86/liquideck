@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { profileLayout, emulateStreamDeckApp, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { buildDeck } from "../../src/live/build-deck.js";
@@ -18,10 +18,28 @@ import { useTemporaryHome } from "../temporary-home.js";
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
 
+/** Suppress notifications for one live folder to exercise explicit rescans. */
+const watchGate = vi.hoisted<{ folder?: string; suppressed: number }>(() => ({ suppressed: 0 }));
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const { EventEmitter } = await import("node:events");
+  return {
+    ...actual,
+    watch(...args: Parameters<typeof actual.watch>) {
+      if (args[0] === watchGate.folder) {
+        watchGate.suppressed += 1;
+        // The shell only subscribes to errors and closes this watcher.
+        return Object.assign(new EventEmitter(), { close: () => undefined }) as ReturnType<typeof actual.watch>;
+      }
+      return actual.watch(...args);
+    },
+  };
+});
+
 const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
 const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
 const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
+afterEach(async () => { delete watchGate.folder; watchGate.suppressed = 0; for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
 /** Poll for an observable outcome, bounded without assuming worker startup speed. */
 async function until(assertion: () => void | Promise<void>): Promise<void> {
@@ -557,6 +575,25 @@ it("publishes a protocol refusal for an older producer's request", async () => {
   await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, protocol: 12, state: "running" }); });
   await writeJson(join(p.options.folder, "request.json"), { id: p.oldId, requestId: "new-request", select: true, at: new Date().toISOString() });
   await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, protocol: 12, state: "running" }); });
+}, 30_000);
+
+it("mounts the selected deck after a legacy refusal without watcher notifications", async () => {
+  const p = await project();
+  await p.shell.stop();
+  if (p.oldId === undefined) throw new Error("The installed deck must have a build.");
+  const oldBuild = "e".repeat(64);
+  await cp(join(p.options.folder, p.oldId), join(p.options.folder, oldBuild), { recursive: true });
+  await writeJson(join(p.options.folder, oldBuild, "build.json"), { protocol: 11, profileKey: p.options.profileKey });
+  await writeJson(join(p.options.folder, "request.json"), { id: oldBuild, at: new Date().toISOString() });
+  const app = emulateStreamDeckApp({ profile: profileLayout(p.packed.deck), collapseInstallWait: true });
+  watchGate.folder = p.options.folder;
+  const shell = await startShell(app, { ...p.options, env: { HOME: p.home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: () => undefined });
+  cleanup.push(() => shell.stop());
+  expect(watchGate.suppressed).toBe(1);
+  expect(await readStatus(p.options.folder)).toMatchObject({ id: oldBuild, state: "refused", protocol: PROTOCOL });
+  app.install();
+  await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, state: "running", protocol: PROTOCOL }); });
+  expect(app.imageCommands.length).toBeGreaterThan(0);
 }, 30_000);
 
 it.each(["device", "protocol"] as const)("the CLI reports a shell-side %s mismatch and retains the old deck", async mismatch => {
