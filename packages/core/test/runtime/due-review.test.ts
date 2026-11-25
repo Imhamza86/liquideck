@@ -96,7 +96,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     recording.runs[1]?.work(); await deliver();
     const successorLogs: string[] = [];
     const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
-    if (boundary === "stop-then-remount") expect(successorLogs).toContain(`lights: what was due at ${later(2000).toISOString()}: restore began late, at ${later(3000).toISOString()}`);
+    expect(successorLogs).toContain(`lights: what was due at ${later(2000).toISOString()}: restore began late, at ${later(3000).toISOString()}`);
     expect(successor.read(focus).value).toEqual({ result });
     expect(successor.read(lights).value).toEqual({ at: later(2000) });
     expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "restore"]);
@@ -104,6 +104,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     successor.advanceTo(result); await deliver();
     expect(successor.read(lights).value).toEqual({ at: later(2000) });
     expect(recording.runs.some(run => run.request.action === "finish")).toBe(false);
+    expect(successorLogs.some(line => line.includes("finish"))).toBe(false);
     successor.stop();
   });
 
@@ -154,6 +155,28 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     successor.advanceTo(later(4000)); await deliver();
     expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(1);
     expect(successor.read(focus).value).toEqual({ result });
+    successor.stop();
+  });
+
+  it.each(["focus", "lights"] as const)("independent save failure of %s after owed admission determines what a successor sees", async failedSource => {
+    const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); let failing = false;
+    const world: World = { ...recording.world, keep: (source, data) => failing && source.name === failedSource ? Promise.reject(new Error("disk full")) : recording.world.keep(source, data) };
+    const running = mountDeck(deck, { at: MONDAY, world, log: () => undefined }); await deliver();
+    running.advanceTo(later(1000)); running.advanceTo(later(2000)); await deliver();
+    const result = later(12000);
+    await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, owedAt: later(2000), result }));
+    recording.runs[0]?.work(); await deliver();
+    failing = true; recording.runs[1]?.work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "deliverResult"]);
+    expect(running.read(focus).value).toEqual({ result }); expect(running.read(lights).value).toEqual({ at: result });
+    recording.runs[2]?.work(); await deliver();
+    expect(recording.stored.get("focus")).toEqual(failedSource === "focus" ? { owedAt: later(2000).toISOString(), result: later(12000).toISOString() } : { result: later(12000).toISOString() });
+    expect(recording.stored.get("lights")).toEqual({ at: (failedSource === "focus" ? result : later(2000)).toISOString() });
+    running.stop(); failing = false;
+    const successor = mountDeck(deck, { at: later(3000), world, log: () => undefined }); await deliver();
+    expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(failedSource === "focus" ? 2 : 1);
+    expect(successor.read(focus).value).toEqual({ result });
+    expect(successor.read(lights).value).toEqual({ at: failedSource === "focus" ? result : later(2000) });
     successor.stop();
   });
 

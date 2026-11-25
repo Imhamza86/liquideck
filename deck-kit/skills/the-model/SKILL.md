@@ -742,6 +742,8 @@ changing that source. This moves the refusal rather than removing it: if the
 declaring set is admitted first, it holds the source, and the other piece's
 later write of it is refused instead.
 
+To carry a result-dependent change to another piece's source across a push or restart, keep the result and an owed moment in the piece's own kept source. Its due work can use the result to change the other source and clear the owed moment. A waiting follow-on carrying the result is dropped on push and forgotten on restart. Make the owed action tolerate a repeat: a boundary after admission but before its clearing is saved can leave the moment owed. This does not guarantee at-least-once delivery: the sources save separately, so the clearing can be saved while the other change is lost.
+
 On ordinary kept data, two pieces' body writes never hold, refuse or overtake one
 another. An expected change of ordinary data still waits for another piece's unfinished change of that source. Writes released together apply by scheduled moment, then
 `dueSources` order, then call order, whatever each body's timing; when a

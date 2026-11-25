@@ -684,9 +684,15 @@ The model now states explicitly that the hold's late-run allowance applies to a 
 
 This teaching change applies to later runs; earlier instrument entries and study evidence remain unchanged.
 
-
 ### Research correction: 2026-11-24 — result-dependent due work
 
-The due-work research note now records a tested route that keeps a result with an owed moment on the piece's own source. The owed piece can apply the result to another listed source in the same mount or after push or stop/remount when the record was saved. A waiting in-memory follow-on remains subject to the previously described boundary.
+The due-work research note now records a tested route that keeps a result with an owed moment on the piece's own source. The owed piece can apply the result to another listed source in the same mount or after push or stop/remount when the record was saved. A waiting in-memory follow-on is dropped at a push and forgotten at a restart.
 
 This corrects the research note; it does not change the model instrument or earlier study evidence.
+
+
+### Instrument change: 2026-11-24 — result-dependent changes
+
+The model now teaches the saved owed-moment route for a result-dependent change to another listed source. It distinguishes a waiting follow-on's loss at a boundary, a possible repeat of an admitted owed action, and the possibility that separately saved changes leave the other change lost.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
