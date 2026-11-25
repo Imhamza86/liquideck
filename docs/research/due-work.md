@@ -489,7 +489,7 @@ cancels its piece, even if those particular operations could not form a cycle.
 For example, focus's unfinished change of lightsTimer can cause the lights
 piece's own write to be rejected even when focus needs nothing from lights.
 This is deliberate over-rejection to avoid a dependency graph and cycle
-inference; log the exact conflict. This also refuses a writer meeting the open owner of that source, even if no cycle is possible. Declare a change computable at admission as an expected change to wait for admission. `expect(payload)` cannot use the run's result; a result-dependent body write to another piece's listed source is still refused while that source has an open owner. An exclusive group serializes runs, but a prior run's save can still hold the scope after the group is free, so a later body write can still be refused. Pending descriptions hold no operation and
+inference; log the exact conflict. This also refuses a writer meeting the open owner of that source, even if no cycle is possible. Declare a change computable at admission as an expected change to wait for admission. `expect(payload)` cannot use the run's result; a result-dependent body write to another piece's listed source is still refused while that source has an open owner. An exclusive group serializes runs, but a prior run's save can still hold the scope after the group is free, so a later body write can still be refused. A body can instead write its result to its own source and return a follow-on carrying that result as a payload; the follow-on can use it in an expected change to the other source at admission (“carries a body result into a follow-on expectation for another listed source”, `due-review.test.ts`). Pending descriptions hold no operation and
 can wait safely. Ordinary operations always retain precedence and can settle
 without waiting for a due request. This is a necessary extension
 of the due-write drop policy, not a new ordinary-input wait.
@@ -513,14 +513,14 @@ decided (§10, questions 8 and 7). Their tests are in §6 and §9.
 
 ### When two due pieces meet on one source
 
-**What C2 does.** Two due pieces can each have a write parked on the same
+**What C2 does.** References in this subsection use `packages/core/src/runtime.ts` at `261f4f3a`. Two due pieces can each have a write parked on the same
 ordinary kept source. Ordinary precedence decides when a parked request can
-apply (`dueWriteWait`, `packages/core/src/runtime.ts:3797`); another piece's
+apply (`dueWriteWait`, `:3542`); another piece's
 due work never holds it, because that check counts only operations with no due
-piece (`:3803`). Ready requests are then applied in the piece's scheduled
-moment, then `dueSources` order, then call order (`checkDueWrites`, `:3835`).
+piece (`:3548`). Ready requests are then applied in the piece's scheduled
+moment, then `dueSources` order, then call order (`checkDueWrites`, `:3553`).
 Each request applies its change to the value current at that moment
-(`keptChange(state, state.value, change)`, `:3908`). So updater writes, which
+(`keptChange(state, state.value, change)`, `:3631`). So updater writes, which
 derive the new value from the current one, compose. Only a field an updater
 sets without reading it takes the value of whichever request applied last:
 
@@ -537,7 +537,7 @@ sets without reading it takes the value of whichever request applied last:
 
 Ordinary changes are different. A newer ordinary write or press overtakes an
 older parked due request (`overtakeDueWrites`, `:3516`, called only for
-operations without a due piece at `:3239`). This is shown by “ordinary writes
+operations without a due piece at `:3239` and `:3495`). This is shown by “ordinary writes
 overtake a parked due request and cancel every remaining part” in
 `due-writes.test.ts`. Pieces before admission already wait instead:
 `externalChange` (`:2779`) counts due operations too. So a third piece whose
@@ -557,7 +557,7 @@ unfinished scope. On ordinary data its position has three parts:
 - It **neither requires nor forbids** refusing a write that does not need to
   wait.
 - Its rejection remedy is **never triggered**. Under the decision below,
-  a due write on ordinary data waits only on ordinary blockers (`:3803`), so
+  a due write on ordinary data waits only on ordinary blockers (`:3548`), so
   no write waits on due work.
 
 Refusing such a write would therefore be a separate policy, argued on its own
@@ -1435,7 +1435,7 @@ marks a row that was not run against C2.
 ##### Sketch inputs
 
 The “C2 today” outcomes marked S1 to S10 come from mounted-deck sketches
-against this revision. They are not committed tests; C3's tests first pin the
+against revision `261f4f3a`. They are not committed tests; C3's tests first pin the
 same outcomes. Each sketch uses the setup below, with the per-sketch inputs
 in the table.
 
