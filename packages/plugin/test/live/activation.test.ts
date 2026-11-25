@@ -1726,6 +1726,17 @@ async function request(folder: string, id: string, select = false): Promise<Push
   return record;
 }
 
+it("mounts a changed selection without a request and publishes no push response", async () => {
+  const p = await installed();
+  const candidateId = await candidateBuild(p, "CANDIDATE");
+  expect(await readJson<PushRequest>(join(p.config.folder, "request.json"))).toBeUndefined();
+  await writeCurrent(p.config.folder, candidateId);
+  await until(async () => { expect(await readStatus(p.config.folder)).toMatchObject({ id: candidateId, state: "running" }); });
+  expect(await readCurrent(p.config.folder)).toBe(candidateId);
+  expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toBeUndefined();
+  await until(() => { expect(svg(p.images.at(-1)?.image)).toContain("CANDIDATE"); });
+}, 30_000);
+
 /** A directory at the response path makes every read and replacement of that record fail with real I/O errors. */
 async function blockResponse(folder: string): Promise<() => Promise<void>> {
   await mkdir(join(folder, "response.json"));
@@ -1821,8 +1832,8 @@ it("restores profile recovery after a refused push whose response cannot be publ
   };
   const unblock = await blockResponse(p.config.folder);
   cleanup.push(unblock);
+  await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  await request(p.config.folder, candidateId);
   await held.ready;
   // A transient incompatible appearance during preparation refuses the
   // candidate and revokes profile confirmation for the restored deck.
@@ -2142,8 +2153,8 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
   const held = barrier();
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  await request(p.config.folder, candidateId);
   await held.ready;
   // The candidate is refused for slot evidence, and every slot is gone. The
   // restored predecessor then never confirms its redraw.
@@ -2344,8 +2355,8 @@ it.each(["still present", "already gone"] as const)("keeps a deck that crashed w
   await holdWorker(join(p.config.folder, candidateId, "worker.js"), "mounted", gate);
   const held = barrier();
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  const pushed = await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  const pushed = await request(p.config.folder, candidateId);
   await held.ready;
   // The accepted deck crashes while the replacement still awaits mounted,
   // and an incompatible slot then refuses the replacement.
@@ -2410,8 +2421,8 @@ it("reacknowledges the accepted deck without a push after a replacement that saw
     ${await readFile(worker, "utf8")}`);
   const loading = barrier();
   p.onLog(line => { if (line.includes("CANDIDATE_LOADING")) loading.release(); });
+  const pushed = await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  const pushed = await request(p.config.folder, candidateId);
   await loading.ready;
   // An incompatible slot arrives and leaves while the replacement prepares.
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
@@ -2670,8 +2681,8 @@ it("records, logs, reports and retires a deck that crashed during a hand-over wh
   await holdWorker(join(p.config.folder, candidateId, "worker.js"), "replayed", gate);
   const held = barrier();
   p.onLog(line => { if (line.includes("LIFECYCLE_HELD")) held.release(); });
+  const pushed = await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  const pushed = await request(p.config.folder, candidateId);
   // The candidate has mounted, so the accepted deck is retired and awaits
   // restoration; it crashes only now, while it is no longer the active deck.
   await held.ready;
