@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, showPage, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordingWorld } from "./helpers.js";
+import { heldDueHolds } from "../../src/runtime.js";
 
 /** Deliver deferred outcomes using microtasks only; the mounted clock owns all timing. */
 async function deliver(): Promise<void> { for (let turn = 0; turn < 40; turn += 1) await Promise.resolve(); }
@@ -633,11 +634,147 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     running.advanceTo(s(9)); running.stop();
   });
 
+  it("supersession records settlement before the superseding press advances the clock", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }, { consume: "body", exclusive: true });
+    const recording = recordingWorld();
+    const world: World = { ...recording.world, perform: request => {
+      const execution = recording.world.perform(request);
+      if (request.action === "press") running.advanceTo(s(3));
+      return execution;
+    } };
+    const mounted = mount([r.source], MONDAY, recording, world); const running = mounted.running; await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(1.5)); running.perform(r.press());
+    runOf(recording, "remind", "a").fail("aborted"); runOf(recording, "press").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    running.advanceTo(s(5)); await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]);
+    expect(mounted.logs.some(line => line.includes(SKIP_CATCHING_UP))).toBe(false);
+    running.stop();
+  });
+
+  it("a continuation with no runs settles before a reaction advances the clock", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) }, { consume: "body" });
+    const recording = recordingWorld(); let advanced = false;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [r.source], pages: [page("home", []), page("other", [])], reactions: [reaction({
+      read: view => { if (view.page === "other" && !advanced) { advanced = true; running.advanceTo(s(3)); } return undefined; },
+      enter: () => [],
+    })] });
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world }); await deliver();
+    running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    running.advanceTo(s(1.5)); runOf(recording, "remind", "a").work(showPage("other")); await deliver();
+    expect(advanced).toBe(true); expect(reminded(recording)).toEqual(["a", "b"]);
+    running.advanceTo(s(5)); await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b", "c"]);
+    running.stop();
+  });
+
+  it("currently cancels a due piece between another piece's clear and its waiting restore follow-on", async () => {
+    const r = reminders({ a: s(1) }, { consume: "body" });
+    const gate = defineKeptSource({ name: "gate", shape: { n: "integer" }, initial: { n: 0 } });
+    const { clear, restore } = defineActions({ clear: action(() => undefined), restore: action(() => undefined, { expect: () => [gate.patch(data => data), r.source.patch(data => ({ ...data, a: s(1) }))] }) });
+    const other = defineKeptSource({ name: "other", shape: { at: "date" }, initial: { at: s(2) }, due: data => ({ at: data.at, perform: () => clear().whenWorked(restore()) }) });
+    const recording = recordingWorld(); const load = Promise.withResolvers<unknown>();
+    const world: World = { ...recording.world, load: source => source === gate ? load.promise : recording.world.load(source) };
+    const { running, logs } = mount([r.source, other], MONDAY, recording, world); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(2));
+    const cleared = contextOf(recording, "clear").write(r.source, data => without(data, "a")); await deliver(); await cleared;
+    runOf(recording, "clear").work(); await deliver();
+    expect(contextOf(recording, "remind", "a").signal.aborted).toBe(true);
+    expect(logs).toContain(`reminders: what was due at ${iso(s(1))} was not performed: a complete external change moved or removed its moment`);
+    expect(recording.runs.some(run => run.request.action === "restore")).toBe(false);
+    load.resolve(undefined); await deliver();
+    expect(recording.runs.some(run => run.request.action === "restore")).toBe(true);
+    expect(running.read(r.source).value?.a).toEqual(s(1));
+    running.stop();
+  });
+
+  it("keeps a usable hold until its last judgement and drops it after a skip", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(2.5) }, { consume: "body" });
+    const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(0.5)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 }));
+    running.advanceTo(s(3)); runOf(recording, "edit").work(); await deliver();
+    await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(heldDueHolds(running, r.source)).toBe(1);
+    await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(logs).toContain(skipped(s(2.5), SKIP_CATCHING_UP));
+    expect(heldDueHolds(running, r.source)).toBe(0);
+    running.stop();
+  });
+
+  it("judges a body-written earlier moment after an obsolete hold was dropped", async () => {
+    const r = reminders({ a: s(1), b: s(4) }, { consume: "body" });
+    const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(0.5)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 }));
+    running.advanceTo(s(3)); runOf(recording, "edit").work(); await deliver();
+    await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    runOf(recording, "remind", "a").work(); await deliver();
+    expect(heldDueHolds(running, r.source)).toBe(0);
+    running.advanceTo(s(4));
+    await contextOf(recording, "remind", "b").write(r.source, data => ({ ...without(data, "b"), z: s(2.5) }));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    expect(logs).toContain(skipped(s(2.5), SKIP_BEGAN));
+    running.stop();
+  });
+
   it("an open piece keeps its begin time across a replug", async () => {
     const r = reminders({ a: s(1), b: s(2) }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
     running.advanceTo(s(1)); running.advanceTo(s(2)); running.replugged(); await deliver();
     running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
     expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(3))); running.stop();
+  });
+
+  it("a catching-up piece keeps its flag across a replug", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(4) });
+    const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(1)); running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    running.replugged(); await deliver();
+    running.advanceTo(s(5)); runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    expect(logs.filter(line => line === skipped(s(4), SKIP_CATCHING_UP))).toHaveLength(1);
+    running.stop();
+  });
+
+  it("a failed source reloaded by replug holds due admission across two moments", async () => {
+    const gate = defineKeptSource({ name: "gate", shape: { n: "integer" }, initial: { n: 0 } });
+    const source: KeptSource<Reminders> = defineKeptSource({ name: "reminders", shape: REMINDERS, initial: { a: s(1), b: s(2), c: s(2.5), z: undefined, note: 0 },
+      due: data => { const first = present(data)[0]; return first === undefined ? undefined : { at: first[1], perform: () => remind(first[0]) }; } });
+    const { remind } = defineActions({ remind: action<Item>(() => undefined, { expect: id => id === "a" ? [source.patch(data => without(data, id)), gate.patch(data => data)] : [source.patch(data => without(data, id))] }) });
+    const recording = recordingWorld(); const reload = Promise.withResolvers<unknown>(); let loads = 0;
+    const world: World = { ...recording.world, load: requested => requested === gate ? (++loads === 1 ? Promise.reject(new Error("unreadable")) : reload.promise) : recording.world.load(requested) };
+    const { running, logs } = mount([source], MONDAY, recording, world); await deliver();
+    running.advanceTo(s(1)); await deliver(); expect(loads).toBe(1); expect(reminded(recording)).toEqual([]);
+    running.advanceTo(s(1.5)); running.replugged(); await deliver(); expect(loads).toBe(2);
+    running.advanceTo(s(3)); reload.resolve(undefined); await deliver();
+    expect(reminded(recording)).toEqual(["a"]);
+    runOf(recording, "remind", "a").work(); await deliver(); expect(reminded(recording)).toEqual(["a", "b"]);
+    expect(logs).toContain(beganLate(s(2), s(3)));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(logs).toContain(skipped(s(2.5), SKIP_CATCHING_UP));
+    running.stop();
+  });
+
+  it.each(["detach", "stop"] as const)("a hold open at %s does not cross to a successor", async boundary => {
+    const r = reminders({ a: s(1), b: s(2) }, { consume: "body" });
+    const first = mount([r.source], MONDAY); await deliver();
+    first.running.advanceTo(s(0.5)); first.running.perform(r.edit());
+    await contextOf(first.recording, "edit").write(r.source, data => ({ ...data, note: 1 }));
+    first.running.advanceTo(s(2.5)); expect(reminded(first.recording)).toEqual([]);
+    if (boundary === "detach") first.running.retire();
+    first.running.stop();
+    const successor = mount([r.source], s(3), first.recording); await deliver();
+    expect(reminded(first.recording)).toEqual(["a"]);
+    await contextOf(first.recording, "remind", "a").write(r.source, data => without(data, "a"));
+    runOf(first.recording, "remind", "a").work(); await deliver();
+    expect(reminded(first.recording)).toEqual(["a"]);
+    expect(successor.logs).toContain(skipped(s(2), SKIP_BEGAN));
+    successor.running.stop();
   });
 
   it("a successor mounted after a push admits a moment that elapsed during grace", async () => {
