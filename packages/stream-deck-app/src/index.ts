@@ -34,6 +34,7 @@ export {
   type PageRequest,
   type ProfileDeclaration,
   type SwipeDirection,
+  type ViolationKind,
 } from "./emulator.js";
 export { profileLayout, type ProfileLayout, type ProfilePage } from "./profile-layout.js";
 export { hostDeck, type HostOptions, type HostedDeck } from "./surface.js";
