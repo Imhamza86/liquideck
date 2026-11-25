@@ -14,7 +14,7 @@
  * @see ../../../../docs/kept-sources.md
  */
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, chmod } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,7 +27,7 @@ afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { r
 
 /** An empty temporary folder standing in for a profile's kept-data folder. */
 async function folder(): Promise<string> {
-  const root = await mkdtemp(join(process.env["HOME"] ?? tmpdir(), "kept-files-"));
+  const root = await mkdtemp(join(tmpdir(), "kept-files-"));
   cleanup.push(root);
   return join(root, "kept-deck");
 }
@@ -329,16 +329,40 @@ describe("old kept folders", () => {
     await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("never merges existing old and new data", async () => {
+  it("loads existing new data while leaving an old folder untouched", async () => {
     const p = await oldProfile("@team/a-b", "-team-a-b");
     const target = keptFolder(p.home, p.profileName);
     await mkdir(target, { recursive: true });
     await writeFile(join(target, "count.json"), '{"n":99}');
     const files = keptFiles(target, p);
     files.hold(true);
-    await expect(files.storage.read("count")).rejects.toThrow(p.legacy);
+    expect(await files.storage.read("count")).toBe('{"n":99}');
     expect(await readFile(join(p.legacy, "count.json"), "utf8")).toBe('{"n":42}');
     expect(await readFile(join(target, "count.json"), "utf8")).toBe('{"n":99}');
+  });
+
+  it.each([["@me/deck", "-me-deck"], [".", "liquideck"]])("lets %s recover by creating its own folder without taking %s's data", async (profileName, legacyName) => {
+    const p = await oldProfile(profileName, legacyName);
+    const target = keptFolder(p.home, profileName);
+    const files = keptFiles(target, p);
+    files.hold(true);
+    await expect(files.storage.read("count")).rejects.toThrow(p.legacy);
+    await mkdir(target);
+    expect(await files.storage.read("count")).toBeUndefined();
+    await files.storage.write("count", '{"n":1}');
+    expect(await files.storage.read("count")).toBe('{"n":1}');
+    expect(await readFile(join(p.legacy, "count.json"), "utf8")).toBe('{"n":42}');
+  });
+
+  it.each([["@me/deck", "-me-deck"], [".", "liquideck"]])("lets %s load its recovered value after a manual move from %s", async (profileName, legacyName) => {
+    const p = await oldProfile(profileName, legacyName);
+    const target = keptFolder(p.home, profileName);
+    const files = keptFiles(target, p);
+    files.hold(true);
+    await expect(files.storage.read("count")).rejects.toThrow(p.legacy);
+    await rename(p.legacy, target);
+    expect(await files.storage.read("count")).toBe('{"n":42}');
+    await expect(readdir(p.legacy)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses over-long folder names instead of shortening their identity", () => {

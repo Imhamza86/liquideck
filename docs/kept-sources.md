@@ -128,24 +128,37 @@ push and a reinstall all leave it alone.
 folder: every kept source starts from its `initial` there, and the old
 folder is left on disk. Moving the project folder changes nothing.
 
-If an escaped profile name has data in its former reduced folder, that folder
-stays untouched. Kept sources are unavailable, and the `could not be read`
-warning names both the old and new folders, once per source and reason.
-No value is loaded from the old folder. The plugin inspects only its own
-kept-data directory; it does not infer ownership from app profiles.
+An escaped profile needs a recovery choice only while its new folder is
+absent and the kept-data directory contains an entry spelled exactly like
+its former reduced folder name. A live `deck` folder is not an old `Deck`
+entry, even on a disk that ignores case, so it does not block a fresh `Deck`.
+When recovery is needed, kept sources are unavailable and the `could not be
+read` warning names both folders, once per source and reason. No value is
+loaded from the former folder.
 
-**Check ownership before recovering data.** A reduced folder may contain
-another profile's values when names collided. With Stream Deck quit and the
-destination folder absent, move only data you have confirmed belongs to this
-profile. For `@team/a-b`, the manual move is:
+**Creating the new folder ends the refusal.** Choose one of these paths:
+
+- If you have confirmed that the former folder's values belong to this
+  profile, quit Stream Deck and move it while the destination is absent.
+  For `@team/a-b`, use:
 
 ```sh
 mv -n -- "$HOME/.local/state/liquideck/-team-a-b" "$HOME/.local/state/liquideck/~_0040team_002fa-b"
 ```
 
-Restart the plugin to load the recovered value. If both folders already
-exist, inspect their values and preserve the copies while choosing which
-belongs to the profile; the plugin never merges them.
+- If the former folder may belong to another profile, create the missing
+  new folder empty instead. This starts from `initial` and leaves the other
+  profile's data untouched:
+
+```sh
+mkdir -p -- "$HOME/.local/state/liquideck/~_0040team_002fa-b"
+```
+
+The running source can recover on its next read retry; restarting the plugin
+also loads the chosen folder. Once the new folder exists, the former folder
+is ignored and remains untouched, including when both folders contain data.
+The plugin inspects only its own kept-data directory and never merges folders
+or infers ownership from app profiles.
 
 ## What the file holds
 

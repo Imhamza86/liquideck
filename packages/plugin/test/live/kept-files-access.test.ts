@@ -35,7 +35,7 @@ const cleanup: string[] = [];
 afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true }); });
 
 it("reads only LiquiDeck state even when other profile folders are present", async () => {
-  const home = await mkdtemp(join(process.env["HOME"] ?? tmpdir(), "kept-access-"));
+  const home = await mkdtemp(join(tmpdir(), "kept-access-"));
   cleanup.push(home);
   const state = join(home, ".local/state/liquideck");
   const legacy = join(state, "-team-a-b");

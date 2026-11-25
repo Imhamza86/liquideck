@@ -1,7 +1,8 @@
 /**
  * A user-chosen name reduced to a file name. The packer names the profile it
  * saves inside the plugin with it. Kept data uses an exact-name encoding;
- * this reduction identifies old data requiring manual recovery. The worker must not pull in the packer to locate it.
+ * this reduction identifies old data requiring manual recovery. The worker
+ * must not pull in the packer to locate it.
  */
 
 /**

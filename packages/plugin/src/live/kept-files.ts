@@ -86,15 +86,26 @@ function oldFolderName(profileName: string): string {
 }
 
 /**
- * Refuse an old reduced folder rather than guessing who owns its values.
- * Only metadata inside LiquiDeck's state directory is inspected. A read
- * failure uses core's existing warning deduplication and fences saves until
- * the user has checked ownership, recovered the data and restarted the deck.
+ * An established exact-name folder owns this profile's data. Before one
+ * exists, an exactly spelled entry at the former reduced name requires a
+ * choice: recover its values or start fresh without disturbing its owner.
+ * Directory entries preserve spelling even when path lookup ignores case;
+ * a live `deck` must never be mistaken for an old `Deck` folder.
+ * Only metadata inside LiquiDeck's state directory is inspected.
  */
 async function refuseOldFolder(folder: string, profile: KeptProfile): Promise<void> {
-  const legacy = join(profile.home, ".local", "state", "liquideck", oldFolderName(profile.profileName));
-  if (legacy === folder || !await exists(legacy)) return;
-  throw new Error(`Kept data remains at ${legacy}; this profile uses ${folder}. The old folder may belong to another profile. Check ownership before moving data manually, then restart the plugin.`);
+  const state = join(profile.home, ".local", "state", "liquideck");
+  const oldName = oldFolderName(profile.profileName);
+  const legacy = join(state, oldName);
+  if (legacy === folder || await exists(folder)) return;
+  let entries: string[];
+  try { entries = await readdir(state); }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!entries.includes(oldName)) return;
+  throw new Error(`Kept data exists at ${legacy}; this profile's folder ${folder} does not exist. The old folder may belong to another profile. Create the new folder empty to start from initial values, or move the old data only after confirming ownership.`);
 }
 
 /**
@@ -176,6 +187,16 @@ export function keptFiles(folder: string | Error, profile?: KeptProfile): KeptFi
     return folder;
   };
   const fileOf = (name: string): string => join(located(), `${keptFileStem(name)}.json`);
+  /** Successful admission is permanent for this holder; failed checks retry after manual recovery. */
+  let checked: Promise<void> | undefined;
+  /** Concurrent reads share one ownership decision without making a refusal permanent. */
+  const checkFolder = (): Promise<void> => {
+    checked ??= (profile === undefined ? Promise.resolve() : refuseOldFolder(located(), profile)).catch((error: unknown) => {
+      checked = undefined;
+      throw error;
+    });
+    return checked;
+  };
 
   const storage: KeptStore = {
     // Waiting loads already share the hand-over barrier. A released owner has
@@ -186,6 +207,7 @@ export function keptFiles(folder: string | Error, profile?: KeptProfile): KeptFi
       // immediately, including during core's read-before-write retry.
       if (folder instanceof Error) throw folder;
       await ready;
+      await checkFolder();
       return readOptional(fileOf(name));
     },
     async write(name, text) {
@@ -195,6 +217,7 @@ export function keptFiles(folder: string | Error, profile?: KeptProfile): KeptFi
       // Under way from here, so a release waits for it, even while the
       // folder is still being cleared of stray temporary files.
       const save = ready.then(async () => {
+        await checkFolder();
         const file = fileOf(name);
         await mkdir(located(), { recursive: true });
         await atomicWrite(file, text);
@@ -212,11 +235,8 @@ export function keptFiles(folder: string | Error, profile?: KeptProfile): KeptFi
       state = "holding";
       // A predecessor stopped mid-save leaves its temporary file; only the
       // holder writes here, so any such file is stray once it is handed over.
-      const prepare = async (): Promise<void> => {
-        if (typeof folder === "string" && profile !== undefined) await refuseOldFolder(folder, profile);
-        if (sweepFiles) await sweep(folder);
-      };
-      void prepare().catch((error: unknown) => { folder = error instanceof Error ? error : new Error(String(error)); }).then(markReady);
+      if (sweepFiles) void sweep(folder).then(markReady, markReady);
+      else markReady();
     },
     async release() {
       const held = state !== "waiting";

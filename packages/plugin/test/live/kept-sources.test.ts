@@ -15,7 +15,7 @@
  *
  * @see ../../../../docs/research/kept-sources.md
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { tmpdir } from "node:os";
@@ -198,7 +198,7 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [a
 
 /** A disposable project for the deck above, with the sample's installed dependencies and its own home folder. */
 async function keptProject() {
-  const root = await mkdtemp(join(process.env["HOME"] ?? tmpdir(), "kept-project-"));
+  const root = await mkdtemp(join(tmpdir(), "kept-project-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await symlink(join(sample, "node_modules"), join(root, "node_modules"), "dir");
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "kept-deck", type: "module" }));
@@ -296,6 +296,32 @@ it("loads an existing safe folder without moving it or logging a recovery warnin
   await first.shell.stop();
   const restarted = await start(p, first.stageDir, first.deck);
   await shows(restarted.app, "count 43");
+}, 30_000);
+
+it.each(["mkdir", "move"] as const)("ends a single old-folder warning after a manual %s and retries the running source", async recovery => {
+  const p = await keptProject();
+  const legacy = join(p.state, "-me-deck");
+  const target = join(p.state, "~_0040me_002fdeck");
+  await mkdir(legacy, { recursive: true });
+  await writeFile(join(legacy, "count.json"), '{"n":42}');
+  const running = await install(p, "@me/deck");
+  await shows(running.app, "count unavailable");
+  running.app.tap({ row: 0, column: 0 });
+  await until(() => { expect(running.logs.some(line => line.includes("was not performed"))).toBe(true); });
+  const warnings = (): string[] => running.logs.filter(line => line.includes("count: could not be read:"));
+  expect(warnings()).toHaveLength(1);
+  expect(warnings()[0]).toContain(legacy);
+  expect(warnings()[0]).toContain(target);
+
+  if (recovery === "mkdir") await mkdir(target);
+  else await rename(legacy, target);
+  running.app.tap({ row: 0, column: 0 });
+  const expected = recovery === "mkdir" ? 1 : 43;
+  await shows(running.app, `count ${String(expected)}`);
+  await until(async () => { expect(await readFile(join(target, "count.json"), "utf8")).toBe(JSON.stringify({ n: expected })); });
+  expect(warnings()).toHaveLength(1);
+  if (recovery === "mkdir") expect(await readFile(join(legacy, "count.json"), "utf8")).toBe('{"n":42}');
+  else expect(existsSync(legacy)).toBe(false);
 }, 30_000);
 
 it("leaves an over-long profile's kept data unavailable instead of loading initial or shortening the folder", async () => {

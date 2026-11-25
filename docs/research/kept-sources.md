@@ -148,9 +148,13 @@ writes it, like every other source.
   ignores case: at most one of `deck` and `Deck` can keep its spelling, so
   capital letters are escaped. This preserves distinct identities even when
   comparing folders without case. Over 255 bytes, the folder is refused
-  rather than shortened. Existing data under an altered name's former
-  reduction is left in place and reported with both paths for manual
-  recovery; see [the guide](../kept-sources.md).
+  rather than shortened. While the new folder is absent, an entry spelled
+  exactly like an altered name's former reduction is left in place and
+  reported with both paths for manual recovery. Creating the new folder
+  empty starts from initial values without taking another profile's data;
+  an existing new folder always takes precedence. Nothing moves automatically
+  because collisions leave ownership of the former folder ambiguous.
+  See [the guide](../kept-sources.md).
 - **`<kept source name>`** is the kept source's `name`. So the name follows
   the secret-name rule: 1 to 64 letters and digits, starting with a letter. It
   is then a safe file name and one another tool can type. All six of 032's
