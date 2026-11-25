@@ -273,8 +273,7 @@ the successor's next save of it replaces what the old writer wrote. Limiting
 the warning to sources the successor saved would hide that case. Nor can the
 shell narrow the list to the files the old writer was saving. A retirement
 sample does carry a per-source `saving` flag, but it is the old worker's own
-account: the flag is set when it issues a save and cleared when the host's
-write call settles, whether that call succeeded or failed
+account: the flag covers a save in flight or queued by the old worker. An issued save stops counting as in flight when the host's write call settles, whether that call succeeded or failed; a queued save still sets the flag
 (`packages/core/src/runtime.ts:3975`, `:3989`, reported per source at `:2162`). A cleared
 flag shows that the call settled, not that the file operation stopped, so it
 cannot rule a source out. And `releaseKept` (`packages/plugin/src/live/shell.ts:811`)

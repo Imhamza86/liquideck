@@ -678,3 +678,34 @@ form reads as `undefined`. A `null` value is still refused.
 
 This teaching change applies to later runs. Earlier instrument entries and
 study evidence remain unchanged.
+
+### Instrument change: 2026-11-24 — readiness and hold effects
+
+The model now distinguishes readiness on the clock from settlement on a piece's own timeline, and makes the piece's moment a lower bound even when readiness uses the derivation clock. It lists the hold's effects alongside the settlement cases and calls the tick following a body that outlasts its period a catching-up tick. The earlier count changed from “at most one additional moment” to “at most one moment” elapsed during a hold.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+
+### Instrument change: 2026-11-24 — a hold's covered future moment
+
+The model now states explicitly that the hold's late-run allowance applies to a future moment covered by that hold, and gives the exact reason when its allowance was already used.
+
+This teaching change applies to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Research correction: 2026-11-24 — result-dependent due work
+
+The due-work research note now records a tested route that keeps a result with an owed moment on the piece's own source. The owed piece can apply the result to another listed source in the same mount or after push or stop/remount when the record was saved. A waiting in-memory follow-on is dropped at a push and forgotten at a restart.
+
+This corrects the research note; it does not change the model instrument or earlier study evidence.
+
+### Instrument change: 2026-11-24 — result-dependent changes
+
+The model now teaches the saved owed-moment route for a result-dependent change to another listed source. It distinguishes a waiting follow-on's loss at a boundary, a possible repeat of an admitted owed action, and the possibility that separately saved changes leave the other change lost.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Instrument change: 2026-11-24 — result delivery and saves
+
+The model now names the stored result's path through the owed piece's action payload and expected changes. It describes the stale source and warning after a failed save, and the effect of a later successful save on recovery.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
