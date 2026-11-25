@@ -46,7 +46,7 @@ import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDat
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { nativeTimer, type Timer } from "./timer.js";
 
-/** Time to wait for the device to show a requested page before trusting its last appearance. */
+/** Allow far more than the observed 125 ms page switch while bounding a prompt that waits for a user decision. */
 const PAGE_ANSWER_MS = 5_000;
 
 /**
@@ -381,8 +381,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   /**
    * Take in that a device shows a deck page by its own slots: flip the deck
-   * to it, unless it is the device's answer to a page the surface asked for,
-   * or late news from a page the device was moving away from.
+   * to it when it answers the current request or reports another page,
+   * while treating a page the device was moving away from as late news.
    */
   function deviceShows(deviceId: string, page: string): void {
     const known = devices.get(deviceId);
@@ -393,6 +393,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     if (known?.asked !== undefined) {
       if (page === known.asked.page) {
         devices.set(deviceId, { shows: page, asked: undefined });
+        if (running.page !== page) running.pageShown(page);
         return;
       }
       if (known.asked.movingFrom.has(page)) {
@@ -429,8 +430,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
           const current = devices.get(deviceId);
           if (stopped || current?.asked !== asked) return;
           devices.set(deviceId, { shows: current.shows, asked: undefined });
-          options.log(`The page request for device ${deviceId} and page ${JSON.stringify(page)} went unanswered`);
           const shown = current.shows;
+          options.log(`The page request for device ${deviceId} and page ${JSON.stringify(page)} went unanswered${shown === undefined ? "; no deck page was last observed" : `; returning to ${JSON.stringify(shown)}`}`);
           if (shown !== undefined && running.page !== shown) {
             input(`Showing the page ${JSON.stringify(shown)}`, () => { running.pageShown(shown); });
           }

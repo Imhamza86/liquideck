@@ -53,6 +53,40 @@ describe("an unanswered page request", () => {
     expect(fired).toEqual(['fire "work"']);
   });
 
+  it("follows an answer within the bound after a press on the visible page", () => {
+    let answer: (() => void) | undefined;
+    const { app, hosted, time, fired } = host(deck(), { app: emulated => ({ ...emulated,
+      showDevicePage: (deviceId, index) => new Promise<void>(resolve => { answer = () => { void emulated.showDevicePage(deviceId, index).then(resolve); }; }),
+    }) });
+    app.tap({ row: 3, column: 8 });
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(['fire "work"']);
+    expect(hosted.deck.page).toBe("work");
+    time.advance(1_000);
+    answer?.();
+    time.advance(SWITCH_DELAY_MS.longest);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+    time.advance(3_000);
+    const image = app.imageAt(app.slotAt({ kind: "key", row: 0, column: 0 })) ?? "";
+    expect(Buffer.from(image.split(",")[1] ?? "", "base64").toString()).toContain("home");
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(['fire "work"', 'fire "home"']);
+    expect(app.pageRequests).toHaveLength(1);
+  });
+
+  it("follows the answer after the visible page's page key is pressed again", () => {
+    const { app, hosted, time } = host(deck(), { switchDelayMs: 100 });
+    app.tap({ row: 3, column: 8 });
+    app.tap({ row: 3, column: 8 }, 200);
+    expect(hosted.deck.page).toBe("work");
+    expect(app.pageRequests).toHaveLength(1);
+    time.advance(100);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+    expect(app.pageRequests).toHaveLength(1);
+  });
+
   it("returns to the observed page after five seconds, follows a swipe back, and accepts a late answer", () => {
     let answer: (() => void) | undefined;
     const { app, hosted, time, logged } = host(deck(), { app: emulated => ({ ...emulated,
@@ -65,6 +99,7 @@ describe("an unanswered page request", () => {
     time.advance(1);
     expect(hosted.deck.page).toBe("work");
     expect(logged.filter(line => line.includes("unanswered"))).toHaveLength(1);
+    expect(logged[0]).toContain('"work"');
     time.advance(1_000);
     expect(logged.filter(line => line.includes("unanswered"))).toHaveLength(1);
     app.swipe("previous");
