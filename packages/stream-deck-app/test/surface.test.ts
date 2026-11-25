@@ -38,6 +38,82 @@ import { emulateWithInternals, type EmulatedAppSettings } from "../src/emulator.
 import { hostInspectableDeck, type InspectableHostedDeck } from "../src/surface.js";
 import { FAKE_TIME_START, between, earlyNodeTime, fakeTime, nodeTime, seededRandom, seededSwitchDelays, type FakeTime } from "./fake-time.js";
 
+describe("an unanswered page request", () => {
+  /** The visible page and requested page have distinguishable actions. */
+  const deck = () => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+    page("work", [at(0, 0, key({ show: () => label("work"), tap: fire("work") })), at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+    page("home", [at(0, 0, key({ show: () => label("home"), tap: fire("home") }))]),
+    page("tasks", []),
+  ] });
+
+  it("delivers a press to the visible page while the request is held", () => {
+    const { app, fired } = host(deck(), { app: emulated => ({ ...emulated, showDevicePage: () => new Promise<void>(() => { /* The app is waiting for the user. */ }) }) });
+    app.tap({ row: 3, column: 8 });
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(['fire "work"']);
+  });
+
+  it("follows an answer within the bound after a press on the visible page", () => {
+    let answer: (() => void) | undefined;
+    const { app, hosted, time, fired } = host(deck(), { app: emulated => ({ ...emulated,
+      showDevicePage: (deviceId, index) => new Promise<void>(resolve => { answer = () => { void emulated.showDevicePage(deviceId, index).then(resolve); }; }),
+    }) });
+    app.tap({ row: 3, column: 8 });
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(['fire "work"']);
+    expect(hosted.deck.page).toBe("work");
+    time.advance(1_000);
+    answer?.();
+    time.advance(SWITCH_DELAY_MS.longest);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+    time.advance(3_000);
+    const image = app.imageAt(app.slotAt({ kind: "key", row: 0, column: 0 })) ?? "";
+    expect(Buffer.from(image.split(",")[1] ?? "", "base64").toString()).toContain("home");
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(['fire "work"', 'fire "home"']);
+    expect(app.pageRequests).toHaveLength(1);
+  });
+
+  it("follows the answer after the visible page's page key is pressed again", () => {
+    const { app, hosted, time } = host(deck(), { switchDelayMs: 100 });
+    app.tap({ row: 3, column: 8 });
+    app.tap({ row: 3, column: 8 }, 200);
+    expect(hosted.deck.page).toBe("work");
+    expect(app.pageRequests).toHaveLength(1);
+    time.advance(100);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+    expect(app.pageRequests).toHaveLength(1);
+  });
+
+  it("returns to the observed page after five seconds, follows a swipe back, and accepts a late answer", () => {
+    let answer: (() => void) | undefined;
+    const { app, hosted, time, logged } = host(deck(), { app: emulated => ({ ...emulated,
+      showDevicePage: (deviceId, index) => new Promise<void>(resolve => { answer = () => { void emulated.showDevicePage(deviceId, index).then(resolve); }; }),
+    }) });
+    app.tap({ row: 3, column: 8 });
+    time.advance(4_999);
+    expect(hosted.deck.page).toBe("home");
+    expect(logged).toHaveLength(0);
+    time.advance(1);
+    expect(hosted.deck.page).toBe("work");
+    expect(logged.filter(line => line.includes("unanswered"))).toHaveLength(1);
+    expect(logged[0]).toContain('"work"');
+    time.advance(1_000);
+    expect(logged.filter(line => line.includes("unanswered"))).toHaveLength(1);
+    app.swipe("previous");
+    time.flush();
+    app.swipe("next");
+    time.flush();
+    expect(hosted.deck.page).toBe("work");
+    answer?.();
+    time.advance(1_000);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+  });
+});
+
 /** A tree that shows one string. */
 const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
 
@@ -504,19 +580,22 @@ describe("the device's page", () => {
 
   it("keep the deck's page when the answer to a page it asked for and then left lands first, and take the later answer when it comes", () => {
     const delays = [SWITCH_DELAY_MS.shortest, SWITCH_DELAY_MS.longest];
-    const { time, app, hosted } = host(threePages(), { switchDelayMs: () => delays.shift() ?? SWITCH_DELAY_MS.shortest });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+      page("work", [at(3, 8, key({ show: () => label("home"), tap: showPage("home") })), at(0, 0, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
+      page("home", []), page("tasks", []),
+    ] });
+    const { time, app, hosted } = host(deck, { switchDelayMs: () => delays.shift() ?? SWITCH_DELAY_MS.shortest });
     app.tap(PAGE_KEY);
     time.advance(10);
-    // The key at 3,8 now draws home's "‹ Work": the deck is on home while the device still shows work.
-    app.tap(PAGE_KEY);
-    expect(hosted.deck.page).toBe("work");
-    expect(app.pageRequests.map((request) => request.pageIndex)).toEqual([1, 0]);
+    app.tap({ row: 0, column: 0 });
+    expect(hosted.deck.page).toBe("tasks");
+    expect(app.pageRequests.map((request) => request.pageIndex)).toEqual([1, 2]);
     time.advance(SWITCH_DELAY_MS.shortest - 10);
     expect(app.shownPage()).toBe(1);
-    expect(hosted.deck.page).toBe("work");
+    expect(hosted.deck.page).toBe("tasks");
     time.advance(SWITCH_DELAY_MS.longest);
-    expect(app.shownPage()).toBe(0);
-    expect(hosted.deck.page).toBe("work");
+    expect(app.shownPage()).toBe(2);
+    expect(hosted.deck.page).toBe("tasks");
     expect(app.pageRequests).toHaveLength(2);
   });
 
@@ -650,7 +729,7 @@ describe("the device's page", () => {
     let rejectSecond: ((reason: Error) => void) | undefined;
     let requests = 0;
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
-      page("work", [at(0, 0, key({ show: () => label("work"), tap: fire("work") })), at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+      page("work", [at(0, 0, key({ show: () => label("work"), tap: fire("work") })), at(0, 1, key({ show: () => label("tasks"), tap: showPage("tasks") })), at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
       page("home", [at(0, 0, key({ show: () => label("home"), tap: fire("home") })), at(3, 8, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
       page("tasks", [at(0, 0, key({ show: () => label("tasks"), tap: fire("tasks") }))]),
     ] });
@@ -663,7 +742,7 @@ describe("the device's page", () => {
       },
     }) });
     app.tap(PAGE_KEY);
-    app.tap(PAGE_KEY);
+    app.tap({ row: 0, column: 1 });
     expect(requests).toBe(2);
     time.advance(50);
     expect(app.shownPage()).toBe(1);
@@ -679,12 +758,16 @@ describe("the device's page", () => {
 
   it("keeps the observed page when overlapping requests both fail", async () => {
     const rejections: ((reason: Error) => void)[] = [];
-    const { app, hosted } = host(threePages(), { app: (emulated) => ({
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+      page("work", [at(3, 8, key({ show: () => label("home"), tap: showPage("home") })), at(0, 0, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
+      page("home", []), page("tasks", []),
+    ] });
+    const { app, hosted } = host(deck, { app: (emulated) => ({
       ...emulated,
       showDevicePage: () => new Promise<void>((_resolve, reject) => { rejections.push(reject); }),
     }) });
     app.tap(PAGE_KEY);
-    app.tap(PAGE_KEY);
+    app.tap({ row: 0, column: 0 });
     expect(rejections).toHaveLength(2);
     rejections[1]?.(new Error("second"));
     await Promise.resolve();
@@ -698,7 +781,7 @@ describe("the device's page", () => {
     let rejectFirst: ((reason: Error) => void) | undefined;
     let requests = 0;
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
-      page("work", [at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+      page("work", [at(3, 8, key({ show: () => label("home"), tap: showPage("home") })), at(0, 0, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
       page("home", [at(3, 8, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
       page("tasks", [at(3, 8, key({ show: () => label("tasks") }))]),
     ] });
@@ -711,7 +794,7 @@ describe("the device's page", () => {
       },
     }) });
     app.tap(PAGE_KEY);
-    app.tap(PAGE_KEY);
+    app.tap({ row: 0, column: 0 });
     time.advance(SWITCH_DELAY_MS.longest);
     expect(app.shownPage()).toBe(2);
     expect(hosted.deck.page).toBe("tasks");

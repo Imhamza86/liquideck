@@ -22,6 +22,9 @@
  * (`findings/08-device-checks.md`). If the current request fails while the
  * deck still wants that page, it returns to the device's last observed page,
  * including a page whose slots appeared during the request.
+ * A request that has not produced its page within five seconds gives way to
+ * the last observed page; a later appearance is still followed. Physical
+ * inputs resolve against their device's last observed page while waiting.
  *
  * Frames are drawn when something changed and on a timer otherwise: on the
  * frame tick while a tree moves, else when the deck says something next
@@ -43,6 +46,9 @@ import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDat
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { nativeTimer, type Timer } from "./timer.js";
 
+/** Allow far more than the observed 125 ms page switch while bounding a prompt that waits for a user decision. */
+const PAGE_ANSWER_MS = 5_000;
+
 /**
  * How a deck is hosted.
  *
@@ -63,7 +69,7 @@ export interface HostOptions {
   readonly committed?: boolean;
   /**
    * Where a refusal at a press, a failed run, or a failed image command or
-   * page request is logged.
+   * page request, including one that goes unanswered, is logged.
    *
    * `line` is one sentence saying what failed. `cause` is the value that was
    * thrown or rejected, typed `unknown` because anything can be thrown, and
@@ -271,10 +277,14 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const timer = options.timer ?? nativeTimer;
   /** The control each visible slot stands for, by slot id. */
   const controls = new Map<string, Control>();
+  /** The device from which each visible slot reports input. */
+  const slotPages = new Map<string, string>();
   /** The visible slot showing each control, by control id. */
   const slots = new Map<string, string>();
   /** The page each device that has shown a deck page shows, by the app's device id. */
   const devices = new Map<string, DevicePage>();
+  /** Deadline cancellation for the current request on each device. */
+  const pageDeadlines = new Map<string, () => void>();
   let cancel: (() => void) | undefined;
   let stopped = false;
   /** An elapsed-time deadline: a complete physical frame drains before another can start, regardless of wall-clock steps. */
@@ -371,14 +381,19 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
 
   /**
    * Take in that a device shows a deck page by its own slots: flip the deck
-   * to it, unless it is the device's answer to a page the surface asked for,
-   * or late news from a page the device was moving away from.
+   * to it when it answers the current request or reports another page,
+   * while treating a page the device was moving away from as late news.
    */
   function deviceShows(deviceId: string, page: string): void {
     const known = devices.get(deviceId);
+    if (known?.asked !== undefined && (page === known.asked.page || !known.asked.movingFrom.has(page))) {
+      pageDeadlines.get(deviceId)?.();
+      pageDeadlines.delete(deviceId);
+    }
     if (known?.asked !== undefined) {
       if (page === known.asked.page) {
         devices.set(deviceId, { shows: page, asked: undefined });
+        if (running.page !== page) running.pageShown(page);
         return;
       }
       if (known.asked.movingFrom.has(page)) {
@@ -394,6 +409,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   function showOnDevices(): void {
     const page = running.page;
     for (const [deviceId, known] of devices) {
+      if (known.asked !== undefined && known.shows === page) continue;
       const showing = known.asked?.page ?? known.shows;
       if (showing === undefined || showing === page) continue;
       const movingFrom = new Set(known.asked?.movingFrom);
@@ -401,12 +417,35 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       movingFrom.delete(page);
       const asked = { page, movingFrom };
       devices.set(deviceId, { shows: known.shows, asked });
+      pageDeadlines.get(deviceId)?.();
+      if (!stopped) {
+        const deadline = timer.elapsed() + PAGE_ANSWER_MS;
+        const expire = (): void => {
+          const remaining = deadline - timer.elapsed();
+          if (remaining > 0) {
+            pageDeadlines.set(deviceId, timer.schedule(expire, Math.ceil(remaining)));
+            return;
+          }
+          pageDeadlines.delete(deviceId);
+          const current = devices.get(deviceId);
+          if (stopped || current?.asked !== asked) return;
+          devices.set(deviceId, { shows: current.shows, asked: undefined });
+          const shown = current.shows;
+          options.log(`The page request for device ${deviceId} and page ${JSON.stringify(page)} went unanswered${shown === undefined ? "; no deck page was last observed" : `; returning to ${JSON.stringify(shown)}`}`);
+          if (shown !== undefined && running.page !== shown) {
+            input(`Showing the page ${JSON.stringify(shown)}`, () => { running.pageShown(shown); });
+          }
+        };
+        pageDeadlines.set(deviceId, timer.schedule(expire, PAGE_ANSWER_MS));
+      }
       app.showDevicePage(deviceId, pages.indexOf(page)).catch((error: unknown) => {
         options.log(`Failed to ask the device ${deviceId} to show the page ${JSON.stringify(page)}`, error);
         const current = devices.get(deviceId);
         // Only this request can revoke its pending state; an appearance or a
         // newer request may already have established a different page.
         if (stopped || current?.asked !== asked) return;
+        pageDeadlines.get(deviceId)?.();
+        pageDeadlines.delete(deviceId);
         devices.set(deviceId, { shows: current.shows, asked: undefined });
         const shown = current.shows;
         if (shown !== undefined && running.page === page) {
@@ -436,9 +475,20 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     schedule(0);
   }
 
+  /** Resolve physical input against the last page reported by its device. */
+  function slotInput(slot: string, what: string, deliver: () => void, outcome?: string): void {
+    input(what, () => {
+      const deviceId = slotPages.get(slot);
+      const shown = deviceId === undefined ? undefined : devices.get(deviceId)?.shows;
+      if (shown !== undefined && shown !== running.page) running.pageShown(shown);
+      deliver();
+    }, outcome);
+  }
+
   /** Revoke the slot's previous binding and any not-yet-drawn physical blank. */
   function forget(slot: string): void {
     const control = controls.get(slot);
+    slotPages.delete(slot);
     controls.delete(slot);
     blankSlices.delete(slot);
     if (control === undefined || slots.get(controlId(control)) !== slot) return;
@@ -461,6 +511,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       const control = controlOf(appearance);
       if (control === undefined) return;
       controls.set(appearance.slot, control);
+      slotPages.set(appearance.slot, appearance.deviceId);
       slots.set(controlId(control), appearance.slot);
       running.appeared(control);
       if (!drawsStrip && control.kind === "slice") blankSlices.add(appearance.slot);
@@ -474,27 +525,27 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     },
     keyDown(slot) {
       const control = controls.get(slot);
-      if (control?.kind === "key") input("A key going down", () => { running.keyDown(control.row, control.column); }, "failed");
+      if (control?.kind === "key") slotInput(slot, "A key going down", () => { running.keyDown(control.row, control.column); }, "failed");
     },
     keyUp(slot) {
       const control = controls.get(slot);
-      if (control?.kind === "key") input("A key coming up", () => { running.keyUp(control.row, control.column); });
+      if (control?.kind === "key") slotInput(slot, "A key coming up", () => { running.keyUp(control.row, control.column); });
     },
     dialTurned(slot, ticks) {
       const control = controls.get(slot);
-      if (control?.kind === "slice") input("A dial turning", () => { running.dialTurn(control.dial, ticks); });
+      if (control?.kind === "slice") slotInput(slot, "A dial turning", () => { running.dialTurn(control.dial, ticks); });
     },
     dialDown(slot) {
       const control = controls.get(slot);
-      if (control?.kind === "slice") input("A dial going down", () => { running.dialDown(control.dial); });
+      if (control?.kind === "slice") slotInput(slot, "A dial going down", () => { running.dialDown(control.dial); });
     },
     dialUp(slot) {
       const control = controls.get(slot);
-      if (control?.kind === "slice") input("A dial coming up", () => { running.dialUp(control.dial); });
+      if (control?.kind === "slice") slotInput(slot, "A dial coming up", () => { running.dialUp(control.dial); });
     },
     touched(slot) {
       const control = controls.get(slot);
-      if (control?.kind === "slice") input("A touch on the strip", () => { running.touch(control.dial); });
+      if (control?.kind === "slice") slotInput(slot, "A touch on the strip", () => { running.touch(control.dial); });
     },
     deviceConnected() {
       input("A device connecting", () => {
@@ -524,6 +575,8 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       // advance work that has not settled.
       showOnDevices();
       cancel?.();
+      for (const cancelPage of pageDeadlines.values()) cancelPage();
+      pageDeadlines.clear();
       cancel = undefined;
       running.stop();
     },
