@@ -22,11 +22,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { packageInputs } from "./needs-build.ts";
+import { digest, packageInputs } from "./needs-build.ts";
+import { packageDirectories } from "./package-directories.ts";
 
 /** The variable naming the packages a focused run has proven built, comma-separated. */
 export const PREBUILT_ENV = "LIQUIDECK_TEST_PREBUILT";
@@ -51,11 +51,8 @@ interface Stamp {
 /** The packages under `packagesDir`, by name. */
 export function workspacePackages(packagesDir: string): Map<string, WorkspacePackage> {
   const found = new Map<string, WorkspacePackage>();
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(packagesDir, entry.name);
+  for (const dir of packageDirectories(packagesDir)) {
     const manifestPath = join(dir, "package.json");
-    if (!existsSync(manifestPath)) continue;
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       name: string;
       dependencies?: Record<string, string>;
@@ -89,24 +86,6 @@ export function withDependencies(names: readonly string[], packages: ReadonlyMap
   };
   names.forEach(visit);
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Every file under `path` (itself, when it is a file), sorted. */
-function filesUnder(path: string): string[] {
-  if (!existsSync(path)) return [];
-  if (!statSync(path).isDirectory()) return [path];
-  return readdirSync(path)
-    .sort()
-    .flatMap((name) => filesUnder(join(path, name)));
-}
-
-/** A digest of the names, relative to `base`, and contents of every file under `paths`. */
-function digest(base: string, paths: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const file of paths.flatMap(filesUnder)) {
-    hash.update(relative(base, file)).update("\0").update(readFileSync(file)).update("\0");
-  }
-  return hash.digest("hex");
 }
 
 /** A digest of the build inputs of `pkg` as they are now. */
