@@ -22,6 +22,9 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
 import { BUILD_LOCK, BUILD_RECORD, focusedBuild, PACKAGES, PREBUILT_STAMPS, ROOT, SHARED_INPUTS } from "./ensure-built.ts";
 import { gitignoredSources, inputDigests, PREBUILT_ENV, withDependencies, workspacePackages, writeStamps } from "./prebuilt.ts";
 
@@ -70,6 +73,8 @@ if (hidden.length > 0) {
 try {
   await focusedBuild(BUILD_LOCK, BUILD_RECORD, async (holder) => {
     const before = inputDigests(closure, SHARED_INPUTS);
+    // Nx may restore a cached build or run a compiler that leaves obsolete files behind.
+    for (const pkg of closure) rmSync(join(pkg.dir, "dist"), { recursive: true, force: true });
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== PREBUILT_ENV));
     await holder.run("pnpm", ["exec", "nx", "run-many", "--targets=build", `--projects=${selected.join(",")}`, "--output-style=static"], { cwd: ROOT, env });
     writeStamps(PREBUILT_STAMPS, closure, SHARED_INPUTS, before);
