@@ -19,6 +19,7 @@
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import { defineKeptSource } from "../src/source.js";
 import { schemaViolations } from "../src/schema.js";
 import type { DataOf } from "../src/shape.js";
 import { createSource, compileSource, type SourceDefinition, type SourceLogEntry } from "../src/source-client.js";
@@ -187,18 +188,46 @@ describe("the types of a date and a field that may be missing", () => {
     expectTypeOf<Task>().toEqualTypeOf<{
       readonly title: string;
       readonly at: Date;
-      readonly due: Date | undefined;
-      readonly tags: readonly { readonly name: string }[] | undefined;
+      readonly due?: Date | undefined;
+      readonly tags?: readonly { readonly name: string }[] | undefined;
     }>();
   });
 
-  it("refuses a fetch that leaves out a field that may be missing rather than saying it is undefined", () => {
+  it("accepts absent and undefined optional fields, but requires other fields and their declared types", () => {
+    type Task = DataOf<{ title: "string"; "due?": "date" }>;
+    expectTypeOf<{ title: string }>().toExtend<Task>();
+    expectTypeOf<{ title: string; due: undefined }>().toExtend<Task>();
+    expectTypeOf<{ title: string; due: string }>().not.toExtend<Task>();
+    expectTypeOf<{ due: Date }>().not.toExtend<Task>();
+    const mutate = (task: Task) => {
+      // @ts-expect-error Shape data is readonly, including required fields.
+      task.title = "changed";
+      // @ts-expect-error Optional fields are readonly too.
+      task.due = undefined;
+    };
+    expectTypeOf(mutate).toBeFunction();
     compileSource({
       name: "forgetful",
       shape: { title: "string", "due?": "date" },
-      // @ts-expect-error `due` is missing: a fetch says `due: undefined` where a task has none.
       fetch: () => Promise.resolve({ title: "Someday" }),
     });
+  });
+
+  it("accepts a kept source with an absent optional date and rejects a wrong value", () => {
+    const focus = defineKeptSource({
+      name: "focus",
+      shape: { "at?": "date", "result?": "date" },
+      initial: { at: new Date("2026-11-02T10:41:00Z") },
+    });
+    expect(focus.name).toBe("focus");
+    // This invalid definition is checked by TypeScript, not evaluated at runtime.
+    const invalidFocus = () => defineKeptSource({
+      name: "invalidFocus",
+      shape: { "at?": "date", "result?": "date" },
+      // @ts-expect-error Optional date fields cannot contain strings.
+      initial: { at: "nope" },
+    });
+    expectTypeOf(invalidFocus).toBeFunction();
   });
 
   it("refuses a fetch that returns null or a string for a date", () => {

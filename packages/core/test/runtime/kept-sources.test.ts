@@ -44,7 +44,7 @@ describe("defineKeptSource (§9)", () => {
   });
 
   it("refuses a malformed shape", () => {
-    expect(() => defineKeptSource({ name: "bad", shape: { "?": "integer" }, initial: {} as never })).toThrow(RangeError);
+    expect(() => defineKeptSource({ name: "bad", shape: { "?": "integer" }, initial: {} })).toThrow(RangeError);
   });
 
   it("refuses an initial value outside the shape", () => {

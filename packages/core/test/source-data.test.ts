@@ -18,11 +18,35 @@ const arrivals = defineFeed({
   connect: () => Promise.resolve(),
 });
 
+const unavailable = defineSource({
+  name: "unavailable",
+  shape: { on: "boolean" },
+  fetch: () => Promise.reject(new Error("unavailable")),
+});
+
+const optionalFailure = defineSource({
+  name: "optionalFailure",
+  shape: { title: "string", "due?": "date" },
+  fetch: () => Promise.reject(new Error("unavailable")),
+});
+
+/** A source's required title can be read through a helper generic over its data. */
+const readTitle = <Data extends { readonly title: string }>(source: Source<Data>, view: View): string | undefined => view.data(source).value?.title;
+
 // Never called: `expectTypeOf(...).returns` asserts the inferred return type without running them.
 const readOverdue = (view: View) => view.data(overdue);
 const readArrivals = (view: View) => view.data(arrivals);
+const readUnavailable = (view: View) => view.data(unavailable);
+const readOptionalFailureTitle = (view: View) => readTitle(optionalFailure, view);
 
 describe("SourceData", () => {
+  it("accepts a fetch that always rejects without an explicit promise type", () => {
+    expectTypeOf<SourceData<typeof unavailable>>().toEqualTypeOf<{ readonly on: boolean }>();
+    expectTypeOf<SourceData<typeof optionalFailure>>().toEqualTypeOf<{ readonly title: string; readonly due?: Date | undefined }>();
+    expectTypeOf(readOptionalFailureTitle).returns.toEqualTypeOf<string | undefined>();
+    expectTypeOf(readUnavailable).returns.toEqualTypeOf<Reading<SourceData<typeof unavailable>>>();
+  });
+
   it("is the data a defined source delivers", () => {
     expectTypeOf<SourceData<typeof overdue>>().toEqualTypeOf<{ readonly count: number; readonly label: string }>();
   });
