@@ -57,8 +57,8 @@ is not running`. Write it, usually the export's own word. The deck cannot
   - Which day a date falls on is `within(due, days(now))` (today) or
     `within(due, days(now, 1, 3))` (the three days after today), from
     `@liquideck/core`, never hand-written day arithmetic.
-  - A field that may be missing ends in `?`, and the fetch says `undefined`
-    for it, never `null`.
+  - A field that may be missing ends in `?`. The fetch may omit it or set it
+    to `undefined`, never `null`.
   - A closed set of strings is `oneOf(...)`.
   - Parse a client's date string with `parseDate(value)` from
     `@liquideck/core`, before counting or filtering. Only `null` and

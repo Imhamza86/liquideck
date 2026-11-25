@@ -149,7 +149,9 @@ export function cutLine(text: string, box: {
 
 // @public
 export type DataOf<Shape extends DataShape> = {
-    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]: FieldValue<Shape[Field]> | (Field extends `${string}?` ? undefined : never);
+    readonly [Field in keyof Shape as Field extends `${string}?` ? never : Field]: FieldValue<Shape[Field]>;
+} & {
+    readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : never]?: FieldValue<Shape[Field]> | undefined;
 };
 
 // @public

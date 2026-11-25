@@ -184,19 +184,24 @@ describe("a refresh of a source with a date and a field that may be missing", ()
 describe("the types of a date and a field that may be missing", () => {
   it("types a date field as Date and a marked field as its kind or undefined, named without the ?", () => {
     type Task = DataOf<{ title: "string"; at: "date"; "due?": "date"; "tags?": [{ name: "string" }] }>;
-    expectTypeOf<Task>().toEqualTypeOf<{
-      readonly title: string;
-      readonly at: Date;
-      readonly due: Date | undefined;
-      readonly tags: readonly { readonly name: string }[] | undefined;
-    }>();
+    expectTypeOf<keyof Task>().toEqualTypeOf<"title" | "at" | "due" | "tags">();
+    expectTypeOf<Pick<Task, "title" | "at">>().toEqualTypeOf<{ readonly title: string; readonly at: Date }>();
+    expectTypeOf<Pick<Task, "due">>().toEqualTypeOf<{ readonly due?: Date | undefined }>();
+    expectTypeOf<Pick<Task, "tags">>().toEqualTypeOf<{ readonly tags?: Task["tags"] }>();
+    expectTypeOf<NonNullable<Task["tags"]>>().toExtend<readonly { readonly name: string }[]>();
+    expectTypeOf<readonly { readonly name: string }[]>().toExtend<NonNullable<Task["tags"]>>();
+    expectTypeOf<Pick<NonNullable<Task["tags"]>[number], "name">>().toEqualTypeOf<{ readonly name: string }>();
   });
 
-  it("refuses a fetch that leaves out a field that may be missing rather than saying it is undefined", () => {
+  it("accepts absent and undefined optional fields, but requires other fields and their declared types", () => {
+    type Task = DataOf<{ title: "string"; "due?": "date" }>;
+    expectTypeOf<{ title: string }>().toExtend<Task>();
+    expectTypeOf<{ title: string; due: undefined }>().toExtend<Task>();
+    expectTypeOf<{ title: string; due: string }>().not.toExtend<Task>();
+    expectTypeOf<{ due: Date }>().not.toExtend<Task>();
     compileSource({
       name: "forgetful",
       shape: { title: "string", "due?": "date" },
-      // @ts-expect-error `due` is missing: a fetch says `due: undefined` where a task has none.
       fetch: () => Promise.resolve({ title: "Someday" }),
     });
   });

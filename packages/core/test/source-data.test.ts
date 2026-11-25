@@ -18,17 +18,34 @@ const arrivals = defineFeed({
   connect: () => Promise.resolve(),
 });
 
+const unavailable = defineSource({
+  name: "unavailable",
+  shape: { on: "boolean" },
+  fetch: () => Promise.reject(new Error("unavailable")),
+});
+
 // Never called: `expectTypeOf(...).returns` asserts the inferred return type without running them.
 const readOverdue = (view: View) => view.data(overdue);
 const readArrivals = (view: View) => view.data(arrivals);
+const readUnavailable = (view: View) => view.data(unavailable);
 
 describe("SourceData", () => {
+  it("accepts a fetch that always rejects without an explicit promise type", () => {
+    expectTypeOf<Pick<SourceData<typeof unavailable>, "on">>().toEqualTypeOf<{ readonly on: boolean }>();
+    expectTypeOf(readUnavailable).returns.toEqualTypeOf<Reading<SourceData<typeof unavailable>>>();
+  });
+
   it("is the data a defined source delivers", () => {
-    expectTypeOf<SourceData<typeof overdue>>().toEqualTypeOf<{ readonly count: number; readonly label: string }>();
+    expectTypeOf<keyof SourceData<typeof overdue>>().toEqualTypeOf<"count" | "label">();
+    expectTypeOf<Pick<SourceData<typeof overdue>, "count" | "label">>().toEqualTypeOf<{ readonly count: number; readonly label: string }>();
   });
 
   it("is the stamped list of a feed's events", () => {
-    expectTypeOf<SourceData<typeof arrivals>>().toEqualTypeOf<readonly Stamped<{ readonly id: string }>[]>();
+    type Actual = SourceData<typeof arrivals>;
+    type Expected = readonly Stamped<{ readonly id: string }>[];
+    expectTypeOf<Actual>().toExtend<Expected>();
+    expectTypeOf<Expected>().toExtend<Actual>();
+    expectTypeOf<Pick<Actual[number], "id">>().toEqualTypeOf<{ readonly id: string }>();
   });
 
   it("is unknown for a source of unknown data", () => {

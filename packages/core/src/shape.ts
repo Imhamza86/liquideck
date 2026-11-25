@@ -85,13 +85,14 @@ export type FieldValue<Kind extends FieldKind> =
 
 /**
  * The data a shape describes, preserving closed choices and optional fields.
+ * An optional field may be absent or undefined.
  *
  * @typeParam Shape - The shape.
  *
  * @public
  */
 export type DataOf<Shape extends DataShape> = {
-  readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : Field]:
-    | FieldValue<Shape[Field]>
-    | (Field extends `${string}?` ? undefined : never);
+  readonly [Field in keyof Shape as Field extends `${string}?` ? never : Field]: FieldValue<Shape[Field]>;
+} & {
+  readonly [Field in keyof Shape as Field extends `${infer Name}?` ? Name : never]?: FieldValue<Shape[Field]> | undefined;
 };
