@@ -1,29 +1,34 @@
 /** Credential-bearing callbacks must not leak values or start after cancellation. */
 import { describe, expect, it } from "vitest";
 
-import { action, across, defineActions, defineFeed, key, liveWorld, mountDeck } from "../../src/index.js";
+import { action, across, defineActions, defineFeed, defineSource, key, liveWorld, mountDeck } from "../../src/index.js";
 import { MONDAY, flush, oneKey, onePage, storeWith, tap } from "./helpers.js";
 
 describe("live world credential-bearing callbacks", () => {
   it("gives action and feed callbacks only their declared secrets, without the world", async () => {
-    const store = storeWith({ actionToken: "fixture-action", feedToken: "fixture-feed", otherToken: "fixture-other" });
-    const contexts: { readonly kind: string; readonly hasWorld: boolean; readonly names: readonly string[]; readonly undeclared: unknown }[] = [];
+    const store = storeWith({ actionToken: "fixture-action", feedToken: "fixture-feed", fetchToken: "fixture-fetch", otherToken: "fixture-other" });
+    const contexts: { readonly kind: string; readonly keys: readonly PropertyKey[]; readonly names: readonly string[]; readonly undeclared: unknown }[] = [];
     const { run } = defineActions({ secrets: ["actionToken"] }, { run: action((_: undefined, context) => {
-      contexts.push({ kind: "action", hasWorld: "world" in context, names: Object.keys(context.secrets), undeclared: Reflect.get(context.secrets, "otherToken") });
+      contexts.push({ kind: "action", keys: Reflect.ownKeys(context), names: Object.keys(context.secrets), undeclared: Reflect.get(context.secrets, "otherToken") });
     }) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: {}, secrets: ["feedToken"], connect: context => {
-      contexts.push({ kind: "feed", hasWorld: "world" in context, names: Object.keys(context.secrets), undeclared: Reflect.get(context.secrets, "otherToken") });
+      contexts.push({ kind: "feed", keys: Reflect.ownKeys(context), names: Object.keys(context.secrets), undeclared: Reflect.get(context.secrets, "otherToken") });
       return new Promise<void>(() => undefined);
     } });
+    const poll = defineSource({ name: "poll", shape: {}, secrets: ["fetchToken"], fetch: context => {
+      contexts.push({ kind: "fetch", keys: Reflect.ownKeys(context), names: Object.keys(context.secrets), undeclared: Reflect.get(context.secrets, "otherToken") });
+      return Promise.resolve({});
+    } });
     const world = liveWorld({ secrets: store });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: run() })), { at: MONDAY, world,  log: () => undefined });
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null, tap: run() })), { at: MONDAY, world,  log: () => undefined });
     tap(deck, 0, 0);
     await flush();
     expect(contexts).toEqual(expect.arrayContaining([
-      { kind: "action", hasWorld: false, names: ["actionToken"], undeclared: undefined },
-      { kind: "feed", hasWorld: false, names: ["feedToken"], undeclared: undefined },
+      { kind: "action", keys: ["now", "signal", "after", "read", "write", "secrets"], names: ["actionToken"], undeclared: undefined },
+      { kind: "feed", keys: ["emit", "signal", "secrets"], names: ["feedToken"], undeclared: undefined },
+      { kind: "fetch", keys: ["secrets", "read"], names: ["fetchToken"], undeclared: undefined },
     ]));
-    expect(contexts).toHaveLength(2);
+    expect(contexts).toHaveLength(3);
     deck.stop();
   });
 

@@ -4,6 +4,24 @@ import * as core from "../src/index.js";
 import { action, defineActions, defineFeed, key, liveWorld, mountDeck } from "../src/index.js";
 import { flush, MONDAY, oneKey, storeWith } from "./runtime/helpers.js";
 
+it("scrubs a value the world read when a wrapper rebuilds the request with its own signal", async () => {
+  vi.useFakeTimers();
+  try {
+    const token = "fixture-tok-rebuiltSignal";
+    let reads = 0;
+    const secrets = { read: (name: string) => name !== "rebuiltSignalToken" ? Promise.resolve(undefined) : ++reads === 1 ? Promise.resolve(token) : new Promise<string | undefined>(() => undefined), howToStore: () => "Store it." };
+    const inner = liveWorld({ secrets });
+    const world = { ...inner, secrets: inner.secrets, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) };
+    const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["rebuiltSignalToken"], connect: ({ secrets: values, emit }) => { emit({ n: values.rebuiltSignalToken as unknown as number }); return new Promise<void>(() => undefined); } });
+    const lines: string[] = [];
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world, log: line => { lines.push(line); } });
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(lines.join("\n")).toContain("event outside its shape was dropped");
+    expect(lines.join("\n")).not.toContain(token);
+    deck.stop();
+  } finally { vi.useRealTimers(); }
+});
+
 it("exposes the store the live world reads", () => {
   const secrets = storeWith({ token: "fixture-store" });
   expect(liveWorld({ secrets }).secrets).toBe(secrets);

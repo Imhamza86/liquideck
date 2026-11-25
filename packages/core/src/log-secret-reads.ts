@@ -1,7 +1,7 @@
 /** Read declared names for a mount's log boundary, independently of its world. */
 import { observeSecretNames } from "./secret-names.js";
 import { noSecrets, type SecretStore } from "./secret-store.js";
-import type { SecretRecorder } from "./secret-recorder.js";
+import { observeSecretStore, type SecretRecorder } from "./secret-recorder.js";
 
 /** A slow store cannot delay log output beyond one second. */
 const LOG_SECRET_READ_DEADLINE_MS = 1_000;
@@ -12,6 +12,7 @@ const LOG_SECRET_READ_DEADLINE_MS = 1_000;
  */
 export function logSecretReads(store: SecretStore, sink: { readonly record: SecretRecorder; hold(): () => void }): { refresh(): void; close(): void } {
   if (store === noSecrets) return { refresh: () => undefined, close: () => undefined };
+  const unobserve = observeSecretStore(store, sink.record);
   const names = new Set<string>();
   const holds = new Set<() => void>();
   let closed = false;
@@ -36,6 +37,7 @@ export function logSecretReads(store: SecretStore, sink: { readonly record: Secr
   return { refresh, close: () => {
     closed = true;
     subscription.close();
+    unobserve();
     for (const release of holds) release();
   } };
 }

@@ -22,10 +22,12 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-import { MissingSecretError, type SecretStore } from "./secret-store.js";
+// The empty store is named by the public documentation links below.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+import { MissingSecretError, noSecrets, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
-import { recordSecret } from "./secret-recorder.js";
+import { secretStoreRecorder } from "./secret-recorder.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -77,15 +79,25 @@ export interface Connection {
  */
 export interface World {
   /**
-   * The store this world reads for its declared secrets. The mount also reads
-   * every name declared in the process to protect its log, including names
-   * declared by other decks. It skips these reads for `noSecrets`. A wrapper
-   * that rebuilds a world must pass the inner world's store. The mount reads
-   * at startup, when it learns
-   * a declaration, on refresh, and before logging. A missing or rejected read
-   * contributes no value; lines still go out after reads settle or the
-   * one-second deadline. Values successfully read are removed in raw and
-   * JSON-escaped form, and retained for the mount's late output.
+   * The store this world reads the secrets its sources, feeds and action
+   * groups declare from. The mount reads every name declared in the process,
+   * including by other decks, at mount, when a name is declared, before each
+   * fetch and connection, and before each log line. It skips these reads only
+   * for the exact {@link noSecrets} object; a copy is read like any store.
+   *
+   * A line waits for its pending reads to settle or for the 1000 ms
+   * `LOG_SECRET_READ_DEADLINE_MS` timer to fire, whichever happens first;
+   * stop also releases it. The timer uses
+   * elapsed time rather than the deck clock, and the event loop may delay it.
+   * The line is written with values read so far removed. A value never read
+   * may remain if its read is pending, rejects or finds nothing. Values read
+   * remain patterns for later lines, in raw and JSON-escaped form, even if
+   * the store stops returning them.
+   *
+   * A wrapper that rebuilds a world passes the inner world's store. If it
+   * passes another store, values read by the inner world may reach the log.
+   * Core records reads performed by {@link liveWorld}; a custom world that
+   * reads the store itself does not report those reads to the mount.
    */
   readonly secrets: SecretStore;
   /**
@@ -234,7 +246,7 @@ export interface KeptStore {
  * @public
  */
 export interface LiveWorldOptions {
-  /** Where declared secrets are read. A host with no secrets passes `noSecrets`. */
+  /** The store its sources, feeds and action groups read; it becomes {@link World.secrets} for log protection. A host with no secrets passes {@link noSecrets}. */
   readonly secrets: SecretStore;
   /**
    * Where kept sources are kept, by name. Left out, in memory for the
@@ -267,11 +279,12 @@ function keptInternals(source: Source<unknown>): KeptInternals {
  * Read every secret a group or feed declares, or fail with a
  * {@link MissingSecretError} naming the first one that is not stored.
  */
-async function secretsFor(store: SecretStore, names: readonly string[], who: string, request: object): Promise<Readonly<Record<string, string>>> {
+async function secretsFor(store: SecretStore, names: readonly string[], who: string): Promise<Readonly<Record<string, string>>> {
   const secrets: Record<string, string> = {};
+  const record = secretStoreRecorder(store);
   for (const name of names) {
     const value = await store.read(name);
-    recordSecret(request, name, value);
+    record(name, value);
     if (value === undefined || value === "") {
       throw new MissingSecretError(who, { name, howToStore: store.howToStore(name) });
     }
@@ -307,7 +320,7 @@ export function liveWorld(options: LiveWorldOptions): World {
     secrets: store,
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
-      const secrets = await secretsFor(store, request.secrets, request.action, request.context);
+      const secrets = await secretsFor(store, request.secrets, request.action);
       request.context.signal.throwIfAborted();
       const scrub = scrubberOf(secrets);
       const { now, signal, after, read, write } = request.context;
@@ -342,7 +355,7 @@ export function liveWorld(options: LiveWorldOptions): World {
     async connect(source, connection) {
       const internals = sourceInternals(source);
       if (internals.kind !== "feed") throw new TypeError(`${source.name} is a polled source; only a feed connects.`);
-      const secrets = await secretsFor(store, internals.secrets, source.name, connection);
+      const secrets = await secretsFor(store, internals.secrets, source.name);
       connection.signal.throwIfAborted();
       try {
         await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });

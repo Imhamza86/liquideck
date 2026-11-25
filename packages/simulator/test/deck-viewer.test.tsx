@@ -30,6 +30,8 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
  */
 import { noSecrets } from "@liquideck/core";
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type SecretStore, type World } from "@liquideck/core";
@@ -336,6 +338,56 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("keeps a world-read secret out of the log when a wrapper rebuilds the request with its own signal", async () => {
+    const token = "fixture-simulator-world-read";
+    const bundled = await build({
+      entryPoints: [fileURLToPath(new URL("../src/page/main.ts", import.meta.url))],
+      bundle: true, platform: "node", format: "esm", write: false,
+      plugins: [{ name: "deck", setup(builder) {
+        builder.onResolve({ filter: /^liquideck:deck$/ }, () => ({ path: "deck", namespace: "fixture" }));
+        builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ resolveDir: process.cwd(), loader: "js", contents: `
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, key, page } from "@liquideck/core";
+const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["simulatorWorldToken"], connect: ({ secrets, emit }) => { emit({ n: secrets.simulatorWorldToken }); return new Promise(() => undefined); } });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+` }));
+      } }],
+    });
+    const output = bundled.outputFiles[0];
+    if (output === undefined) throw new Error("The simulator page did not build.");
+    const worldBinding = "world: liveWorld({ secrets })";
+    const viewerBinding = "mountDeckViewer(root, deck_default,";
+    expect(output.text).toContain(worldBinding);
+    expect(output.text).toContain(viewerBinding);
+    const source = output.text
+      .replace(worldBinding, "world: ((inner) => ({ ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) }))(liveWorld({ secrets }))")
+      .replace(viewerBinding, "globalThis.__guardViewer = mountDeckViewer(root, deck_default,");
+    const doc = new FakeDocument();
+    const root = doc.createElement("main");
+    Object.defineProperty(doc, "getElementById", { value: () => root });
+    vi.stubGlobal("document", doc);
+    let calls = 0;
+    vi.stubGlobal("fetch", (path: string) => !path.endsWith("simulatorWorldToken") ? Promise.resolve(new Response("missing", { status: 404 })) : ++calls === 1 ? Promise.resolve(new Response(token)) : new Promise<Response>(() => undefined));
+    const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+      await vi.advanceTimersByTimeAsync(1_001);
+      const lines = logs.mock.calls.map(call => String(call[0])).join("\n");
+      expect(lines).toContain("dropped");
+      expect(lines).not.toContain(token);
+    } finally {
+      const viewer: unknown = Reflect.get(globalThis, "__guardViewer");
+      if (typeof viewer === "object" && viewer !== null) {
+        const stop: unknown = Reflect.get(viewer, "stop");
+        if (typeof stop === "function") Reflect.apply(stop, viewer, []);
+      }
+      Reflect.deleteProperty(globalThis, "__guardViewer");
+      logs.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("protects a never-read secret with a rebuilt feed context", async () => {
     const token = 'fixture-viewer-"token';
     const secrets: SecretStore = { read: name => Promise.resolve(name === "viewerToken" ? token : undefined), howToStore: () => "Store it." };

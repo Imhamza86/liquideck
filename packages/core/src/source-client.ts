@@ -9,7 +9,7 @@ import { schemaFor, schemaViolations } from "./schema.js";
 import { declareSecretNames } from "./secret-names.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
-import { recordSecret } from "./secret-recorder.js";
+import { secretStoreRecorder } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
@@ -312,11 +312,12 @@ const NO_SECRETS: SecretStore = {
  */
 async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore, deck: DeckReads): Promise<FetchOutcome<Data>> {
   const secrets: Record<string, string> = {};
+  const record = secretStoreRecorder(store);
   for (const name of definition.secrets) {
     let value: string | undefined;
     try {
       value = await store.read(name);
-      recordSecret(deck, name, value);
+      record(name, value);
     } catch (error: unknown) {
       return {
         event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
