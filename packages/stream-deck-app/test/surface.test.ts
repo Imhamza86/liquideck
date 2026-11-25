@@ -621,12 +621,58 @@ describe("the device's page", () => {
     expect(app.pageRequests).toEqual([]);
   });
 
-  it("log a request the SDK fails to send and go on", async () => {
-    const { app, hosted, logged } = host(threePages(), { app: (emulated) => ({ ...emulated, showDevicePage: () => Promise.reject(new Error("not declared")) }) });
+  it("returns to the observed page after a rejected request and delivers its next press there", async () => {
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+      page("work", [at(0, 0, key({ show: () => label("work"), tap: fire("work") })), at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+      page("home", [at(0, 0, key({ show: () => label("home"), tap: fire("home") }))]),
+    ] });
+    let reportWork: (() => void) | undefined;
+    const { app, hosted, logged, fired } = host(deck, { app: (emulated) => ({
+      ...emulated,
+      listen: (listeners) => { emulated.listen({ ...listeners, slotAppeared: (appearance) => {
+        if (appearance.pageIndex === 0 && appearance.kind === "key") reportWork = () => { listeners.slotAppeared(appearance); };
+        listeners.slotAppeared(appearance);
+      } }); },
+      showDevicePage: () => Promise.reject(new Error("not declared")),
+    }) });
     app.tap(PAGE_KEY);
-    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    await Promise.resolve();
     expect(logged).toEqual([`Failed to ask the device ${app.deviceId} to show the page "home": not declared`]);
-    expect(hosted.deck.page).toBe("home");
+    expect(app.shownPage()).toBe(0);
+    expect(hosted.deck.page).toBe("work");
+    expect(reportWork).toBeDefined();
+    reportWork?.();
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(["fire \"work\""]);
+  });
+
+  it("does not let an older rejection undo a later accepted request", async () => {
+    let rejectFirst: ((reason: Error) => void) | undefined;
+    let requests = 0;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+      page("work", [at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+      page("home", [at(3, 8, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
+      page("tasks", [at(3, 8, key({ show: () => label("tasks") }))]),
+    ] });
+    const { time, app, hosted } = host(deck, { app: (emulated) => ({
+      ...emulated,
+      showDevicePage: (deviceId, pageIndex) => {
+        requests += 1;
+        if (requests === 1) return new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+        return emulated.showDevicePage(deviceId, pageIndex);
+      },
+    }) });
+    app.tap(PAGE_KEY);
+    app.tap(PAGE_KEY);
+    time.advance(SWITCH_DELAY_MS.longest);
+    expect(app.shownPage()).toBe(2);
+    expect(hosted.deck.page).toBe("tasks");
+    expect(requests).toBe(2);
+    expect(rejectFirst).toBeDefined();
+    rejectFirst?.(new Error("late rejection"));
+    await Promise.resolve();
+    expect(app.shownPage()).toBe(2);
+    expect(hosted.deck.page).toBe("tasks");
   });
 });
 

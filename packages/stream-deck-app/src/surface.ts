@@ -19,7 +19,8 @@
  * device's answer, the asked-for page's slots appearing, is not taken for a
  * flip of its own. Until that answer comes, slots that appear for a page the
  * device was moving away from are late news and do not move the deck back
- * (`findings/08-device-checks.md`).
+ * (`findings/08-device-checks.md`). If the current request fails, the deck
+ * returns to the device's last observed page.
  *
  * Frames are drawn when something changed and on a timer otherwise: on the
  * frame tick while a tree moves, else when the deck says something next
@@ -394,9 +395,21 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       const movingFrom = new Set(known.asked?.movingFrom);
       movingFrom.add(showing);
       movingFrom.delete(page);
-      devices.set(deviceId, { shows: known.shows, asked: { page, movingFrom } });
+      const asked = { page, movingFrom };
+      devices.set(deviceId, { shows: known.shows, asked });
       app.showDevicePage(deviceId, pages.indexOf(page)).catch((error: unknown) => {
         options.log(`Failed to ask the device ${deviceId} to show the page ${JSON.stringify(page)}`, error);
+        const current = devices.get(deviceId);
+        // Only this request can revoke its pending state; an appearance or a
+        // newer request may already have established a different page.
+        if (stopped || current?.asked !== asked) return;
+        devices.set(deviceId, { shows: current.shows, asked: undefined });
+        const shown = current.shows;
+        if (shown !== undefined && running.page === page) {
+          input(`Showing the page ${JSON.stringify(shown)}`, () => { running.pageShown(shown); });
+        } else {
+          schedule(0);
+        }
       });
     }
   }
