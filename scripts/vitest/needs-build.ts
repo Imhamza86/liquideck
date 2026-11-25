@@ -1,7 +1,9 @@
 /** Input inventories and completion records for workspace test builds. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
+
+import { packageDirectories } from "./package-directories.ts";
 
 /** The build inputs shared by full and focused test builds. */
 export function packageInputs(dir: string, sharedInputs: readonly string[] = []): string[] {
@@ -44,13 +46,12 @@ function pathsIn(value: unknown): string[] {
 
 /** The complete current inventory, ordered independently of filesystem enumeration. */
 export function buildInventory(packagesDir: string, sharedInputs: readonly string[]): PackageRecord[] {
-  return readdirSync(packagesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name)).map((entry) => {
-    const dir = join(packagesDir, entry.name);
+  return packageDirectories(packagesDir).map((dir) => {
     const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Record<string, unknown>;
     const declared = [...new Set([manifest["main"], manifest["types"], manifest["bin"], manifest["exports"]].flatMap(pathsIn))];
     if (declared.some((path) => path.includes("*"))) throw new Error(`${dir} declares a wildcard output that cannot be checked.`);
     const outputs = declared.map((path) => resolve(dir, path)).sort();
-    return { dir: entry.name, inputs: digest(dir, packageInputs(dir, sharedInputs)), outputs };
+    return { dir: basename(dir), inputs: digest(dir, packageInputs(dir, sharedInputs)), outputs };
   });
 }
 

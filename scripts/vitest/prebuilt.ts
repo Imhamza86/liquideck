@@ -22,10 +22,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { digest, packageInputs } from "./needs-build.ts";
+import { packageDirectories } from "./package-directories.ts";
 
 /** The variable naming the packages a focused run has proven built, comma-separated. */
 export const PREBUILT_ENV = "LIQUIDECK_TEST_PREBUILT";
@@ -50,11 +51,8 @@ interface Stamp {
 /** The packages under `packagesDir`, by name. */
 export function workspacePackages(packagesDir: string): Map<string, WorkspacePackage> {
   const found = new Map<string, WorkspacePackage>();
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(packagesDir, entry.name);
+  for (const dir of packageDirectories(packagesDir)) {
     const manifestPath = join(dir, "package.json");
-    if (!existsSync(manifestPath)) continue;
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       name: string;
       dependencies?: Record<string, string>;

@@ -111,10 +111,14 @@ describe("withLock", () => {
 
   it("identifies a live-looking owner at the deadline without removing it", async () => {
     const lock = lockPath();
-    const owner = `owner-${String(process.pid)}-reused`;
+    const owner = `owner-${String(process.pid)}-g${String(process.pid)}-reused`;
     mkdirSync(lock);
     writeFileSync(join(lock, owner), "");
-    await expect(withLock(lock, () => "unreachable", 150)).rejects.toThrow(new RegExp(`stuck.*${owner}|${owner}.*stuck`));
+    const result = await withLock(lock, () => "unreachable", 150).then(() => "no error", (error: unknown) => error instanceof Error ? error.message : String(error));
+    expect(result).toContain(lock);
+    expect(result).toContain(owner);
+    expect(result).toContain("may still be running");
+    expect(result).toContain("no test run or build in this checkout is active");
     expect(existsSync(join(lock, owner))).toBe(true);
   });
 });

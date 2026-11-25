@@ -19,14 +19,15 @@
  * exactly as that build left them, and fails the run when they are not.
  */
 
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { TestProject } from "vitest/node";
 
-import { acquireLock, withLock, type BuildLock } from "./build-lock.ts";
+import { acquireLock, releaseAfterError, withLock, type BuildLock } from "./build-lock.ts";
 import { buildInventory, needsBuild, writeBuildRecord } from "./needs-build.ts";
+import { packageDirectories } from "./package-directories.ts";
 import { assertPrebuilt, PREBUILT_ENV } from "./prebuilt.ts";
 
 /** The repository root. */
@@ -65,8 +66,7 @@ export async function prepareTestRun(lock: string, prepare: (holder: BuildLock) 
     await prepare(holder);
     return () => { holder.release(); };
   } catch (error) {
-    holder.release();
-    throw error;
+    releaseAfterError(holder, error);
   }
 }
 
@@ -77,8 +77,8 @@ async function buildIfNeeded(
   if (!needsBuild(packagesDir, sharedInputs, record)) return;
   rmSync(record, { force: true });
   const before = buildInventory(packagesDir, sharedInputs);
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (entry.isDirectory()) rmSync(join(packagesDir, entry.name, "dist"), { recursive: true, force: true });
+  for (const dir of packageDirectories(packagesDir)) {
+    rmSync(join(dir, "dist"), { recursive: true, force: true });
   }
   await build(holder);
   writeBuildRecord(packagesDir, sharedInputs, record, before);

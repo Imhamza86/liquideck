@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 const WAIT_MS = 15 * 60 * 1000;
 /** Delay between ownership checks. */
 const POLL_MS = 100;
+/** A lock can protect a running test even after its build has finished. */
+const RECOVERY = "A test run or build may still be running. Delete the lock directory only once no test run or build in this checkout is active, then retry.";
 
 /** Only ESRCH proves that a process or process group no longer exists. */
 function isAlive(pid: number): boolean {
@@ -72,7 +74,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS): Promise<Bu
         if (code !== "ENOENT" && code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
       }
       if (Date.now() >= deadline) {
-        throw new Error(`Build lock ${lockDir} may be stuck (owner and process group: ${observed}, possibly reused ids). Once no test run is building, delete the lock directory and retry.`);
+        throw new Error(`Build lock ${lockDir} may be stuck (owner and process group: ${observed}, possibly reused ids). ${RECOVERY}`);
       }
       await new Promise((done) => setTimeout(done, POLL_MS));
     }
@@ -118,7 +120,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS): Promise<Bu
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               child.unref();
-              reject(new Error(`Build process group ${String(group)} exceeded the wait for lock ${lockDir} (${owner}). Once no test run is building, remove the lock if it remains and retry.`));
+              reject(new Error(`Build process group ${String(group)} exceeded the wait for lock ${lockDir} (${owner}). ${RECOVERY}`));
             }, waitMs);
           }),
         ]);
@@ -127,7 +129,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS): Promise<Bu
       }
       const groupDeadline = Date.now() + waitMs;
       while (isAlive(-group)) {
-        if (Date.now() >= groupDeadline) throw new Error(`Build process group ${String(group)} is still alive for lock ${lockDir} (${owner}). Once no test run is building, remove the lock if it remains and retry.`);
+        if (Date.now() >= groupDeadline) throw new Error(`Build process group ${String(group)} is still alive for lock ${lockDir} (${owner}). ${RECOVERY}`);
         await new Promise((done) => setTimeout(done, POLL_MS));
       }
       const idleOwner = `owner-${String(process.pid)}-${token}`;
@@ -137,7 +139,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS): Promise<Bu
     },
     release() {
       if (group !== undefined && isAlive(-group)) {
-        throw new Error(`Build process group ${String(group)} is still alive; retaining lock ${lockDir} (${owner}). Once no test run is building, delete the lock directory and retry.`);
+        throw new Error(`Build process group ${String(group)} is still alive; retaining lock ${lockDir} (${owner}). ${RECOVERY}`);
       }
       const entries = readdirSync(lockDir);
       if (entries.length !== 1 || entries[0] !== owner) throw new Error(`Build lock ownership changed at ${lockDir}; inspect it before retrying.`);
@@ -148,12 +150,27 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS): Promise<Bu
   };
 }
 
+/** Preserve the original failure when releasing the lock also fails. */
+export function releaseAfterError(holder: BuildLock, error: unknown): never {
+  try {
+    holder.release();
+  } catch (releaseError) {
+    const original = error instanceof Error ? error.message : String(error);
+    const detail = releaseError instanceof Error ? releaseError.message : String(releaseError);
+    throw new AggregateError([error, releaseError], `${original}\nCould not release the build lock: ${detail}`, { cause: releaseError });
+  }
+  throw error;
+}
+
 /** Run an action while holding the checkout lock. */
 export async function withLock<T>(lockDir: string, action: (holder: BuildLock) => T | Promise<T>, waitMs = WAIT_MS): Promise<T> {
   const holder = await acquireLock(lockDir, waitMs);
+  let result: T;
   try {
-    return await action(holder);
-  } finally {
-    holder.release();
+    result = await action(holder);
+  } catch (error) {
+    releaseAfterError(holder, error);
   }
+  holder.release();
+  return result;
 }

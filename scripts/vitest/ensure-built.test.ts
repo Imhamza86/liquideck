@@ -122,6 +122,29 @@ it("builds only once for concurrent starters", async () => {
   expect(builds).toBe(1);
 });
 
+it("starts with an ignored output directory left by a removed package", async () => {
+  mkdirSync(join(packages, "old/dist"), { recursive: true });
+  writeFileSync(join(packages, "old/dist/old.js"), "leftover");
+  let builds = 0;
+  await ensureBuilt(packages, [], lock, record, () => { builds += 1; emit(); });
+  await ensureBuilt(packages, [], lock, record, () => { builds += 1; emit(); });
+  expect(builds).toBe(1);
+  expect(existsSync(join(packages, "a/dist/index.js"))).toBe(true);
+  expect(existsSync(join(packages, "old/dist/old.js"))).toBe(true);
+});
+
+it("preserves the preparation error if releasing the lock also fails", async () => {
+  const original = new Error("preparation failed");
+  const result = await prepareTestRun(lock, () => {
+    writeFileSync(join(lock, "unexpected"), "");
+    throw original;
+  }).then(() => undefined, (error: unknown) => error);
+  expect(result).toBeInstanceOf(AggregateError);
+  if (!(result instanceof AggregateError)) throw new Error("Expected both failures");
+  expect(result.message).toMatch(/preparation failed[\s\S]*ownership changed/);
+  expect(result.errors).toContain(original);
+});
+
 it("does not reuse emitted output when a build fails after emitting it", async () => {
   let finish: (() => void) | undefined;
   let emitted: (() => void) | undefined;
@@ -197,6 +220,8 @@ it("bounds a build that does not finish and keeps its lock while its group lives
     await waitFor(() => existsSync(join(root, "emitted")));
     const outcome = await Promise.race([operation, new Promise<string>((resolve) => setTimeout(() => { resolve("unbounded"); }, 500))]);
     expect(outcome).not.toBe("unbounded");
+    expect(outcome).toContain("exceeded the wait");
+    expect(outcome).toContain("retaining lock");
     expect(outcome).toContain(lock);
     expect(existsSync(lock)).toBe(true);
   } finally {
