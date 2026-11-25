@@ -7,9 +7,11 @@
 
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
-import type { SecretStore } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
+import { protectSecretText, recordSecret } from "./secret-recorder.js";
+import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { KeptSource, MissingSecret } from "./types.js";
+import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
 
 /**
  * What a polled source's fetch is given: what it needs from outside that it
@@ -174,67 +176,6 @@ export const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const DEFAULT_CADENCE_MS = 30_000;
 
 /**
- * One delivery of data from a source.
- *
- * @typeParam Data - The type of the data, as the source's shape describes it.
- */
-export interface DataEvent<Data> {
-  /** Discriminates a data event from a failure. */
-  readonly type: "data";
-  /** The data, conforming to the source's schema. */
-  readonly data: Data;
-}
-
-/**
- * The one error shape: a refresh that produced no data.
- *
- * A failure is a value, not an exception. It reaches subscribers the same way
- * data does, so whatever is downstream can show that its last data is stale
- * rather than crash or show a zero it never received. The event is plain
- * JSON-serialisable data, so a scenario can record one; the thrown value
- * itself goes to the log, not here.
- */
-export interface FailureEvent {
-  /** Discriminates a failure from a data event. */
-  readonly type: "failure";
-  /** Why there is no data, for a log or a person: the error's own message. */
-  readonly message: string;
-  /**
-   * The secret the fetch could not run without, when that is why: one the
-   * source declares that is not stored, or is stored empty. Absent for any
-   * other failure, a store that could not be read among them.
-   */
-  readonly missingSecret?: MissingSecret;
-}
-
-/**
- * Everything a source emits: data, or a failure. Every refresh produces
- * exactly one of these.
- *
- * @typeParam Data - The type of the data, as the source's shape describes it.
- */
-export type SourceEvent<Data> = DataEvent<Data> | FailureEvent;
-
-/**
- * One line of a source's log: which source, what it emitted, and for a
- * failure, what was thrown or which violations were found.
- *
- * The event is the same value subscribers received, so the log and the deck
- * never disagree about what happened.
- */
-export interface SourceLogEntry {
-  /** The name of the source. */
-  readonly source: string;
-  /** The event the refresh produced. */
-  readonly event: SourceEvent<unknown>;
-  /**
-   * For a failure, the reason as the runtime saw it: the value the fetch
-   * threw, or the list of schema violations in the data. Absent for data.
-   */
-  readonly cause?: unknown;
-}
-
-/**
  * Where a source's log lines go. The default writes to the console.
  */
 export type SourceLog = (entry: SourceLogEntry) => void;
@@ -319,7 +260,7 @@ const NO_DECK: DeckReads = {
  * @returns A live source.
  */
 export function createSource<Data>(definition: SourceDefinition<Data>, options: SourceOptions = {}): Source<Data> {
-  const log = options.log ?? logToConsole;
+  const log = options.log ?? logSourceToConsole;
   const store = options.secretStore ?? NO_SECRETS;
   const listeners = new Set<(event: SourceEvent<Data>) => void>();
 
@@ -372,6 +313,7 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
     let value: string | undefined;
     try {
       value = await store.read(name);
+      recordSecret(deck, name, value);
     } catch (error: unknown) {
       return {
         event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
@@ -392,50 +334,84 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
   }
   const scrub = scrubberOf(secrets);
 
-  let data: Data;
   try {
-    data = await definition.fetch({ secrets, read: deck.read });
+    const data = await definition.fetch({ secrets, read: deck.read });
+    const violations = schemaViolations(definition.schema, data, text => scrub.text(protectSecretText(deck, text)));
+    if (violations.length > 0) {
+      return {
+        event: {
+          type: "failure",
+          message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+        },
+        cause: scrub.cause(violations),
+      };
+    }
+    return { event: { type: "data", data } };
   } catch (error: unknown) {
     return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }
-  const violations = schemaViolations(definition.schema, data);
-  if (violations.length > 0) {
-    return {
-      event: {
-        type: "failure",
-        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
-      },
-      cause: scrub.cause(violations),
-    };
-  }
-  return { event: { type: "data", data } };
 }
 
 /**
- * What keeps a fetch's secrets out of a failure: text with every value
- * replaced by the secret's name, and a cause cut down to text.
+ * What keeps a callback's secrets out of a failure: text with every value
+ * replaced, and a cause cut down to what can be scrubbed.
  */
 interface Scrubber {
-  /** The text with every secret's value replaced by `[secret <name>]`. */
+  /** The text without any declared value, normally naming each replacement. */
   text(text: string): string;
   /** The cause as the log may hold it. */
   cause(cause: unknown): unknown;
 }
 
 /**
- * The scrubber for one fetch's secrets. With none it changes nothing. With
+ * The scrubber for one callback's secrets. With none it changes nothing. With
  * secrets, a cause keeps only what can be scrubbed: an error becomes a
  * plain error with its name, message, stack and cause scrubbed, and any
  * other value its scrubbed text, since an error's other properties (an
  * HTTP client's copy of the request headers, say) may hold a secret.
+ *
+ * @internal
  */
-function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
-  const entries = Object.entries(secrets);
+export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
+  const entries = Object.entries(secrets).filter(([, value]) => value !== "").flatMap(([name, value]) => [[name, value] as const, [name, JSON.stringify(value).slice(1, -1)] as const]).sort(([, first], [, second]) => second.length - first.length);
   if (entries.length === 0) {
     return { text: (text) => text, cause: (cause) => cause };
   }
   function text(raw: string): string {
-    return entries.reduce((scrubbed, [name, value]) => scrubbed.replaceAll(value, `[secret ${name}]`), raw);
+    const matches: { start: number; end: number; name: string }[] = [];
+    for (const [name, value] of entries) {
+      for (let start = raw.indexOf(value); start !== -1; start = raw.indexOf(value, start + 1)) {
+        matches.push({ start, end: start + value.length, name });
+      }
+    }
+    matches.sort((first, second) => first.start - second.start || second.end - first.end);
+    const spans: typeof matches = [];
+    for (const match of matches) {
+      const previous = spans.at(-1);
+      if (previous !== undefined && match.start < previous.end) previous.end = Math.max(previous.end, match.end);
+      else spans.push({ ...match });
+    }
+    const replace = (label: (name: string) => string): string => {
+      let result = "";
+      let position = 0;
+      for (const span of spans) {
+        result += raw.slice(position, span.start) + label(span.name);
+        position = span.end;
+      }
+      return result + raw.slice(position);
+    };
+    const scrubbed = replace(name => `[secret ${name}]`);
+    if (!entries.some(([, value]) => scrubbed.includes(value))) return scrubbed;
+    // A secret may itself occur in a replacement label. A separator absent
+    // from every value prevents replacements from creating another value.
+    for (let offset = 0; offset <= 0x10ffff; offset += 1) {
+      const code = (0x2588 + offset) % 0x110000;
+      const separator = String.fromCodePoint(code);
+      if (entries.every(([, value]) => !value.includes(separator))) {
+        return replace(() => separator);
+      }
+    }
+    return "";
   }
   function cause(raw: unknown, depth = 0): unknown {
     if (Array.isArray(raw)) {
@@ -444,8 +420,15 @@ function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
     if (!(raw instanceof Error)) {
       return text(String(raw));
     }
-    const plain = new Error(text(raw.message), depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {});
-    plain.name = raw.name;
+    const options = depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {};
+    const plain = raw instanceof MissingSecretError
+      ? new MissingSecretError("", { name: text(raw.missingSecret.name), howToStore: text(raw.missingSecret.howToStore) })
+      : new Error(text(raw.message), options);
+    if (raw instanceof MissingSecretError) {
+      plain.message = text(raw.message);
+      if ("cause" in options) plain.cause = options.cause;
+    }
+    plain.name = text(raw.name);
     if (raw.stack !== undefined) {
       plain.stack = text(raw.stack);
     }
@@ -457,13 +440,4 @@ function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
 /** A thrown value as a failure message: an Error's message, anything else as text. */
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** The default log: data at debug level, failures with their cause at error level. */
-function logToConsole(entry: SourceLogEntry): void {
-  if (entry.event.type === "failure") {
-    console.error(`[liquideck] source ${entry.source} failed: ${entry.event.message}`, ...("cause" in entry ? [entry.cause] : []));
-  } else {
-    console.debug(`[liquideck] source ${entry.source} delivered data`);
-  }
 }

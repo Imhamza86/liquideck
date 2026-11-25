@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_CADENCE_MS, createSource, compileSource } from "../src/source-client.js";
-import type { SourceDefinition, SourceEvent, SourceLogEntry } from "../src/source-client.js";
+import type { SourceDefinition } from "../src/source-client.js";
+import type { SourceEvent, SourceLogEntry } from "../src/types.js";
 
 /** A client whose fetch is scripted per test. */
 function client(fetch: () => Promise<{ readonly overdue: number }>): SourceDefinition<{ readonly overdue: number }> {
@@ -121,6 +122,20 @@ describe("createSource", () => {
       message: "overdue returned data outside its schema: $.overdue: expected an integer, got NaN",
     });
     expect(entries).toEqual([{ source: "overdue", event, cause: ["$.overdue: expected an integer, got NaN"] }]);
+  });
+
+  it("reports an exception while inspecting a report to its subscribers", async () => {
+    const { entries, log } = recordingLog();
+    const source = createSource(client(() => Promise.resolve({
+      get overdue(): number { throw new Error("unreadable field"); },
+    })), { log });
+    const heard: SourceEvent<{ readonly overdue: number }>[] = [];
+    source.subscribe((event) => heard.push(event));
+
+    const event = await source.refresh();
+    expect(event).toEqual({ type: "failure", message: "overdue returned data outside its schema: $.overdue: unreadable (getter threw: unreadable field)" });
+    expect(heard).toEqual([event]);
+    expect(entries[0]?.event).toEqual(event);
   });
 
   it("stops delivering to a listener once it unsubscribes", async () => {

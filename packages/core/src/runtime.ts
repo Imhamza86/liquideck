@@ -83,13 +83,15 @@ import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
-import { schemaFor, schemaViolations } from "./schema.js";
+import { describeThrown, schemaFor, schemaViolations, snapshotReport } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
+import { logSink } from "./log-sink.js";
+import { withSecretRecorder, type SecretRecorder } from "./secret-recorder.js";
 
 /**
  * How a deck is mounted.
@@ -1493,6 +1495,12 @@ class Running {
   private readonly spec: DeckSpec;
   private readonly world: World;
   private readonly log: (line: string) => void;
+  /** Reports callback failures through the same protected output boundary. */
+  private readonly reportLogFailure: (error: unknown) => void;
+  /** The sink's recorder follows each request that can read secrets. */
+  private readonly recordSecret: SecretRecorder;
+  /** The sink's matcher protects diagnostics before they are shortened. */
+  private readonly protectText: (text: string) => string;
   private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
@@ -1599,15 +1607,6 @@ class Running {
     this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set(), reported: new Set() }));
     this.clock = options.at.getTime();
     this.world = options.world;
-    const logger = options.log ?? ((line: string) => { console.error(line); });
-    this.log = (line) => {
-      try { logger(line); }
-      catch (error) {
-        if (line.includes(": what was due at ") || line.includes(": what is due could not be worked out: ")) {
-          try { console.error(`${line.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`); } catch { /* The default error sink is best effort. */ }
-        } else this.reportSettlementError(error);
-      }
-    };
     this.changed = options.changed ?? (() => undefined);
     this.pageNames = this.checkPages();
     const startPage = spec.start === undefined ? spec.pages[0]?.name : spec.start(new Date(this.beat()));
@@ -1616,6 +1615,11 @@ class Running {
     this.page = startPage;
     this.checkDueSources();
     this.checkPresses();
+    const sink = logSink(options);
+    this.log = line => { sink.write(line); };
+    this.reportLogFailure = error => { sink.report(error); };
+    this.recordSecret = sink.record;
+    this.protectText = text => sink.protect(text);
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
@@ -1912,7 +1916,7 @@ class Running {
 
   /** Report a failed callback without allowing the error sink to interrupt progress. */
   private reportSettlementError(error: unknown): void {
-    try { console.error("Deck callback failed:", error); } catch { /* The error sink is best effort. */ }
+    this.reportLogFailure(error);
   }
 
   /** Run independent settlement work even when a callback fails. */
@@ -2670,17 +2674,25 @@ class Running {
     if (run.settled && run.overlays.length === 0) this.held.delete(run);
   }
 
+  /** Accept a valid feed event or keep the previous events stale on failure. */
   private receive(state: SourceState, event: unknown): void {
     const internals = sourceInternals(state.source) as FeedInternals;
-    const violations = schemaViolations(schemaFor(state.source.shape), event);
-    if (violations.length > 0) {
-      this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
-      return;
+    try {
+      const schema = schemaFor(state.source.shape);
+      const snapshot = snapshotReport(schema, event, this.protectText);
+      const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaViolations(schema, snapshot.value, this.protectText);
+      if (violations.length > 0) {
+        this.failSource(state, `an event outside its shape was dropped: ${violations.join("; ")}`);
+        return;
+      }
+      const stamped = { ...(snapshot.value as object), at: this.now(), seq: state.seq };
+      state.seq += 1;
+      const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
+      this.takeReport(state, kept, this.nextInOrder());
+      this.logRecovery(state);
+    } catch (error: unknown) {
+      this.failSource(state, describeThrown(error, this.protectText));
     }
-    const stamped = { ...(event as object), at: this.now(), seq: state.seq };
-    state.seq += 1;
-    const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
-    this.takeReport(state, kept, this.nextInOrder());
   }
 
   private markConnected(state: SourceState): void {
@@ -2712,22 +2724,21 @@ class Running {
     state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string, missingSecret?: MissingSecret) => {
-      state.stale = true;
-      state.missingSecret = missingSecret;
-      this.bumpSource(state);
-      this.logFailure(state, why);
-    };
-    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
+    const failed = (why: string, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
+    this.world.fetch(state.source, withSecretRecorder({ read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }, this.recordSecret, this.protectText)).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
-        const violations = schemaViolations(schemaFor(state.source.shape), data);
-        if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
-        else {
-          this.logRecovery(state);
-          this.takeReport(state, data, startedAt);
+        try {
+          const violations = schemaViolations(schemaFor(state.source.shape), data, this.protectText);
+          if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+          else {
+            this.logRecovery(state);
+            this.takeReport(state, data, startedAt);
+          }
+        } catch (error: unknown) {
+          failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         }
         this.settleStep(() => { this.notify(); });
       },
@@ -2739,6 +2750,14 @@ class Running {
         this.settleStep(() => { this.notify(); });
       },
     );
+  }
+
+  /** Preserve the last reading and publish a failure only when its reason changes. */
+  private failSource(state: SourceState, why: string, missingSecret?: MissingSecret): void {
+    state.stale = true;
+    state.missingSecret = missingSecret;
+    this.bumpSource(state);
+    this.logFailure(state, why);
   }
 
   /** Log a source's failure unless the log already says the source is failing for this same reason. */
@@ -2781,17 +2800,16 @@ class Running {
       this.settleStep(() => { this.notify(); });
     };
     this.world
-      .connect(state.source as Feed<unknown>, {
+      .connect(state.source as Feed<unknown>, withSecretRecorder({
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
-            this.logRecovery(state);
             this.receive(state, event);
             this.settleStep(() => { this.notify(); });
           }
         },
         signal: controller.signal,
-      })
+      }, this.recordSecret, this.protectText))
       .then(
         () => { again(false); },
         (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
@@ -3565,7 +3583,7 @@ class Running {
         state.value = hold.internals.initial;
         hold.loadedDigest = reportDigest(undefined);
       } else {
-        const read = readKept(hold.internals.schema, json);
+        const read = readKept(hold.internals.schema, json, this.protectText);
         if ("data" in read) {
           state.value = read.data;
           hold.loadedDigest = reportDigest(keptJson(read.data));
@@ -3648,7 +3666,7 @@ class Running {
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
-    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next);
+    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next, this.protectText);
     return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
   }
 
@@ -4108,13 +4126,13 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const context: Omit<RunContext<string>, "secrets"> = {
+    const context: Omit<RunContext<string>, "secrets"> = withSecretRecorder({
       now: this.now(),
       signal,
       after,
       read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
-    };
+    }, this.recordSecret, this.protectText);
     let execution: Promise<Effects | undefined>;
     try {
       execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,

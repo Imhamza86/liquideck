@@ -1,13 +1,74 @@
 /**
  * The words every part of the model shares: what a press makes (`Do`), what a
- * source and its expected changes are, and what a view reads (`View`,
- * `Reading`, `StateRef`).
+ * source and its expected changes are, what a source emits and logs, and
+ * what a view reads (`View`, `Reading`, `StateRef`).
  *
  * Types only, and a leaf but for the drawing tree's types: the drawing half
  * imports `View` from here for the style's `look`, so this module must not
  * import the runtime or the drawing half's code.
  */
 import type { DataShape } from "./shape.js";
+
+/**
+ * One delivery of data from a source.
+ *
+ * @typeParam Data - The type of the data, as the source's shape describes it.
+ */
+export interface DataEvent<Data> {
+  /** Discriminates a data event from a failure. */
+  readonly type: "data";
+  /** The data, conforming to the source's schema. */
+  readonly data: Data;
+}
+
+/**
+ * The one error shape: a refresh that produced no data.
+ *
+ * A failure is a value, not an exception. It reaches subscribers the same way
+ * data does, so whatever is downstream can show that its last data is stale
+ * rather than crash or show a zero it never received. The event is plain
+ * JSON-serialisable data, so a scenario can record one; the thrown value
+ * itself goes to the log, not here.
+ */
+export interface FailureEvent {
+  /** Discriminates a failure from a data event. */
+  readonly type: "failure";
+  /** Why there is no data, for a log or a person: the error's own message. */
+  readonly message: string;
+  /**
+   * The secret the fetch could not run without, when that is why: one the
+   * source declares that is not stored, or is stored empty. Absent for any
+   * other failure, a store that could not be read among them.
+   */
+  readonly missingSecret?: MissingSecret;
+}
+
+/**
+ * Everything a source emits: data, or a failure. Every refresh produces
+ * exactly one of these.
+ *
+ * @typeParam Data - The type of the data, as the source's shape describes it.
+ */
+export type SourceEvent<Data> = DataEvent<Data> | FailureEvent;
+
+/**
+ * One line of a source's log: which source, what it emitted, and for a
+ * failure, what was thrown or which violations were found.
+ *
+ * The event is the same value subscribers received, so the log and the deck
+ * never disagree about what happened.
+ */
+export interface SourceLogEntry {
+  /** The name of the source. */
+  readonly source: string;
+  /** The event the refresh produced. */
+  readonly event: SourceEvent<unknown>;
+  /**
+   * For a failure, the reason as the runtime saw it: the value the fetch
+   * threw, or the list of schema violations in the data. Absent for data.
+   */
+  readonly cause?: unknown;
+}
 
 /**
  * Something to perform: an action with its payload, a message to UI state,
