@@ -24,7 +24,7 @@
  */
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
-import { createSource, type FetchContext, type Source as LiveSource } from "./source-client.js";
+import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -299,8 +299,13 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
-      const next = await request.run(request.payload, { ...request.context, secrets });
-      return next ?? undefined;
+      request.context.signal.throwIfAborted();
+      try {
+        const next = await request.run(request.payload, { ...request.context, secrets });
+        return next ?? undefined;
+      } catch (error) {
+        throw scrubberOf(secrets).cause(error);
+      }
     },
     async fetch(source, reads) {
       const internals = sourceInternals(source);
@@ -326,7 +331,12 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       const internals = sourceInternals(source);
       if (internals.kind !== "feed") throw new TypeError(`${source.name} is a polled source; only a feed connects.`);
       const secrets = await secretsFor(store, internals.secrets, source.name);
-      await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });
+      connection.signal.throwIfAborted();
+      try {
+        await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });
+      } catch (error) {
+        throw scrubberOf(secrets).cause(error);
+      }
     },
     async load(source) {
       const { schema } = keptInternals(source);

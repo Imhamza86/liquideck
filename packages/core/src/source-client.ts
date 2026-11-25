@@ -412,30 +412,43 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
 }
 
 /**
- * What keeps a fetch's secrets out of a failure: text with every value
- * replaced by the secret's name, and a cause cut down to text.
+ * What keeps a callback's secrets out of a failure: text with every value
+ * replaced, and a cause cut down to what can be scrubbed.
  */
 interface Scrubber {
-  /** The text with every secret's value replaced by `[secret <name>]`. */
+  /** The text without any declared value, normally naming each replacement. */
   text(text: string): string;
   /** The cause as the log may hold it. */
   cause(cause: unknown): unknown;
 }
 
 /**
- * The scrubber for one fetch's secrets. With none it changes nothing. With
+ * The scrubber for one callback's secrets. With none it changes nothing. With
  * secrets, a cause keeps only what can be scrubbed: an error becomes a
  * plain error with its name, message, stack and cause scrubbed, and any
  * other value its scrubbed text, since an error's other properties (an
  * HTTP client's copy of the request headers, say) may hold a secret.
+ *
+ * @internal
  */
-function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
+export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
   const entries = Object.entries(secrets);
   if (entries.length === 0) {
     return { text: (text) => text, cause: (cause) => cause };
   }
   function text(raw: string): string {
-    return entries.reduce((scrubbed, [name, value]) => scrubbed.replaceAll(value, `[secret ${name}]`), raw);
+    const scrubbed = entries.reduce((result, [name, value]) => result.replaceAll(value, `[secret ${name}]`), raw);
+    if (!entries.some(([, value]) => scrubbed.includes(value))) return scrubbed;
+    // A secret may itself occur in a replacement label. A separator absent
+    // from every value prevents replacements from creating another value.
+    for (let offset = 0; offset <= 0x10ffff; offset += 1) {
+      const code = (0x2588 + offset) % 0x110000;
+      const separator = String.fromCodePoint(code);
+      if (entries.every(([, value]) => !value.includes(separator))) {
+        return entries.reduce((result, [, value]) => result.replaceAll(value, separator), raw);
+      }
+    }
+    return "";
   }
   function cause(raw: unknown, depth = 0): unknown {
     if (Array.isArray(raw)) {
@@ -445,7 +458,7 @@ function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
       return text(String(raw));
     }
     const plain = new Error(text(raw.message), depth < 4 && raw.cause !== undefined ? { cause: cause(raw.cause, depth + 1) } : {});
-    plain.name = raw.name;
+    plain.name = text(raw.name);
     if (raw.stack !== undefined) {
       plain.stack = text(raw.stack);
     }
