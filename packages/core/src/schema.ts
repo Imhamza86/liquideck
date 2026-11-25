@@ -203,19 +203,26 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
       violations.push(`${path}: expected an object, got ${show(value)}`);
       return;
     }
-    const record: Record<string, unknown> = { ...value };
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record);
     for (const [field, property] of Object.entries(schema.properties)) {
-      const present = Object.hasOwn(record, field);
-      if (!schema.required.includes(field) && (!present || record[field] === undefined)) {
-        continue;
-      }
+      const present = fields.includes(field);
       if (!present) {
-        violations.push(`${path}.${field}: missing`);
+        if (schema.required.includes(field)) violations.push(`${path}.${field}: missing`);
         continue;
       }
-      collectViolations(property, record[field], `${path}.${field}`, violations);
+      const fieldPath = `${path}.${field}`;
+      let fieldValue: unknown;
+      try {
+        fieldValue = record[field];
+      } catch (error: unknown) {
+        violations.push(`${fieldPath}: unreadable (getter threw: ${describeThrown(error)})`);
+        continue;
+      }
+      if (!schema.required.includes(field) && fieldValue === undefined) continue;
+      collectViolations(property, fieldValue, fieldPath, violations);
     }
-    for (const field of Object.keys(record)) {
+    for (const field of fields) {
       if (!Object.hasOwn(schema.properties, field)) {
         violations.push(`${path}.${field}: not in the schema`);
       }
@@ -230,8 +237,15 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     // One missing position explains a sparse list without walking its
     // declared length. Inherited positions never supply missing data.
     for (const index of listSlots(value)) {
-      const item: unknown = Object.hasOwn(value, index) ? value[index] : undefined;
-      collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
+      const itemPath = `${path}[${String(index)}]`;
+      let item: unknown;
+      try {
+        item = Object.hasOwn(value, index) ? value[index] : undefined;
+      } catch (error: unknown) {
+        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error)})`);
+        continue;
+      }
+      collectViolations(schema.items, item, itemPath, violations);
     }
     return;
   }
@@ -278,27 +292,49 @@ function describeKind(kind: ScalarKind): string {
   return kind === "integer" ? "an integer" : `a ${kind}`;
 }
 
+/** Maximum number of formatted characters retained from a diagnostic value. */
+const SHOWN_PREFIX_LENGTH = 80;
+
+/** Shorten formatted text without hiding its original length. */
+function abbreviated(text: string): string {
+  return text.length > SHOWN_PREFIX_LENGTH ? `${text.slice(0, SHOWN_PREFIX_LENGTH)}… (${String(text.length)} characters)` : text;
+}
+
+/** Describe a thrown value without allowing its conversion to throw again. @internal */
+export function describeThrown(error: unknown): string {
+  try {
+    return abbreviated(error instanceof Error ? error.message : String(error));
+  } catch {
+    return "<unprintable value>";
+  }
+}
+
 /**
- * A value as it reads in a violation. JSON where JSON can say it; the
- * values JSON cannot carry (`undefined`, `NaN`, infinities) by their own
- * names, since those are exactly the ones worth seeing in a message; and a
- * `Date` as `Date(...)` around its ISO string, or `Date(invalid)`, so it
- * never reads as the string JSON would make of it. Values that cannot be
- * serialized or converted to text still have a readable fallback.
+ * Render a diagnostic value in its actual form, shortening long text with its
+ * original length and providing a fallback for values that cannot be printed.
  */
 function show(value: unknown): string {
   try {
+    if (typeof value === "string") {
+      const prefix = JSON.stringify(value.slice(0, SHOWN_PREFIX_LENGTH)).slice(1, -1);
+      if (value.length > SHOWN_PREFIX_LENGTH || prefix.length > SHOWN_PREFIX_LENGTH) {
+        return `"${prefix.slice(0, SHOWN_PREFIX_LENGTH)}…" (${String(value.length)} characters)`;
+      }
+      return JSON.stringify(value);
+    }
+    if (typeof value === "bigint") return abbreviated(`${String(value)}n`);
+    if (typeof value === "symbol") return abbreviated(String(value));
     if (value instanceof Date) {
-      return `Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`;
+      return abbreviated(`Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`);
     }
     if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
       return String(value);
     }
     const json: unknown = JSON.stringify(value);
-    return typeof json === "string" ? json : "<unprintable value>";
+    return typeof json === "string" ? abbreviated(json) : "<unprintable value>";
   } catch {
     try {
-      return String(value) || "<unprintable value>";
+      return abbreviated(String(value) || "<unprintable value>");
     } catch {
       return "<unprintable value>";
     }

@@ -83,7 +83,7 @@ import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
-import { schemaFor, schemaViolations } from "./schema.js";
+import { describeThrown, schemaFor, schemaViolations } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
@@ -2671,17 +2671,36 @@ class Running {
     if (run.settled && run.overlays.length === 0) this.held.delete(run);
   }
 
+  /** Accept a valid feed event or keep the previous events stale on failure. */
   private receive(state: SourceState, event: unknown): void {
     const internals = sourceInternals(state.source) as FeedInternals;
-    const violations = schemaViolations(schemaFor(state.source.shape), event);
-    if (violations.length > 0) {
-      this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
-      return;
+    try {
+      const violations = schemaViolations(schemaFor(state.source.shape), event);
+      if (violations.length > 0) {
+        this.failSource(state, `an event outside its shape was dropped: ${violations.join("; ")}`);
+        return;
+      }
+      const stamped: Record<PropertyKey, unknown> = {};
+      for (const field of Reflect.ownKeys(event as object)) {
+        if (!Object.prototype.propertyIsEnumerable.call(event, field)) continue;
+        let value: unknown;
+        try {
+          value = (event as Record<PropertyKey, unknown>)[field];
+        } catch (error: unknown) {
+          this.failSource(state, `an event outside its shape was dropped: $.${String(field)}: unreadable (getter threw: ${describeThrown(error)})`);
+          return;
+        }
+        Object.defineProperty(stamped, field, { value, enumerable: true, configurable: true, writable: true });
+      }
+      stamped["at"] = this.now();
+      stamped["seq"] = state.seq;
+      state.seq += 1;
+      const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
+      this.takeReport(state, kept, this.nextInOrder());
+      this.logRecovery(state);
+    } catch (error: unknown) {
+      this.failSource(state, describeThrown(error));
     }
-    const stamped = { ...(event as object), at: this.now(), seq: state.seq };
-    state.seq += 1;
-    const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
-    this.takeReport(state, kept, this.nextInOrder());
   }
 
   private markConnected(state: SourceState): void {
@@ -2713,12 +2732,7 @@ class Running {
     state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string, missingSecret?: MissingSecret) => {
-      state.stale = true;
-      state.missingSecret = missingSecret;
-      this.bumpSource(state);
-      this.logFailure(state, why);
-    };
+    const failed = (why: string, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
@@ -2744,6 +2758,14 @@ class Running {
         this.settleStep(() => { this.notify(); });
       },
     );
+  }
+
+  /** Preserve the last reading and publish a failure only when its reason changes. */
+  private failSource(state: SourceState, why: string, missingSecret?: MissingSecret): void {
+    state.stale = true;
+    state.missingSecret = missingSecret;
+    this.bumpSource(state);
+    this.logFailure(state, why);
   }
 
   /** Log a source's failure unless the log already says the source is failing for this same reason. */
@@ -2790,7 +2812,6 @@ class Running {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
-            this.logRecovery(state);
             this.receive(state, event);
             this.settleStep(() => { this.notify(); });
           }

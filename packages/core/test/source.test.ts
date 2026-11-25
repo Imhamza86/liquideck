@@ -132,7 +132,7 @@ describe("createSource", () => {
     source.subscribe((event) => heard.push(event));
 
     const event = await source.refresh();
-    expect(event).toEqual({ type: "failure", message: "unreadable field" });
+    expect(event).toEqual({ type: "failure", message: "overdue returned data outside its schema: $.overdue: unreadable (getter threw: unreadable field)" });
     expect(heard).toEqual([event]);
     expect(entries[0]?.event).toEqual(event);
   });
