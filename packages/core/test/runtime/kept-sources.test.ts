@@ -1268,6 +1268,8 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
     running.read(taps);
     await flush();
     running.perform(set(1));
+    // The run must enter before supersession to exercise its later write.
+    await flush();
     running.perform(set(2));
     await flush();
     expect(outcomes(watched)).toEqual(["set:superseded", "set:open"]);

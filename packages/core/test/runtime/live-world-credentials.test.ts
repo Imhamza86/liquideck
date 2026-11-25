@@ -1,0 +1,65 @@
+/** Credential-bearing callbacks must not leak values or start after cancellation. */
+import { describe, expect, it } from "vitest";
+
+import { action, across, defineActions, defineFeed, key, liveWorld, mountDeck } from "../../src/index.js";
+import { MONDAY, flush, oneKey, onePage, storeWith, tap } from "./helpers.js";
+
+describe("live world credential-bearing callbacks", () => {
+  it("scrubs all declared values from action and feed failures in the deck log", async () => {
+    const lines: string[] = [];
+    const values = { first: "dummy-credential", second: "secret first" };
+    const { fail } = defineActions({ secrets: ["first", "second"] }, {
+      fail: action((_: undefined, { secrets }) => { throw new Error(`action rejected ${secrets.first} and ${secrets.second}`); }),
+    });
+    const feed = defineFeed({ name: "updates", keep: 1, shape: {}, secrets: ["first", "second"], connect: ({ secrets }) => { throw new Error(`feed rejected ${secrets.first} and ${secrets.second}`); } });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: fail() })), { at: MONDAY, world: liveWorld({ secrets: storeWith(values) }), log: line => lines.push(line) });
+    tap(deck, 0, 0);
+    await flush();
+    expect(lines.some(line => line.includes("action rejected"))).toBe(true);
+    expect(lines.some(line => line.includes("feed rejected"))).toBe(true);
+    for (const value of Object.values(values)) expect(lines.join("\n")).not.toContain(value);
+    deck.stop();
+  });
+
+  it("does not introduce a secret through a replacement label", async () => {
+    const lines: string[] = [];
+    const { fail } = defineActions({ secrets: ["first", "second"] }, {
+      fail: action((_: undefined, { secrets }) => { throw new Error(`rejected ${secrets.second}`); }),
+    });
+    const deck = mountDeck(oneKey(key({ show: () => null, tap: fail() })), { at: MONDAY, world: liveWorld({ secrets: storeWith({ first: "secret second", second: "dummy-value" }) }), log: line => lines.push(line) });
+    tap(deck, 0, 0);
+    await flush();
+    expect(lines.join("\n")).toContain("rejected");
+    expect(lines.join("\n")).not.toContain("secret second");
+    expect(lines.join("\n")).not.toContain("dummy-value");
+    deck.stop();
+  });
+
+  it("does not start a superseded action while its secrets are being read", async () => {
+    const first = Promise.withResolvers<string | undefined>();
+    let reads = 0;
+    const calls: string[] = [];
+    const { run } = defineActions({ exclusive: true, secrets: ["token"] }, { run: action((value: string) => { calls.push(value); }) });
+    const deck = mountDeck(onePage(across(0, 0, [key({ show: () => null, tap: run("old") }), key({ show: () => null, tap: run("new") })])), {
+      at: MONDAY, world: liveWorld({ secrets: { read: () => ++reads === 1 ? first.promise : Promise.resolve("dummy"), howToStore: () => "store token" } }), log: () => undefined,
+    });
+    tap(deck, 0, 0);
+    tap(deck, 0, 1);
+    await flush();
+    first.resolve("dummy");
+    await flush();
+    expect(calls).toEqual(["new"]);
+    deck.stop();
+  });
+
+  it("does not connect a stopped feed while its secrets are being read", async () => {
+    const secret = Promise.withResolvers<string | undefined>();
+    let calls = 0;
+    const feed = defineFeed({ name: "updates", keep: 1, shape: {}, secrets: ["token"], connect: () => { calls += 1; return Promise.resolve(); } });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets: { read: () => secret.promise, howToStore: () => "store token" } }), log: () => undefined });
+    deck.stop();
+    secret.resolve("dummy");
+    await flush();
+    expect(calls).toBe(0);
+  });
+});
