@@ -366,6 +366,7 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
    * @param heldMs - How long the key is held, in ms on the emulation's
    * clock; 0, released at once, when left out.
    * @throws Error when the page shown has no slot at that key.
+   * @throws RangeError when the hold duration is not finite or is negative.
    */
   tap(key: SlotCoordinates, heldMs?: number): void;
 
@@ -745,6 +746,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     },
 
     tap(key, heldMs = 0) {
+      if (!Number.isFinite(heldMs) || heldMs < 0) {
+        throw new RangeError(`A hold duration of ${String(heldMs)} ms is outside the finite, non-negative range.`);
+      }
       app.keyDown(key);
       if (heldMs === 0) app.keyUp(key);
       else if (heldMs > MAX_TIMER_DELAY_MS && Number.isFinite(heldMs)) {
