@@ -51,7 +51,9 @@ for (const change of ["delete", "rename"] as const) {
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@liquideck/core" }));
     writeFileSync(join(dir, "src/index.ts"), "index");
     writeFileSync(join(dir, "src/old.ts"), "old");
-    // The fake Nx build emits current sources without removing old output, like tsc.
+    // The fake Nx build writes current sources without clearing old output, unlike
+    // the real targets (which clear their output first), so it exercises only the
+    // clearing in focused.ts.
     writeFileSync(join(bin, "pnpm"), `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");

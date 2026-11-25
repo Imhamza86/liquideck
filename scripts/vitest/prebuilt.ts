@@ -4,10 +4,9 @@
  *
  * `pnpm run test:focused:<name>` (`scripts/vitest/focused.ts`) builds the
  * selected packages and their workspace dependencies through Nx, which may
- * restore them from its local cache. A restored file keeps the modification
- * time it had when it was first built, and packages outside the selection
- * stay unbuilt, so the modification-time rule in `needs-build.ts` would call
- * the workspace stale and rebuild all of it. Instead, the entry point digests
+ * restore them from its local cache. Packages outside the selection stay
+ * unbuilt, so the startup check in `needs-build.ts`, which covers the whole
+ * workspace, would call it stale and rebuild all of it. Instead, the entry point digests
  * each package's build inputs before Nx runs and again once it has
  * succeeded; if they differ, a file changed during the build and the run
  * stops. Otherwise it records that pre-build digest with a digest of the
