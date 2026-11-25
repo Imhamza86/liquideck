@@ -19,7 +19,7 @@ import type { DeckDescription } from "@liquideck/core";
  *
  * @internal
  */
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 
 /** Recovery for a retained generated profile; an update install cannot establish replacement.
  *

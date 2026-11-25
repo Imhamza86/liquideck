@@ -85,7 +85,8 @@ and due soon") becomes keys in four steps, each with its skill:
    change with `pnpm run push:deck` and the orchestrating agent reports its
    exit code and message with what was built. Only exit 0 confirms the change
    is on the device; exit 1 hands the user the reason and reinstall command,
-   and exit 2 leaves it unconfirmed. `tell-the-user` gives the installation
+   exit 2 leaves it unconfirmed, and exit 3 reports another push is busy.
+   `tell-the-user` gives the installation
    evidence to look for and when to ask. Before the first install, the
    user still gets the install step; an agent never installs the deck.
 

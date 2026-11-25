@@ -1,4 +1,5 @@
 /** Push responses belong to one exact request; mounted status cannot answer a different producer attempt. */
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -59,10 +60,84 @@ it("reports an overlapping push as busy while the first producer has not read it
   try {
     await ready;
     const second = await pushDeck(p.options);
-    expect(second.code).toBe(1);
+    expect(second.code).toBe(3);
     expect(second.message).toMatch(/busy/i);
+    expect(second.message).toContain(String(process.pid));
   } finally { release(); }
   expect((await first).code).toBe(0);
+});
+
+it("reclaims the claim of a terminated producer", async () => {
+  const p = await project();
+  const home = join(p.root, "home");
+  await mkdir(home);
+  const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
+  const child = spawn(process.execPath, [cli, "push", p.options.deckModule, "--out", p.root, "--timeout", "30"], {
+    cwd: p.root, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, stdio: "ignore",
+  });
+  if (child.pid === undefined) throw new Error("The producer process did not start.");
+  const exited = new Promise<void>(resolve => { child.once("exit", () => { resolve(); }); });
+  const claim = join(p.built.folder, ".push-claim");
+  try {
+    await expect.poll(async () => (await readdir(claim).catch(() => [])).some(name => name.startsWith(`owner-${String(child.pid)}-`)), { timeout: 10_000 }).toBe(true);
+  } finally { child.kill("SIGKILL"); await exited; }
+  outcomeGate.publish = (folder, request) => writeJson(join(folder, "response.json"), { ...request, state: "running", protocol: PROTOCOL, profileKey: p.built.profileKey });
+  expect((await pushDeck(p.options)).code).toBe(0);
+});
+
+it("treats a producer that cannot be signalled as alive", async () => {
+  const p = await project();
+  const claim = join(p.built.folder, ".push-claim");
+  await mkdir(claim);
+  await writeFile(join(claim, `owner-${String(process.pid)}-sentinel`), "");
+  vi.spyOn(process, "kill").mockImplementation(() => { throw Object.assign(new Error("denied"), { code: "EPERM" }); });
+  const result = await pushDeck(p.options);
+  expect(result.code).toBe(3);
+  expect(result.message).toContain(String(process.pid));
+  expect(result.message).not.toContain("remove");
+  expect(await readdir(claim)).toEqual([`owner-${String(process.pid)}-sentinel`]);
+});
+
+it.each(["directory", "file"] as const)("does not guess the owner of an unrecognized claim %s", async kind => {
+  const p = await project();
+  const claim = join(p.built.folder, ".push-claim");
+  if (kind === "directory") await mkdir(claim);
+  else await writeFile(claim, "unknown");
+  const result = await pushDeck(p.options);
+  expect(result.code).toBe(3);
+  expect(result.message).toContain(claim);
+  expect(result.message).toMatch(/remove/i);
+});
+
+it.each(["replaced", "removed"] as const)("preserves a successful result when the claim is %s before release", async kind => {
+  const p = await project();
+  const claim = join(p.built.folder, ".push-claim");
+  outcomeGate.selected = async folder => {
+    const request = await readJson<PushRequest>(join(folder, "request.json"));
+    if (request === undefined) throw new Error("Selection must have a request.");
+    await writeJson(join(folder, "response.json"), { ...request, state: "running", protocol: PROTOCOL, profileKey: p.built.profileKey });
+    await rm(claim, { recursive: true });
+    if (kind === "replaced") {
+      await mkdir(claim);
+      await writeFile(join(claim, `owner-${String(process.pid)}-replacement`), "");
+    }
+  };
+  expect((await pushDeck(p.options)).code).toBe(0);
+  if (kind === "replaced") expect(await readdir(claim)).toEqual([`owner-${String(process.pid)}-replacement`]);
+});
+
+it("requires the current wire version", () => {
+  expect(PROTOCOL).toBe(12);
+});
+
+it("diagnoses an older shell that answers through mount status", async () => {
+  const p = await project();
+  await writeJson(join(p.built.folder, "status.json"), { id: p.built.id, state: "running", protocol: 11, profileKey: p.built.profileKey, at: new Date(0).toISOString() });
+  outcomeGate.publish = (folder, request) => writeJson(join(folder, "status.json"), { id: request.id, state: "refused", protocol: 11, profileKey: p.built.profileKey, at: request.at });
+  const result = await pushDeck(p.options);
+  expect(result.code).toBe(1);
+  expect(result.message).toMatch(/protocol.*reinstall/i);
+  expect(result.message).not.toContain("No shell answered");
 });
 
 it("honours the timeout when the wall clock moves backwards during polling", async () => {

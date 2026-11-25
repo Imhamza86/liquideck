@@ -531,6 +531,32 @@ it("refuses the installed name-settings shell by protocol identity and prints a 
   expect(p.app.imageCommands).toEqual(before);
 }, 30_000);
 
+it("publishes a protocol refusal for an older producer's request", async () => {
+  const p = await project();
+  await p.shell.stop();
+  if (p.oldId === undefined) throw new Error("The installed deck must have a build.");
+  const oldBuild = "e".repeat(64);
+  await cp(join(p.options.folder, p.oldId), join(p.options.folder, oldBuild), { recursive: true });
+  await writeJson(join(p.options.folder, oldBuild, "build.json"), { protocol: 11, profileKey: p.options.profileKey });
+  const requestedAt = new Date().toISOString();
+  await writeJson(join(p.options.folder, "request.json"), { id: oldBuild, at: requestedAt });
+  const app = emulateStreamDeckApp({ profile: profileLayout(p.packed.deck), collapseInstallWait: true });
+  const shell = await startShell(app, { ...p.options, env: { HOME: p.home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, log: () => undefined });
+  cleanup.push(() => shell.stop());
+  await until(async () => {
+    const status = await readStatus(p.options.folder);
+    expect(status).toMatchObject({ id: oldBuild, protocol: 12, state: "refused" });
+    expect(status?.reason).toMatch(/protocol.*reinstall/i);
+    expect(status?.reason).not.toContain("No shell answered");
+    expect((status?.at ?? "") >= requestedAt).toBe(true);
+  });
+  app.install();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  expect(await readStatus(p.options.folder)).toMatchObject({ id: oldBuild, protocol: 12, state: "refused" });
+  await writeJson(join(p.options.folder, "request.json"), { id: p.oldId, requestId: "new-request", select: true, at: new Date().toISOString() });
+  await until(async () => { expect(await readStatus(p.options.folder)).toMatchObject({ id: p.oldId, protocol: 12, state: "running" }); });
+}, 30_000);
+
 it.each(["device", "protocol"] as const)("the CLI reports a shell-side %s mismatch and retains the old deck", async mismatch => {
   const p = await project(undefined, { prepare: root => writeFile(join(root, "src/deck.ts"), routeDeck(["Home"])) });
   const before = [...p.app.imageCommands];

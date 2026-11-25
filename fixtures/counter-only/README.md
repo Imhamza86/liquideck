@@ -42,6 +42,6 @@ opens it and confirms the install. Once this project's deck is installed,
 the agent finishes each change after green checks and tests with
 `pnpm run push:deck`. Exit 0 confirms the change is running; exit 1 keeps the
 old deck running and prints the reason and the `open` command for the user
-to reinstall; exit 2 means no shell answered, so the deck is not confirmed
-running. The agent reports the command's outcome and never installs,
+to reinstall; exit 2 means no shell answered; exit 3 means another push is
+busy. Neither confirms the change is running. The agent reports the command's outcome and never installs,
 retries in a loop or starts the app itself.

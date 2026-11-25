@@ -288,6 +288,8 @@ installed slot settings).
 - **No shell answers** (not installed, installed from another project or before
   this change, or not running). `push` times out saying so and exits 2. It never
   reports success without the shell saying the deck runs.
+- **Another push owns the live folder.** `push` exits 3 and reports the owner;
+  the change is not confirmed running.
 - **The project folder is gone** (moved or deleted). The shell draws a plain
   "LiquiDeck can't find its deck at <path>" picture on its keys, without core.
 
@@ -316,9 +318,9 @@ visible key, and the old deck's images are still on the device.
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
 profileKey, at }` and describes the latest mount result. `request.json` is
-  `{ id, at }`; the one private `response.json` preserves its first outcome as
-  the status fields plus `requestAt`. Both id and exact request time must match,
-  and the outcome must be fresh. Automatic recovery may replace mounted status
+  `{ id, requestId, select, at }`; the one private `response.json` preserves its
+  first outcome as the status fields plus `requestId`. The build id and opaque
+  request identity must both match. Automatic recovery may replace mounted status
   without revising that request's refusal. The next request's answer replaces
   this fixed record; it is not a journal. Retain the accepted current/previous
   pair. Only earlier acknowledged builds with no producer or pending-selection ownership are

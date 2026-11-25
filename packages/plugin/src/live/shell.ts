@@ -1268,6 +1268,22 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     await reportProfileFault();
     const current = await readCurrent(options.folder);
     if (current === undefined) { await missing(); return; }
+    // A producer using an older build cannot understand this shell's response.
+    // Publish the protocol refusal in mount status, which older producers read.
+    const incoming = await readJson<PushRequest>(join(options.folder, "request.json"));
+    if (incoming !== undefined && typeof incoming.id === "string" && typeof incoming.at === "string" && typeof incoming.requestId !== "string") {
+      const legacyKey = `protocol:${incoming.id}:${incoming.at}`;
+      // Old producers poll status, so keep this refusal visible until their
+      // request is replaced; slot changes cannot acknowledge that request.
+      if (legacyKey === observedRequest) return;
+      const id = buildId(incoming.id);
+      const info = await readJson<BuildInfo>(join(options.folder, id, "build.json"));
+      if (info !== undefined && info.protocol !== PROTOCOL) {
+        observedRequest = legacyKey;
+        await announceRefusal(id, "This build uses another protocol; the deck needs a reinstall.");
+        return;
+      }
+    }
     // Answer each push even before installed evidence arrives. A compatible
     // request remains pending for activation; an incompatible request is fully
     // handled here and must not overwrite a later successful current mount.
@@ -1278,7 +1294,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       const changed = current !== observedCurrent;
       if (waitingFor !== "push" || changed) waitingFor = "slots";
       observedCurrent = current;
-      const request = await readJson<PushRequest>(join(options.folder, "request.json"));
+      const request = incoming;
       if (request === undefined || typeof request.requestId !== "string" || request.requestId.length === 0 || typeof request.select !== "boolean") {
         if (changed) await refuse(current, NO_APPEARANCES);
       } else if (request.requestId !== observedRequest) {
@@ -1313,7 +1329,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (current !== observedCurrent) {
       selected = current;
       observedCurrent = current;
-      const pending = await readJson<PushRequest>(join(options.folder, "request.json"));
+      const pending = incoming;
       if (pending?.id === current && typeof pending.requestId === "string" && pending.requestId.length > 0 && typeof pending.select === "boolean" && pending.requestId !== observedRequest) {
         selectionRequestId = pending.requestId;
       }
@@ -1322,7 +1338,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       await reportFailure();
     }
     if (isStopped()) return;
-    const request = await readJson<PushRequest>(join(options.folder, "request.json"));
+    const request = selected === undefined ? incoming : await readJson<PushRequest>(join(options.folder, "request.json"));
     if (request !== undefined && typeof request.requestId === "string" && request.requestId.length > 0 && typeof request.select === "boolean" && request.requestId !== observedRequest) {
       const requested = buildId(request.id);
       if (request.select && requested !== current) return;
