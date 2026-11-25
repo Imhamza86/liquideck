@@ -29,7 +29,9 @@
  * transcript.
  */
 
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { SecretStore } from "@liquideck/core";
 
@@ -78,6 +80,56 @@ function fileOf(name: string): string {
 }
 
 /**
+ * Verify each store directory without accepting a link in its place.
+ * A process that can write the user's config directory itself is out of
+ * scope: it could already read or replace the credentials.
+ */
+async function storeFolder(create: boolean): Promise<string> {
+  const folder = secretsFolder();
+  const home = process.env["HOME"] ?? "";
+  for (const directory of [join(home, ".config"), join(home, ".config", "liquideck"), folder]) {
+    if (create) {
+      try {
+        await mkdir(directory, { mode: 0o700 });
+      } catch (error: unknown) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+          throw error;
+        }
+      }
+    }
+    const info = await lstat(directory);
+    if (!info.isDirectory()) {
+      throw new Error(`Secret store directory is not a directory: ${directory}`);
+    }
+  }
+  return folder;
+}
+
+/** Refuse a destination link rather than replacing it silently. */
+async function checkDestination(file: string): Promise<void> {
+  try {
+    if ((await lstat(file)).isSymbolicLink()) {
+      throw new Error(`Secret file is a symbolic link: ${file}`);
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
+  }
+}
+
+/** Remove an unpublished file, or accept that publication moved it away. */
+async function removeTemporary(file: string): Promise<void> {
+  try {
+    await unlink(file);
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
+  }
+}
+
+/**
  * The user's secret store: one file per secret under
  * `~/.config/liquideck/secrets/`, outside every project, the folder and
  * each file readable by the user only.
@@ -98,7 +150,14 @@ export const userSecrets: SecretStore = {
   async read(name) {
     let value: string;
     try {
-      value = await readFile(fileOf(name), "utf8");
+      const file = fileOf(name);
+      await storeFolder(false);
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        value = await handle.readFile("utf8");
+      } finally {
+        await handle.close();
+      }
     } catch (error: unknown) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
         return undefined;
@@ -138,8 +197,26 @@ export async function storeSecret(name: string, value: string): Promise<void> {
   if (/[\r\n]/.test(trimmed)) {
     throw new RangeError(`The value for ${name} is more than one line; nothing was stored.`);
   }
-  await mkdir(secretsFolder(), { recursive: true, mode: 0o700 });
-  await chmod(secretsFolder(), 0o700);
-  await writeFile(file, `${trimmed}\n`, { mode: 0o600 });
-  await chmod(file, 0o600);
+  const folder = await storeFolder(true);
+  const directory = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    await directory.chmod(0o700);
+  } finally {
+    await directory.close();
+  }
+  await checkDestination(file);
+  const temporary = join(folder, `.${randomUUID()}`);
+  const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    try {
+      await handle.chmod(0o600);
+      await handle.writeFile(`${trimmed}\n`, "utf8");
+    } finally {
+      await handle.close();
+    }
+    await checkDestination(file);
+    await rename(temporary, file);
+  } finally {
+    await removeTemporary(temporary);
+  }
 }

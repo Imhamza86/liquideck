@@ -6,10 +6,36 @@
  * against a temporary home folder and a sentinel value; the real home
  * folder is never read.
  */
-import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile, mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Control publication failures and observe the permissions of a newly opened file. */
+const filesystem = vi.hoisted(() => ({ failRename: false, failWrite: false, createdModes: [] as number[] }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async open(...args: Parameters<typeof actual.open>) {
+      const handle = await actual.open(...args);
+      if (typeof args[1] === "number" && (args[1] & constants.O_CREAT) !== 0) {
+        filesystem.createdModes.push((await handle.stat()).mode & 0o777);
+        if (filesystem.failWrite) {
+          vi.spyOn(handle, "writeFile").mockRejectedValueOnce(new Error("write failed"));
+        }
+      }
+      return handle;
+    },
+    async rename(...args: Parameters<typeof actual.rename>) {
+      if (filesystem.failRename) {
+        throw new Error("publication failed");
+      }
+      return actual.rename(...args);
+    },
+  };
+});
 
 import { userSecrets } from "../src/index.js";
 import { storeSecret } from "../src/user-secrets.js";
@@ -21,6 +47,9 @@ let home: string;
 const realHome = process.env["HOME"];
 
 beforeEach(async () => {
+  filesystem.failRename = false;
+  filesystem.failWrite = false;
+  filesystem.createdModes = [];
   home = await mkdtemp(join(tmpdir(), "liquideck-home-"));
   process.env["HOME"] = home;
   // Nothing may be stored or read unless the home folder is the temporary one.
@@ -82,6 +111,64 @@ describe("the user's secret store", () => {
   it("rejects when the store cannot be read, rather than reading the secret as absent", async () => {
     await mkdir(fileOf("mactsApiKey"), { recursive: true });
     await expect(userSecrets.read("mactsApiKey")).rejects.toThrow();
+  });
+
+  it("creates a private file before publishing and replaces the complete value", async () => {
+    await storeSecret("mactsApiKey", "old-sentinel");
+    await storeSecret("mactsApiKey", SENTINEL);
+    expect(filesystem.createdModes).toEqual([0o600, 0o600]);
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
+  });
+
+  it("preserves the old value and removes the temporary file when publication fails", async () => {
+    await storeSecret("mactsApiKey", "old-sentinel");
+    filesystem.failRename = true;
+    await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow("publication failed");
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe("old-sentinel");
+    expect(await readdir(join(home, ".config", "liquideck", "secrets"))).toEqual(["mactsApiKey"]);
+  });
+
+  it("preserves the old value and removes the temporary file when writing fails", async () => {
+    await storeSecret("mactsApiKey", "old-sentinel");
+    filesystem.failWrite = true;
+    await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow("write failed");
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe("old-sentinel");
+    expect(await readdir(join(home, ".config", "liquideck", "secrets"))).toEqual(["mactsApiKey"]);
+  });
+
+  it("refuses a linked secret for reads and writes without changing its target", async () => {
+    const target = join(home, "target");
+    await writeFile(target, "outside-sentinel", { mode: 0o600 });
+    await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true });
+    await symlink(target, fileOf("mactsApiKey"));
+    await expect(userSecrets.read("mactsApiKey")).rejects.toThrow();
+    await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow();
+    expect(await readFile(target, "utf8")).toBe("outside-sentinel");
+  });
+
+  it("refuses a store directory linked outside the home", async () => {
+    const target = join(home, "outside");
+    await mkdir(target);
+    await mkdir(join(home, ".config", "liquideck"), { recursive: true });
+    await symlink(target, join(home, ".config", "liquideck", "secrets"));
+    await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow();
+    expect(await readdir(target)).toEqual([]);
+  });
+
+  it("reads an existing file even when its permissions are not private", async () => {
+    await storeSecret("mactsApiKey", SENTINEL);
+    await chmod(fileOf("mactsApiKey"), 0o644);
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
+  });
+
+  it("only reads complete values while a secret is replaced", async () => {
+    await storeSecret("mactsApiKey", "old-sentinel");
+    const values = await Promise.all([
+      ...Array.from({ length: 40 }, () => userSecrets.read("mactsApiKey")),
+      storeSecret("mactsApiKey", SENTINEL).then(() => userSecrets.read("mactsApiKey")),
+    ]);
+    expect(values.every((value) => value === "old-sentinel" || value === SENTINEL)).toBe(true);
+    expect(values).toContain(SENTINEL);
   });
 
   it("says how to store a secret without asking for its value on a command line", () => {
