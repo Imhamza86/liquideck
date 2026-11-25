@@ -263,13 +263,12 @@ async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previo
 /** Mounted state can precede the producer's answer; release its controlled poll only after the exact request outcome is published. */
 async function answeredPush(p: Awaited<ReturnType<typeof installed>>, id: string, pushing: ReturnType<typeof pushDeck>) {
   await until(async () => {
-    const request = await readJson<{ readonly id: string; readonly at: string }>(join(p.original.folder, "request.json"));
+    const request = await readJson<{ readonly id: string; readonly requestId: string }>(join(p.original.folder, "request.json"));
     const response = await readJson<PushResponse>(join(p.original.folder, "response.json"));
     expect(request?.id).toBe(id);
     expect(response?.id).toBe(id);
     expect(response?.protocol).toBe(PROTOCOL);
-    expect(response?.requestAt).toBe(request?.at);
-    expect((response?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+    expect(response?.requestId).toBe(request?.requestId);
   });
   await vi.advanceTimersByTimeAsync(25);
   return pushing;

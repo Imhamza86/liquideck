@@ -1701,7 +1701,7 @@ it.each(["changed", "unchanged"] as const)("preserves a %s push refusal when aut
   const result = await pushed;
   expect(result.code, JSON.stringify({ result, mounting, refusals, logs: p.logs })).toBe(1);
   expect(result.message).toMatch(/page index.*reinstall/);
-  expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: attemptedId, requestAt: request?.at, at: refusals[0]?.at, state: "refused" });
+  expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: attemptedId, requestId: request?.requestId, at: refusals[0]?.at, state: "refused" });
   expect(result.message).toMatch(/Preferences.*Plugins.*uninstall LiquiDeck.*install fresh/);
   expect(result.message).toContain(`open "${join(p.out, "com.liquideck.plugin.streamDeckPlugin")}"`);
   expect((await readFile(join(p.out, "com.liquideck.plugin.streamDeckPlugin"))).byteLength).toBeGreaterThan(0);
@@ -1718,10 +1718,10 @@ it.each(["changed", "unchanged"] as const)("preserves a %s push refusal when aut
 /**
  * Publish one producer request record directly, so a response-path condition
  * cannot also break the producer's own polling. The shell sees the same
- * `{ id, at }` record that push publishes after selecting current.
+ * request record used to exercise the shell independently of selection.
  */
-async function request(folder: string, id: string): Promise<PushRequest> {
-  const record: PushRequest = { id, at: new Date().toISOString() };
+async function request(folder: string, id: string, select = false): Promise<PushRequest> {
+  const record: PushRequest = { id, requestId: randomUUID(), select, at: new Date().toISOString() };
   await writeJson(join(folder, "request.json"), record);
   return record;
 }
@@ -1748,7 +1748,7 @@ it("keeps the active deck running when an unchanged push's response cannot be pu
   await unblock();
   const later = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: later.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: later.requestId, state: "running" });
   });
   expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toEqual([]);
   expect(p.logs.some(line => line.includes("response") && line.includes("EISDIR"))).toBe(true);
@@ -1773,9 +1773,8 @@ it("retires only the real predecessor when a changed push's response cannot be p
   expect(candidateId).not.toBe(p.oldId);
   await cp(join(candidateOut, "live", candidateId), join(p.config.folder, candidateId), { recursive: true });
   const unblock = await blockResponse(p.config.folder);
-  // Push selects current before publishing its request; replicate that order.
+  const faulted = await request(p.config.folder, candidateId, true);
   await writeCurrent(p.config.folder, candidateId);
-  const faulted = await request(p.config.folder, candidateId);
   await until(async () => {
     const status = await readStatus(p.config.folder);
     expect(status?.id).toBe(candidateId);
@@ -1785,7 +1784,7 @@ it("retires only the real predecessor when a changed push's response cannot be p
   await unblock();
   const later = await request(p.config.folder, candidateId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: later.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: later.requestId, state: "running" });
   });
   // The predecessor, and only it, was stopped; the committed candidate was neither rolled back nor replaced.
   expect(p.logs.filter(line => line.includes("LIFECYCLE_HELD"))).toHaveLength(1);
@@ -1903,7 +1902,7 @@ it("keeps a crashed deck down across slot changes until the next push", async ()
   // The next push of the selected build is what mounts a fresh worker.
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 30_000);
@@ -1974,7 +1973,7 @@ it("keeps a deck that crashed after its slots disappeared down when installed sl
   // The next push of the selected build is what mounts a fresh worker.
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 30_000);
@@ -2022,7 +2021,7 @@ it("waits for the next push after an in-place profile reacknowledgement times ou
   await writeFile(join(p.root, "replay-trigger"), "pass");
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   p.events.keyDown(p.slot.slot);
   p.events.keyUp(p.slot.slot);
@@ -2073,7 +2072,7 @@ it("keeps a deck that failed to load down across slot changes until the next pus
   const failed = await request(p.config.folder, p.oldId);
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: p.oldId, requestAt: failed.at, state: "refused" });
+    expect(response).toMatchObject({ id: p.oldId, requestId: failed.requestId, state: "refused" });
     expect(response?.reason).toContain("SENTINEL_LOAD_FAILURE");
   });
   expect(started()).toBe(2);
@@ -2084,7 +2083,7 @@ it("keeps a deck that failed to load down across slot changes until the next pus
   expect(started()).toBe(2);
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(3);
 }, 30_000);
@@ -2105,7 +2104,7 @@ it("mounts the selected build once the transient incompatible slot that refused 
   // The push keeps its refusal; no later slot event arrives, yet the now
   // compatible cache must earn its own mount instead of staying refused.
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: attempt.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: attempt.requestId, state: "refused" });
     expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" });
   });
   p.events.keyDown(p.slot.slot);
@@ -2168,7 +2167,7 @@ it("keeps a deck whose redraw failed after a refused push down when installed sl
   expect(started()).toBe(1);
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 90_000);
@@ -2202,7 +2201,7 @@ it("does not reacknowledge a deck whose profile a push already reconfirmed after
   p.events.slotDisappeared("invalid-key");
   release.release();
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: unchanged.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: unchanged.requestId, state: "running" });
   });
   await settled(p.config.folder, "f".repeat(64));
   // The push's own acknowledgement reconfirmed the compatible cache; the
@@ -2210,7 +2209,7 @@ it("does not reacknowledge a deck whose profile a push already reconfirmed after
   expect(running).toHaveLength(1);
 }, 30_000);
 
-it("answers a request with the fresh outcome published before the shell could read that request, and mounts that selection once slots appear", async () => {
+it("handles a request first observed after a selection refusal and mounts once slots appear", async () => {
   const p = await installed(crashableWorker);
   await revokeAndHide(p);
   await crash(p);
@@ -2219,21 +2218,21 @@ it("answers a request with the fresh outcome published before the shell could re
   await settled(p.config.folder, "e".repeat(64));
   await rm(join(p.config.folder, "request.json"));
   const mark = p.logs.length;
-  // A push selects its build before publishing its request, so with no deck
-  // and no installed slots the selection's refusal is published first. The
-  // producer's request time precedes that outcome.
+  // An independent selection can be refused before a request is visible.
   const at = new Date().toISOString();
+  const requestId = randomUUID();
   await writeCurrent(p.config.folder, candidateId);
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: candidateId, state: "refused" }); });
-  await writeJson(join(p.config.folder, "request.json"), { id: candidateId, at } satisfies PushRequest);
+  await writeJson(join(p.config.folder, "request.json"), { id: candidateId, requestId, select: false, at } satisfies PushRequest);
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: candidateId, requestAt: at, state: "refused" });
+    expect(response).toMatchObject({ id: candidateId, requestId, state: "refused" });
     expect(response?.reason).toMatch(/No installed slots/);
   });
-  // That outcome is the request's answer; the request is not refused again.
+  // A selection outcome without an observed request cannot identify a later
+  // producer, so the shell handles that request independently.
   await settled(p.config.folder, "f".repeat(64));
-  expect(p.logs.slice(mark).filter(line => line.includes("No installed slots"))).toHaveLength(1);
+  expect(p.logs.slice(mark).filter(line => line.includes("No installed slots"))).toHaveLength(2);
   // The new selection lifted the crashed deck's wait for a push, so
   // installed slots alone now mount it.
   p.events.slotAppeared(p.slot);
@@ -2244,8 +2243,9 @@ it("answers a request with the fresh outcome published before the shell could re
 it("answers a request published while the same scan was mounting its build", async () => {
   const p = await installed();
   const candidateId = await candidateBuild(p, "CANDIDATE");
-  // The producer's request time precedes the mount's acknowledgement.
+  // Publish a request while the selection's acknowledgement is in progress.
   const at = new Date().toISOString();
+  const requestId = randomUUID();
   let acknowledging = false;
   let reads = 0;
   fileGate.beforeWrite = (path, data) => {
@@ -2260,39 +2260,39 @@ it("answers a request published while the same scan was mounting its build", asy
     reads += 1;
     // The acknowledgement's own answer found no request. Publish it before
     // the same scan reads requests after mounting.
-    if (reads === 2) await writeJson(join(p.config.folder, "request.json"), { id: candidateId, at } satisfies PushRequest);
+    if (reads === 2) await writeJson(join(p.config.folder, "request.json"), { id: candidateId, requestId, select: false, at } satisfies PushRequest);
   };
   await writeCurrent(p.config.folder, candidateId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId, state: "running" });
   });
   expect(reads).toBeGreaterThanOrEqual(2);
 }, 30_000);
 
 it("never answers a request with an outcome older than that request", async () => {
   const p = await installed();
-  const responses: { readonly at: string; readonly requestAt: string }[] = [];
+  const responses: { readonly at: string; readonly requestId: string }[] = [];
   let newer: PushRequest | undefined;
   fileGate.beforeWrite = async (path, data) => {
     if (typeof data !== "string") return;
-    if (String(path).startsWith(join(p.config.folder, "response.json."))) responses.push(JSON.parse(data) as { at: string; requestAt: string });
+    if (String(path).startsWith(join(p.config.folder, "response.json."))) responses.push(JSON.parse(data) as { at: string; requestId: string });
     if (newer !== undefined || !String(path).startsWith(join(p.config.folder, "status.json."))) return;
     const status = JSON.parse(data) as { id: string; state: string; at: string };
     if (status.id !== p.oldId || status.state !== "refused") return;
     // A producer publishes a strictly newer request for the same build while
     // this older refusal is still being written.
     while (new Date().toISOString() <= status.at) await new Promise(resolve => setImmediate(resolve));
-    newer = { id: p.oldId, at: new Date().toISOString() };
+    newer = { id: p.oldId, requestId: randomUUID(), select: false, at: new Date().toISOString() };
     await writeJson(join(p.config.folder, "request.json"), newer);
   };
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
   // The newer request is answered by its own, later refusal.
   await until(async () => {
     expect(newer).toBeDefined();
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: newer?.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: newer?.requestId, state: "refused" });
   });
   expect(responses.length).toBeGreaterThan(0);
-  for (const response of responses) expect(response.at >= response.requestAt).toBe(true);
+  for (const response of responses.filter(value => value.requestId === newer?.requestId)) expect(response.at >= (newer?.at ?? "~")).toBe(true);
 }, 30_000);
 
 it("refuses a compatible push before installed slots once, later scans keep that answer, and the push mounts once slots appear", async () => {
@@ -2304,7 +2304,7 @@ it("refuses a compatible push before installed slots once, later scans keep that
   const pending = await request(p.config.folder, p.oldId);
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: p.oldId, requestAt: pending.at, state: "refused" });
+    expect(response).toMatchObject({ id: p.oldId, requestId: pending.requestId, state: "refused" });
     expect(response?.reason).toMatch(/No installed slots/);
   });
   // The compatible push now waits for slots, so any slot change rescans it.
@@ -2354,7 +2354,7 @@ it.each(["still present", "already gone"] as const)("keeps a deck that crashed w
   if (when === "already gone") p.events.slotDisappeared("invalid-key");
   await writeFile(gate, "release");
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "refused" });
   });
   // The same scan then reports the crash. No sentinel request is used here:
   // an absent build's refusal would itself leave the selection down.
@@ -2370,7 +2370,7 @@ it.each(["still present", "already gone"] as const)("keeps a deck that crashed w
   // The next push of the selected build is what mounts a fresh worker.
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 60_000);
@@ -2384,7 +2384,7 @@ it("mounts a compatible push made after a crash once the incompatible slot that 
   const pushed = await request(p.config.folder, candidateId);
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+    expect(response).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "refused" });
     expect(response?.reason).toMatch(/matching profile layout/);
   });
   // This push was refused only for slot evidence, so the slot change mounts it.
@@ -2419,7 +2419,7 @@ it("reacknowledges the accepted deck without a push after a replacement that saw
   await writeFile(gate, "release");
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+    expect(response).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "refused" });
     expect(response?.reason).toContain("SENTINEL_CANDIDATE_LOAD_FAILURE");
   });
   // The transient slot revoked the accepted profile; the compatible cache
@@ -2460,7 +2460,7 @@ it.each([
   const repush = await request(p.config.folder, p.oldId);
   release.release();
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: repush.requestId, state: "running" });
   });
   await settled(p.config.folder, "f".repeat(64));
   expect(started()).toBe(2);
@@ -2471,7 +2471,7 @@ it.each([
   // The re-push mounted a fresh worker, which then reports itself.
   const latest = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: latest.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: latest.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 60_000);
@@ -2500,7 +2500,7 @@ it("answers a re-push after a crash with the missing-slot refusal, then mounts i
   release.release();
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "refused" });
+    expect(response).toMatchObject({ id: p.oldId, requestId: repush.requestId, state: "refused" });
     // The crash belongs to the generation this push replaces; the push is
     // refused only because no installed slot has appeared yet.
     expect(response?.reason).toMatch(/No installed slots/);
@@ -2538,7 +2538,7 @@ it("answers an unchanged re-push with its own reacknowledgement when a profile f
   // The fault is the accepted generation's outcome, not the push's. The push
   // is answered by its own handling, which reacknowledges the deck.
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: repush.requestId, state: "running" });
   });
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
   expect(p.logs.some(line => line.includes("no valid physical page index or matching profile layout"))).toBe(true);
@@ -2571,7 +2571,7 @@ it("answers an unchanged re-push with its own mount when the deck fails during a
   // That failure belongs to the recovery, not the push. The push is answered
   // by its own handling, which mounts a fresh worker.
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: repush.requestId, state: "running" });
   });
   expect(started()).toBe(2);
   expect(p.logs).toContain("SENTINEL_CRASH");
@@ -2611,7 +2611,7 @@ it("answers an unchanged re-push with its own refusal when a profile fault's rec
   // push is answered by its own handling, which the new slot refuses.
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: p.oldId, requestAt: repush.at, state: "refused" });
+    expect(response).toMatchObject({ id: p.oldId, requestId: repush.requestId, state: "refused" });
     expect(response?.reason).toMatch(/matching profile layout/);
   });
   expect(injected).toBe(true);
@@ -2680,7 +2680,7 @@ it("records, logs, reports and retires a deck that crashed during a hand-over wh
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
   await writeFile(gate, "release");
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "refused" });
   });
   // The crash is reported as the status of the deck that crashed, and the
   // crashed worker's thread is ended.
@@ -2713,7 +2713,7 @@ it("only logs a deck that crashed during a hand-over whose candidate is then acc
   await crashWhileBusy(p);
   await writeFile(gate, "release");
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "running" });
   });
   // The crashed predecessor is superseded: its crash is only logged, and its
   // thread is ended.
@@ -2725,7 +2725,7 @@ it("only logs a deck that crashed during a hand-over whose candidate is then acc
   // without starting another worker.
   const repeated = await request(p.config.folder, candidateId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: repeated.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: repeated.requestId, state: "running" });
   });
   const candidate = threadOf(p, "CANDIDATE");
   expect(p.logs.filter(line => line.startsWith("[info] CANDIDATE:"))).toHaveLength(1);
@@ -2795,7 +2795,7 @@ it("reports a restored deck's later crash and keeps it down until a push, after 
   p.events.slotAppeared({ ...p.slot, slot: "invalid-key", coordinates: { row: 0, column: 1 }, pageIndex: undefined });
   await writeFile(gate, "release");
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "refused" });
   });
   p.events.slotDisappeared("invalid-key");
   await settled(p.config.folder, "e".repeat(64));
@@ -2810,7 +2810,7 @@ it("reports a restored deck's later crash and keeps it down until a push, after 
   expect(started()).toBe(1);
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(started()).toBe(2);
 }, 60_000);
@@ -2854,7 +2854,7 @@ it("does not load a first deck that failed to load again on a slot change, but l
   await writeFile(gate, "load");
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
   expect(loads()).toBe(2);
   p.events.keyDown(p.slot.slot);
@@ -2890,7 +2890,7 @@ it("gives a request published after the selection's acknowledgement was stamped 
   // push must be given a fresh acknowledgement instead of waiting forever.
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: candidateId, requestAt: pushed.at, state: "running" });
+    expect(response).toMatchObject({ id: candidateId, requestId: pushed.requestId, state: "running" });
     expect(response !== undefined && response.at >= pushed.at).toBe(true);
   });
 }, 30_000);
@@ -2901,7 +2901,7 @@ it("answers a push whose request is first seen after its selected deck crashed w
   await crashableWorker(join(p.config.folder, candidateId, "worker.js"), p.root);
   // The push stamps its request before selecting the candidate, but the
   // request becomes visible only after the selected deck has crashed.
-  const record: PushRequest = { id: candidateId, at: new Date().toISOString() };
+  const record: PushRequest = { id: candidateId, requestId: randomUUID(), select: false, at: new Date().toISOString() };
   // After the selection's running record is written, the selection's scan
   // reads the request twice: once to answer it, and once, last, to handle it.
   // Neither read finds it, so the selection's answer is not bound to it.
@@ -2929,7 +2929,7 @@ it("answers a push whose request is first seen after its selected deck crashed w
   // The push is handled afresh and loads the selected build again.
   await until(async () => {
     const response = await readJson<PushResponse>(join(p.config.folder, "response.json"));
-    expect(response).toMatchObject({ id: candidateId, requestAt: record.at, state: "running" });
+    expect(response).toMatchObject({ id: candidateId, requestId: record.requestId, state: "running" });
     expect(response !== undefined && response.at > crashed.at).toBe(true);
   });
   expect(await statusOf(p.config.folder)).toMatchObject({ id: candidateId, state: "running" });
@@ -2959,7 +2959,7 @@ it("mounts the selected build that waits for slot evidence when a request for an
   p.events.slotAppeared(p.slot);
   release.release();
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: other, requestAt: pushed.at, state: "refused" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: other, requestId: pushed.requestId, state: "refused" });
   });
   // No push for the selection: the slot evidence alone must mount it.
   await until(async () => { expect(await statusOf(p.config.folder)).toMatchObject({ id: p.oldId, state: "running" }); });
@@ -3025,6 +3025,6 @@ it("keeps a crashed selection down for its push when a request for another build
   // Only the selection's next push mounts it again.
   const next = await request(p.config.folder, p.oldId);
   await until(async () => {
-    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestAt: next.at, state: "running" });
+    expect(await readJson<PushResponse>(join(p.config.folder, "response.json"))).toMatchObject({ id: p.oldId, requestId: next.requestId, state: "running" });
   });
 }, 30_000);

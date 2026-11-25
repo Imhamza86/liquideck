@@ -536,10 +536,13 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   const isStopped = (): boolean => stopped;
   let observedCurrent: string | undefined;
   let observedRequest = "";
+  /** A compatible request already refused by this shell while waiting for slots. */
+  let noSlotsRequest: string | undefined;
+  /** Only the request observed before an operation may receive its outcome. */
+  let answeringRequestId: string | undefined;
   /**
-   * The latest outcome of handling a selection or request. A pointer outcome
-   * may precede its matching request notification; retain it until that scan
-   * can bind the exact request. A worker's later crash is never such an
+   * The latest outcome of handling a selection or request. A selection scan
+   * may bind its outcome to the request observed before activation. A worker's later crash is never such an
    * outcome, so the answer is reused for a request only within the scan that
    * produced it: a request first seen by a later scan is handled afresh, and
    * is never told that a deck which has since crashed is running.
@@ -698,10 +701,10 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    */
   async function answerRequest(status: LiveStatus): Promise<void> {
     const request = await readJson<PushRequest>(join(options.folder, "request.json"));
-    if (request?.id !== status.id || status.at < request.at) return;
+    if (request?.id !== status.id || answeringRequestId === undefined || request.requestId !== answeringRequestId) return;
     const response = await readJson<PushResponse>(join(options.folder, "response.json"));
-    if (response?.id === request.id && response.requestAt === request.at && response.at >= request.at) return;
-    await writeJson(join(options.folder, "response.json"), { ...status, requestAt: request.at } satisfies PushResponse);
+    if (response?.id === request.id && response.requestId === request.requestId) return;
+    await writeJson(join(options.folder, "response.json"), { ...status, requestId: request.requestId } satisfies PushResponse);
   }
 
   /**
@@ -1260,6 +1263,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
    */
   async function scan(): Promise<void> {
     if (stopped) return;
+    answeringRequestId = undefined;
     await reportFailure();
     await reportProfileFault();
     const current = await readCurrent(options.folder);
@@ -1275,13 +1279,15 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       if (waitingFor !== "push" || changed) waitingFor = "slots";
       observedCurrent = current;
       const request = await readJson<PushRequest>(join(options.folder, "request.json"));
-      if (request === undefined) {
+      if (request === undefined || typeof request.requestId !== "string" || request.requestId.length === 0 || typeof request.select !== "boolean") {
         if (changed) await refuse(current, NO_APPEARANCES);
-      } else if (`${request.id}:${request.at}` !== observedRequest) {
+      } else if (request.requestId !== observedRequest) {
         const requested = buildId(request.id);
+        if (request.select && requested !== current) return;
         // Status writes wake the watcher too. Only a fresh request, not the
         // shell's own answer, authorizes another refusal publication.
-        if (answer?.id !== requested || answer.at < request.at) {
+        if (noSlotsRequest !== request.requestId) {
+          answeringRequestId = request.requestId;
           let reason = NO_APPEARANCES;
           try {
             await validateBuild(requested);
@@ -1291,30 +1297,42 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
             if (requested === current) waitingFor = "slots";
           } catch (error) {
             reason = error instanceof Error ? error.message : String(error);
-            observedRequest = `${request.id}:${request.at}`;
+            observedRequest = request.requestId;
           }
           await refuse(requested, reason);
-        } else await publishResponse(answer);
+          try {
+            const response = await readJson<PushResponse>(join(options.folder, "response.json"));
+            if (response?.id === requested && response.requestId === request.requestId) noSlotsRequest = request.requestId;
+          } catch (error) { options.log(`The push response could not be read: ${String(error)}`); }
+        }
       }
       return;
     }
     let selected: string | undefined;
+    let selectionRequestId: string | undefined;
     if (current !== observedCurrent) {
       selected = current;
       observedCurrent = current;
+      const pending = await readJson<PushRequest>(join(options.folder, "request.json"));
+      if (pending?.id === current && typeof pending.requestId === "string" && pending.requestId.length > 0 && typeof pending.select === "boolean" && pending.requestId !== observedRequest) {
+        selectionRequestId = pending.requestId;
+      }
+      answeringRequestId = selectionRequestId;
       await activate(current, { selected: true });
       await reportFailure();
     }
     if (isStopped()) return;
     const request = await readJson<PushRequest>(join(options.folder, "request.json"));
-    if (request !== undefined && `${request.id}:${request.at}` !== observedRequest) {
-      observedRequest = `${request.id}:${request.at}`;
+    if (request !== undefined && typeof request.requestId === "string" && request.requestId.length > 0 && typeof request.select === "boolean" && request.requestId !== observedRequest) {
       const requested = buildId(request.id);
-      // Push selects current and then publishes its request. If that same
-      // scan already answered freshly, retrying a failed candidate here would
+      if (request.select && requested !== current) return;
+      observedRequest = request.requestId;
+      answeringRequestId = request.requestId;
+      // A selecting request is published before its pointer. If that same
+      // scan already answered it, retrying a failed candidate here would
       // paint it again after the CLI received its refusal and old-deck restore.
       // An unchanged/newer request still needs its own fresh acknowledgement.
-      if (selected !== requested || answer?.id !== requested || answer.at < request.at) {
+      if (selected !== requested || selectionRequestId !== request.requestId || answer?.id !== requested) {
         await activate(requested, { selected: requested === current });
         await reportFailure();
       } else await publishResponse(answer);
