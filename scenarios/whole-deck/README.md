@@ -731,3 +731,13 @@ The deck-kit overview links to the full handoff instead of restating it.
 
 These teaching changes apply to later runs; earlier instrument entries and
 study evidence remain unchanged.
+
+### Instrument change: 2026-11-25 — busy-push responsibility
+
+The designer now hands a busy result back immediately. The orchestrating agent
+waits and requests one more push when the message names a process, then reports
+any repeated busy result or leftover claim to the user. The earlier readable
+handoff entry records the prior assignment of that wait to the designer.
+
+These teaching changes apply to later runs; earlier instrument entries and
+study evidence remain unchanged.

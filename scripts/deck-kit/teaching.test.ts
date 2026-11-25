@@ -80,17 +80,13 @@ describe("finishing a change on an installed deck", () => {
     expect(text).toMatch(/never.{0,60}success.{0,100}(retry|loop).{0,100}start/i);
   });
 
-  it.each([
-    "deck-kit/skills/tell-the-user/SKILL.md",
-    "deck-kit/agents/designer.md",
-    "deck-kit/skills/start-a-project/starter/README.md",
-  ])("teaches the next step after exit 3 in %s", async (path) => {
-    const text = await prose(path);
+  it("gives the orchestrating agent the one retry after exit 3", async () => {
+    const text = await prose("deck-kit/skills/tell-the-user/SKILL.md");
     expect(text).toMatch(/exit (?:\*\*)?3(?:\*\*)?.{0,120}(another push|push holds).{0,100}claim.{0,50}left behind/i);
-    expect(text).toMatch(/message.{0,60}names.{0,30}push process.{0,100}wait.{0,50}(ten|10)[ -]second.{0,80}push once more/i);
+    expect(text).toMatch(/message.{0,60}names.{0,30}push process.{0,100}wait.{0,50}(ten|10)[ -]second.{0,80}ask.{0,60}(one more push|push once more)/i);
     expect(text).toMatch(/delivers only its own build/i);
-    expect(text).toMatch(/exit 3.{0,60}again.{0,80}(hand|report|tell).{0,60}message/i);
-    expect(text).toMatch(/claim.{0,30}left behind.{0,100}(hand|report|tell).{0,60}message/i);
+    expect(text).toMatch(/exit 3.{0,60}again.{0,120}tell the user.{0,40}message/i);
+    expect(text).toMatch(/claim.{0,30}left behind.{0,120}tell the user.{0,40}message/i);
     expect(text).toMatch(/(never|do not).{0,30}remove.{0,40}\.push-claim/i);
     expect(text).not.toMatch(/if the named push is running/i);
   });
@@ -103,8 +99,18 @@ describe("finishing a change on an installed deck", () => {
 
   it("makes the designer hand the exit 3 message back to its caller", async () => {
     const text = await prose("deck-kit/agents/designer.md");
-    expect(text).toMatch(/exit 3.{0,100}hand the message back/i);
+    const handoff = /For exit 3,.*?Only exit 0/i.exec(text)?.[0];
+    expect(handoff).toBeDefined();
+    expect(handoff).toMatch(/hand the message back.{0,60}(at once|immediately)/i);
+    expect(handoff).toMatch(/(do not|never) retry/i);
+    expect(handoff).not.toMatch(/wait|push once more/i);
     expect(text).not.toMatch(/tell the user the message/i);
+  });
+
+  it("links the starter's exit 3 handoff to the full instructions", async () => {
+    const text = await prose("deck-kit/skills/start-a-project/starter/README.md");
+    expect(text).toMatch(/exit 3.{0,250}\[tell-the-user\]\(https:\/\/github\.com\/mike-north\/liquideck\/blob\/main\/deck-kit\/skills\/tell-the-user\/SKILL\.md\)/i);
+    expect(text).not.toMatch(/wait about ten seconds.{0,80}push once more/i);
   });
 
   it("assigns the final push to the designer through the arc", async () => {

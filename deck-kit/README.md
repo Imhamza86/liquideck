@@ -87,8 +87,9 @@ and due soon") becomes keys in four steps, each with its skill:
    is on the device; exit 1 hands the user the reason and reinstall command,
    exit 2 leaves it unconfirmed, and exit 3 means another push holds the
    folder or a claim was left behind. The other push delivers only its own build;
-   [tell-the-user](skills/tell-the-user/SKILL.md) gives the next step. Never
-   remove `.push-claim` yourself. `tell-the-user` gives the installation
+   the designer hands back the message at once, and the orchestrating agent
+   follows [tell-the-user](skills/tell-the-user/SKILL.md) for the next step.
+   Never remove `.push-claim` yourself. `tell-the-user` gives the installation
    evidence to look for and when to ask. Before the first install, the
    user still gets the install step; an agent never installs the deck.
 
