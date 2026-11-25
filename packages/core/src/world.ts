@@ -25,7 +25,7 @@
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
-import { protectWriteChange } from "./write-protection.js";
+import { recordLogSecret } from "./log-sink.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -289,20 +289,28 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
-  const store = options.secrets ?? NO_SECRETS;
+  const backing = options.secrets ?? NO_SECRETS;
+  const store: SecretStore = {
+    async read(name) {
+      const value = await backing.read(name);
+      recordLogSecret(world, name, value);
+      return value;
+    },
+    howToStore: name => backing.howToStore(name),
+  };
   const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
   /** Text read for a kept source that does not fit its shape, by name, set aside at its next write. */
   const unfit = new Map<string, string>();
 
-  return {
+  const world: World = {
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action);
       request.context.signal.throwIfAborted();
       const scrub = scrubberOf(secrets);
-      const context = { ...request.context, secrets, write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => request.context.write(source, protectWriteChange(change, text => scrub.text(text))) };
+      const context = { ...request.context, secrets };
       try {
         const next = await request.run(request.payload, context);
         return next ?? undefined;
@@ -369,4 +377,5 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       await keptStore.write(source.name, JSON.stringify(data));
     },
   };
+  return world;
 }

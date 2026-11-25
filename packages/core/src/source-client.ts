@@ -432,7 +432,7 @@ interface Scrubber {
  * @internal
  */
 export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
-  const entries = Object.entries(secrets).sort(([, first], [, second]) => second.length - first.length);
+  const entries = Object.entries(secrets).filter(([, value]) => value !== "").flatMap(([name, value]) => [[name, value] as const, [name, JSON.stringify(value).slice(1, -1)] as const]).sort(([, first], [, second]) => second.length - first.length);
   if (entries.length === 0) {
     return { text: (text) => text, cause: (cause) => cause };
   }
