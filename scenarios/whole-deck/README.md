@@ -661,3 +661,9 @@ unchanged; no study is launched or rescored.
 The model defines the next-but-one moment as the moment after the held piece's next moment. Its own timeline starts at its begin and advances while its actions are open. The hold rule can affect a future moment or a late catch-up, while a moment reached by a catching-up piece is skipped. The model also names an ordinary write or press overtaking a due write, and a sibling run's conflicting write refusal, among the causes of an abort. The curator guide now links the model's rule for writing any kept source from a due body.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Instrument change: 2026-11-24 — due timing clarifications
+
+The model’s [“One current moment”](../../deck-kit/skills/the-model/SKILL.md#one-current-moment) now states that begin falls back to the clock at derivation when an external change moved or removed the moment, and that a hold includes a wait for a later clock step. Its tick example starts with a moment due at 18:30 and a mount at 18:50: deriving 18:45 from the old time skips it, while deriving 19:05 from the run's `now` schedules it.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
