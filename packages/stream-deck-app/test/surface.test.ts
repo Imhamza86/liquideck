@@ -646,6 +646,54 @@ describe("the device's page", () => {
     expect(fired).toEqual(["fire \"work\""]);
   });
 
+  it("returns to an intermediate page observed while a later request is pending", async () => {
+    let rejectSecond: ((reason: Error) => void) | undefined;
+    let requests = 0;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [
+      page("work", [at(0, 0, key({ show: () => label("work"), tap: fire("work") })), at(3, 8, key({ show: () => label("home"), tap: showPage("home") }))]),
+      page("home", [at(0, 0, key({ show: () => label("home"), tap: fire("home") })), at(3, 8, key({ show: () => label("tasks"), tap: showPage("tasks") }))]),
+      page("tasks", [at(0, 0, key({ show: () => label("tasks"), tap: fire("tasks") }))]),
+    ] });
+    const { time, app, hosted, fired } = host(deck, { switchDelayMs: 50, app: (emulated) => ({
+      ...emulated,
+      showDevicePage: (deviceId, pageIndex) => {
+        requests += 1;
+        if (requests === 2) return new Promise<void>((_resolve, reject) => { rejectSecond = reject; });
+        return emulated.showDevicePage(deviceId, pageIndex);
+      },
+    }) });
+    app.tap(PAGE_KEY);
+    app.tap(PAGE_KEY);
+    expect(requests).toBe(2);
+    time.advance(50);
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("tasks");
+    expect(rejectSecond).toBeDefined();
+    rejectSecond?.(new Error("rejected"));
+    await Promise.resolve();
+    expect(app.shownPage()).toBe(1);
+    expect(hosted.deck.page).toBe("home");
+    app.tap({ row: 0, column: 0 });
+    expect(fired).toEqual(["fire \"home\""]);
+  });
+
+  it("keeps the observed page when overlapping requests both fail", async () => {
+    const rejections: ((reason: Error) => void)[] = [];
+    const { app, hosted } = host(threePages(), { app: (emulated) => ({
+      ...emulated,
+      showDevicePage: () => new Promise<void>((_resolve, reject) => { rejections.push(reject); }),
+    }) });
+    app.tap(PAGE_KEY);
+    app.tap(PAGE_KEY);
+    expect(rejections).toHaveLength(2);
+    rejections[1]?.(new Error("second"));
+    await Promise.resolve();
+    rejections[0]?.(new Error("first"));
+    await Promise.resolve();
+    expect(app.shownPage()).toBe(0);
+    expect(hosted.deck.page).toBe("work");
+  });
+
   it("does not let an older rejection undo a later accepted request", async () => {
     let rejectFirst: ((reason: Error) => void) | undefined;
     let requests = 0;
