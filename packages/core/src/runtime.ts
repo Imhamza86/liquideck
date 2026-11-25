@@ -83,7 +83,7 @@ import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
-import { describeThrown, schemaFor, schemaViolations } from "./schema.js";
+import { describeThrown, schemaFor, schemaViolations, snapshotReport } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
@@ -2675,25 +2675,14 @@ class Running {
   private receive(state: SourceState, event: unknown): void {
     const internals = sourceInternals(state.source) as FeedInternals;
     try {
-      const violations = schemaViolations(schemaFor(state.source.shape), event);
+      const schema = schemaFor(state.source.shape);
+      const snapshot = snapshotReport(schema, event);
+      const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaViolations(schema, snapshot.value);
       if (violations.length > 0) {
         this.failSource(state, `an event outside its shape was dropped: ${violations.join("; ")}`);
         return;
       }
-      const stamped: Record<PropertyKey, unknown> = {};
-      for (const field of Reflect.ownKeys(event as object)) {
-        if (!Object.prototype.propertyIsEnumerable.call(event, field)) continue;
-        let value: unknown;
-        try {
-          value = (event as Record<PropertyKey, unknown>)[field];
-        } catch (error: unknown) {
-          this.failSource(state, `an event outside its shape was dropped: $.${String(field)}: unreadable (getter threw: ${describeThrown(error)})`);
-          return;
-        }
-        Object.defineProperty(stamped, field, { value, enumerable: true, configurable: true, writable: true });
-      }
-      stamped["at"] = this.now();
-      stamped["seq"] = state.seq;
+      const stamped = { ...(snapshot.value as object), at: this.now(), seq: state.seq };
       state.seq += 1;
       const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
       this.takeReport(state, kept, this.nextInOrder());

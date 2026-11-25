@@ -196,6 +196,61 @@ export function schemaViolations(schema: DataSchema, value: unknown): readonly s
   return violations;
 }
 
+/**
+ * Capture the shaped parts of a report before checking it. Each declared
+ * property is read once, so validation and a consumer see the same values.
+ * Unknown string properties remain visible to validation; symbol keys are
+ * outside the shape and do not become part of the captured report.
+ * @internal
+ */
+export function snapshotReport(schema: DataSchema, value: unknown): { readonly value: unknown; readonly violations: readonly string[] } {
+  const violations: string[] = [];
+  const captured = captureValue(schema, value, "$", violations);
+  return { value: captured, violations };
+}
+
+/** Copy shaped containers, retaining the path of any unreadable property. */
+function captureValue(schema: DataSchema, value: unknown, path: string, violations: string[]): unknown {
+  if (schema.type === "object" && typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date)) {
+    const result: Record<string, unknown> = {};
+    for (const field of Object.keys(value)) {
+      const property = Object.hasOwn(schema.properties, field) ? schema.properties[field] : undefined;
+      let fieldValue: unknown;
+      if (property !== undefined) {
+        try {
+          fieldValue = (value as Record<string, unknown>)[field];
+        } catch (error: unknown) {
+          violations.push(`${path}.${field}: unreadable (getter threw: ${describeThrown(error)})`);
+          continue;
+        }
+        fieldValue = captureValue(property, fieldValue, `${path}.${field}`, violations);
+      }
+      Object.defineProperty(result, field, { value: fieldValue, enumerable: true, configurable: true, writable: true });
+    }
+    return result;
+  }
+  if (schema.type === "array" && Array.isArray(value)) {
+    const result: unknown[] = new Array(value.length);
+    for (const index of listSlots(value)) {
+      if (!Object.hasOwn(value, index)) continue;
+      const itemPath = `${path}[${String(index)}]`;
+      let item: unknown;
+      try {
+        item = value[index];
+      } catch (error: unknown) {
+        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error)})`);
+        continue;
+      }
+      Object.defineProperty(result, index, { value: captureValue(schema.items, item, itemPath, violations), enumerable: true, configurable: true, writable: true });
+    }
+    return result;
+  }
+  if ("format" in schema && value instanceof Date && isMoment(value)) {
+    return new Date(Date.prototype.getTime.call(value));
+  }
+  return value;
+}
+
 /** Walk a value beside its schema, appending each violation found. */
 function collectViolations(schema: DataSchema, value: unknown, path: string, violations: string[]): void {
   if (schema.type === "object") {
@@ -300,6 +355,17 @@ function abbreviated(text: string): string {
   return text.length > SHOWN_PREFIX_LENGTH ? `${text.slice(0, SHOWN_PREFIX_LENGTH)}… (${String(text.length)} characters)` : text;
 }
 
+/** End a JSON prefix before any escape that would be cut in half. */
+function jsonPrefix(text: string): string {
+  let end = 0;
+  while (end < text.length && end < SHOWN_PREFIX_LENGTH) {
+    const width = text[end] === "\\" ? (text[end + 1] === "u" ? 6 : 2) : 1;
+    if (end + width > SHOWN_PREFIX_LENGTH) break;
+    end += width;
+  }
+  return text.slice(0, end);
+}
+
 /** Describe a thrown value without allowing its conversion to throw again. @internal */
 export function describeThrown(error: unknown): string {
   try {
@@ -318,7 +384,7 @@ function show(value: unknown): string {
     if (typeof value === "string") {
       const prefix = JSON.stringify(value.slice(0, SHOWN_PREFIX_LENGTH)).slice(1, -1);
       if (value.length > SHOWN_PREFIX_LENGTH || prefix.length > SHOWN_PREFIX_LENGTH) {
-        return `"${prefix.slice(0, SHOWN_PREFIX_LENGTH)}…" (${String(value.length)} characters)`;
+        return `"${jsonPrefix(prefix)}…" (${String(value.length)} characters)`;
       }
       return JSON.stringify(value);
     }
@@ -331,7 +397,9 @@ function show(value: unknown): string {
       return String(value);
     }
     const json: unknown = JSON.stringify(value);
-    return typeof json === "string" ? abbreviated(json) : "<unprintable value>";
+    return typeof json === "string"
+      ? (json.length > SHOWN_PREFIX_LENGTH ? `${jsonPrefix(json)}… (${String(json.length)} characters)` : json)
+      : "<unprintable value>";
   } catch {
     try {
       return abbreviated(String(value) || "<unprintable value>");

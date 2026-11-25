@@ -6,6 +6,56 @@ import { schemaFor, schemaViolations } from "../../src/schema.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld } from "./helpers.js";
 
 describe("malformed values", () => {
+  it.each(["\n", "\\", '"', "\u0001"])("does not split the JSON escape for %s", (character) => {
+    const schema = schemaFor({ n: "integer" });
+    const input = `${"a".repeat(79)}${character}${"b".repeat(20)}`;
+    expect(schemaViolations(schema, { n: input })).toEqual([
+      `$.n: expected an integer, got "${"a".repeat(79)}…" (100 characters)`,
+    ]);
+  });
+
+  it("does not split a JSON escape in a formatted object", () => {
+    const schema = schemaFor({ n: "integer" });
+    expect(schemaViolations(schema, { n: { x: `${"a".repeat(73)}\nmore` } })).toEqual([
+      `$.n: expected an integer, got {"x":"${"a".repeat(73)}… (87 characters)`,
+    ]);
+  });
+
+  it("keeps a complete escape that fits at the boundary", () => {
+    const schema = schemaFor({ n: "integer" });
+    const input = `${"a".repeat(78)}\\${"b".repeat(20)}`;
+    expect(schemaViolations(schema, { n: input })).toEqual([
+      `$.n: expected an integer, got "${"a".repeat(78)}\\\\…" (99 characters)`,
+    ]);
+  });
+
+  it("stores the checked feed snapshot, including nested fields, and drops symbol keys", () => {
+    const source = defineFeed({ name: "events", keep: 1, shape: { n: "integer", nested: { n: "integer" }, rows: [{ n: "integer" }], due: "date" }, connect: () => Promise.resolve() });
+    let emit: (event: unknown) => void = () => { throw new Error("not connected"); };
+    const world: World = { ...recordingWorld().world, connect: (_source, connection) => {
+      emit = connection.emit;
+      return new Promise<void>(() => undefined);
+    } };
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(source),
+      show: ({ value }) => {
+        const last = value?.at(-1);
+        return label(last === undefined ? "empty" : `${String(last.n)},${String(last.nested.n)},${String(last.rows[0]?.n)},${String(last.due.getTime())},${String(Object.getOwnPropertySymbols(last).length)}`);
+      },
+    })), { at: MONDAY, world, log: () => undefined });
+    let rootReads = 0;
+    let nestedReads = 0;
+    let itemReads = 0;
+    const due = new Date(123);
+    try {
+      emit({ get n(): unknown { rootReads += 1; return rootReads === 1 ? 5 : "bad"; },
+        nested: { get n(): unknown { nestedReads += 1; return nestedReads === 1 ? 6 : "bad"; } },
+        rows: [{ get n(): unknown { itemReads += 1; return itemReads === 1 ? 7 : "bad"; } }], due,
+        [Symbol("extra")]: "not part of the shape" });
+      due.setTime(999);
+      expect(running.key(0, 0).texts).toEqual(["5,6,7,123,0"]);
+      expect([rootReads, nestedReads, itemReads]).toEqual([1, 1, 1]);
+    } finally { running.stop(); }
+  });
   it.each([[1n, "1n"], [Symbol("count"), "Symbol(count)"]])("names %s without changing its meaning", (value, expected) => {
     const schema = schemaFor({ n: "integer" });
     expect(schemaViolations(schema, { n: value })).toEqual([`$.n: expected an integer, got ${expected}`]);
@@ -36,7 +86,7 @@ describe("malformed values", () => {
     } finally { running.stop(); }
   });
 
-  it("names a feed field that becomes unreadable when the event is recorded", () => {
+  it("reads a feed field only once when recording an event", () => {
     const source = defineFeed({ name: "events", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
     let emit: (event: unknown) => void = () => { throw new Error("not connected"); };
     const world: World = { ...recordingWorld().world, connect: (_source, connection) => {
@@ -49,7 +99,8 @@ describe("malformed values", () => {
     let reads = 0;
     try {
       emit({ get n(): number { reads += 1; if (reads > 1) throw new Error("changed"); return 1; } });
-      expect(logged).toEqual(["events: an event outside its shape was dropped: $.n: unreadable (getter threw: changed)"]);
+      expect(logged).toEqual([]);
+      expect(reads).toBe(1);
     } finally { running.stop(); }
   });
 
