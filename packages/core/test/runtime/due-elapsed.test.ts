@@ -143,6 +143,29 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("elapsed mome
     expect(on.logs.some(line => line.includes(`${iso(s(4))}: remind began late`))).toBe(false); on.running.stop();
   });
 
+  it.each([false, true])("same-piece supersession leaves settlement to its open run (same set: %s)", async sameSet => {
+    const source: KeptSource<Reminders> = defineKeptSource({ name: "reminders", shape: REMINDERS, initial: { a: s(1), b: s(2), c: s(4), z: undefined, note: 0 },
+      due: data => {
+        const first = present(data)[0];
+        return first === undefined ? undefined : { at: first[1], perform: () => first[0] === "a" && sameSet ? [prepare(), remind(first[0])] : remind(first[0]) };
+      } });
+    const { prepare, remind } = defineActions({ exclusive: true }, {
+      prepare: action(() => undefined),
+      remind: action<Item>(() => undefined, { expect: id => source.patch(data => without(data, id)) }),
+    });
+    const { running, recording, logs } = mount([source], MONDAY); await deliver();
+    running.advanceTo(s(1));
+    if (sameSet) { expect(contextOf(recording, "prepare").signal.aborted).toBe(true); runOf(recording, "prepare").fail("aborted"); await deliver(); }
+    // B elapses while A is open, so B is catching up when it runs.
+    running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    // C elapses while catching-up B is open and must be skipped.
+    running.advanceTo(s(5)); runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]);
+    expect(logs.filter(line => line === skipped(s(4), SKIP_CATCHING_UP))).toHaveLength(1);
+    running.stop();
+  });
+
   it.each([false, true])("a third reminder already due when late B begins (sweep: %s)", async sweep => {
     const r = reminders({ a: s(1), b: s(2), c: s(2.5) }, { sweep }); const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
     running.advanceTo(s(1)); running.advanceTo(s(3)); runOf(recording, "remind", "a").work(); await deliver();
@@ -738,6 +761,22 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     running.advanceTo(s(5)); runOf(recording, "remind", "b").work(); await deliver();
     expect(reminded(recording)).toEqual(["a", "b"]);
     expect(logs.filter(line => line === skipped(s(4), SKIP_CATCHING_UP))).toHaveLength(1);
+    running.stop();
+  });
+
+  it("a completed hold record survives replug until its moments are judged", async () => {
+    const r = reminders({ a: s(1), b: s(2), c: s(2.5) }, { consume: "body" });
+    const { running, recording, logs } = mount([r.source], MONDAY); await deliver();
+    running.advanceTo(s(0.5)); running.perform(r.edit()); await contextOf(recording, "edit").write(r.source, data => ({ ...data, note: 1 }));
+    running.advanceTo(s(3)); runOf(recording, "edit").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a"]); expect(heldDueHolds(running, r.source)).toBe(1);
+    running.replugged(); await deliver(); expect(heldDueHolds(running, r.source)).toBe(1);
+    await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
+    runOf(recording, "remind", "a").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(beganLate(s(2), s(3)));
+    await contextOf(recording, "remind", "b").write(r.source, data => without(data, "b"));
+    runOf(recording, "remind", "b").work(); await deliver();
+    expect(reminded(recording)).toEqual(["a", "b"]); expect(logs).toContain(skipped(s(2.5), SKIP_CATCHING_UP));
     running.stop();
   });
 

@@ -3482,9 +3482,9 @@ class Running {
       if (sameSet) this.dueLog(operation.due, `${each.action} was superseded by ${target.name} in the same set`, true);
       else if (each.operation.due !== undefined) this.cancelDue(each.operation.due, `${each.action} was superseded by another run of its group.`, false);
       this.supersede(each);
-      // The old piece's work ends at supersession, before the new run can
-      // move the clock or otherwise delay the next due check.
-      if (each.operation.due !== undefined) this.noteRunsSettled(each.operation.due);
+      // A different piece's work ends at supersession. A run from this same
+      // piece is about to replace its sibling, so its work remains open.
+      if (!sameSet && each.operation.due !== undefined) this.noteRunsSettled(each.operation.due);
     }
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
     // Complete the validated cancellations before any expected source is
@@ -3909,9 +3909,8 @@ class Running {
       if ("refused" in next) { refuse(`${source.name}: ${next.refused}`); return; }
       for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(() => { resolve(); });
-      // A due check releases a batch before it reads reactions; standalone
-      // applications must wake the deck themselves.
-      if (!this.stopped && this.operation === undefined && !this.checkingDue) this.notify();
+      // A due check releases a batch before it reads reactions.
+      if (!this.stopped && !this.checkingDue) this.notify();
     } };
     subscription.request = request;
     this.touchOperation(run.operation, source);
