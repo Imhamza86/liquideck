@@ -10,6 +10,25 @@ const deckOf = (sources: readonly KeptSource<unknown>[]) => defineDeck({ device:
 /** One optional moment, allowing an ending to consume its own record. */
 const timer = (name: string, at: Date, perform: (now: Date) => Effects) => defineKeptSource({ name, shape: { "at?": "date" }, initial: { at }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform } });
 
+/** A saved result and owed moment let a later piece deliver an expected change. */
+function owedResultDeck() {
+  const lights = timer("lights", later(2000), () => restore());
+  const focus = defineKeptSource({
+    name: "focus", shape: { "at?": "date", "owedAt?": "date", "result?": "date" }, initial: { at: later(1000) },
+    due: (data): DueWork | undefined => {
+      const { at, owedAt, result } = data;
+      if (owedAt !== undefined && result !== undefined) return { at: owedAt, perform: () => deliverResult(result) };
+      return at === undefined ? undefined : { at, perform: () => begin() };
+    },
+  });
+  const { begin, deliverResult, restore } = defineActions({
+    begin: action(() => undefined),
+    deliverResult: action<Date>(() => undefined, { expect: result => [focus.patch(data => ({ ...data, owedAt: undefined })), lights.patch(() => ({ at: result }))] }),
+    restore: action(() => undefined, { expect: () => lights.patch(data => data) }),
+  });
+  return { focus, lights, deck: deckOf([focus, lights]) };
+}
+
 // Each proof repeats the same clock boundaries with independently owned sources and actions.
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review repetition %i", () => {
   it.each(["initial", "returned", "declared"] as const)("admits an expected change to another obligation as an external change of its piece (%s)", async stage => {
@@ -75,7 +94,9 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     }
     running.stop();
     recording.runs[1]?.work(); await deliver();
-    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: () => undefined }); await deliver();
+    const successorLogs: string[] = [];
+    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
+    if (boundary === "stop-then-remount") expect(successorLogs).toContain(`lights: what was due at ${later(2000).toISOString()}: restore began late, at ${later(3000).toISOString()}`);
     expect(successor.read(focus).value).toEqual({ result });
     expect(successor.read(lights).value).toEqual({ at: later(2000) });
     expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "restore"]);
@@ -83,6 +104,56 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     successor.advanceTo(result); await deliver();
     expect(successor.read(lights).value).toEqual({ at: later(2000) });
     expect(recording.runs.some(run => run.request.action === "finish")).toBe(false);
+    successor.stop();
+  });
+
+  it("delivers a saved result through an owed moment in the same mount", async () => {
+    const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); const logs: string[] = [];
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    running.advanceTo(later(1000)); await deliver();
+    running.advanceTo(later(2000)); await deliver();
+    const result = later(12000);
+    await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, owedAt: later(2000), result }));
+    recording.runs[0]?.work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore"]);
+    expect(logs).toContain(`focus: what was due at ${later(2000).toISOString()} is waiting: an external change of lights has not settled`);
+    expect(running.read(focus).value).toEqual({ owedAt: later(2000), result });
+    expect(running.read(lights).value).toEqual({ at: later(2000) });
+    recording.runs[1]?.work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "deliverResult"]);
+    expect(running.read(focus).value).toEqual({ result });
+    expect(running.read(lights).value).toEqual({ at: result });
+    recording.runs[2]?.work(); await deliver();
+    running.advanceTo(later(3000)); await deliver();
+    expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(1);
+    running.stop();
+  });
+
+  it.each(["push", "stop-then-remount"] as const)("delivers a saved result through an owed moment after %s", async boundary => {
+    const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); const logs: string[] = [];
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    running.advanceTo(later(1000)); await deliver();
+    running.advanceTo(later(2000)); await deliver();
+    const result = later(12000);
+    await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, owedAt: later(2000), result }));
+    recording.runs[0]?.work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore"]);
+    expect(logs).toContain(`focus: what was due at ${later(2000).toISOString()} is waiting: an external change of lights has not settled`);
+    expect(running.read(focus).value).toEqual({ owedAt: later(2000), result });
+    expect(recording.stored.get("focus")).toEqual({ owedAt: later(2000).toISOString(), result: later(12000).toISOString() });
+    expect(running.read(lights).value).toEqual({ at: later(2000) });
+    if (boundary === "push") running.retire();
+    running.stop(); recording.runs[1]?.work(); await deliver();
+    const successorLogs: string[] = [];
+    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
+    expect(successorLogs).toContain(`focus: what was due at ${later(2000).toISOString()}: deliverResult began late, at ${later(3000).toISOString()}`);
+    expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(1);
+    expect(successor.read(focus).value).toEqual({ result });
+    expect(successor.read(lights).value).toEqual({ at: result });
+    recording.runs.find(run => run.request.action === "deliverResult")?.work(); await deliver();
+    successor.advanceTo(later(4000)); await deliver();
+    expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(1);
+    expect(successor.read(focus).value).toEqual({ result });
     successor.stop();
   });
 

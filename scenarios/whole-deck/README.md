@@ -683,3 +683,10 @@ These teaching changes apply to later runs; earlier instrument entries and study
 The model now states explicitly that the hold's late-run allowance applies to a future moment covered by that hold, and gives the exact reason when its allowance was already used.
 
 This teaching change applies to later runs; earlier instrument entries and study evidence remain unchanged.
+
+
+### Research correction: 2026-11-24 — result-dependent due work
+
+The due-work research note now records a tested route that keeps a result with an owed moment on the piece's own source. The owed piece can apply the result to another listed source in the same mount or after push or stop/remount when the record was saved. A waiting in-memory follow-on remains subject to the previously described boundary.
+
+This corrects the research note; it does not change the model instrument or earlier study evidence.
