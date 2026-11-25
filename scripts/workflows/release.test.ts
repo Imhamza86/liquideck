@@ -10,9 +10,9 @@ const publish = workflow.split("  publish:\n")[1] ?? "";
 describe("release workflow", () => {
   it("runs only pinned actions with their version recorded", () => {
     const allowed = new Set([
-      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7",
-      "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6",
-      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7",
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+      "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
       "changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0",
     ]);
     for (const file of ["release.yml", "ci.yml", "no-1.0.yml"]) {
