@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_CADENCE_MS, createSource, compileSource } from "../src/source-client.js";
-import type { SourceDefinition, SourceEvent, SourceLogEntry } from "../src/source-client.js";
+import type { SourceDefinition } from "../src/source-client.js";
+import type { SourceEvent, SourceLogEntry } from "../src/types.js";
 
 /** A client whose fetch is scripted per test. */
 function client(fetch: () => Promise<{ readonly overdue: number }>): SourceDefinition<{ readonly overdue: number }> {

@@ -11,7 +11,7 @@ import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { recordSecret } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
-import type { KeptSource, MissingSecret } from "./types.js";
+import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
 
 /**
  * What a polled source's fetch is given: what it needs from outside that it
@@ -174,67 +174,6 @@ export const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
  * source whose data warrants another rate names its own `cadenceMs`.
  */
 export const DEFAULT_CADENCE_MS = 30_000;
-
-/**
- * One delivery of data from a source.
- *
- * @typeParam Data - The type of the data, as the source's shape describes it.
- */
-export interface DataEvent<Data> {
-  /** Discriminates a data event from a failure. */
-  readonly type: "data";
-  /** The data, conforming to the source's schema. */
-  readonly data: Data;
-}
-
-/**
- * The one error shape: a refresh that produced no data.
- *
- * A failure is a value, not an exception. It reaches subscribers the same way
- * data does, so whatever is downstream can show that its last data is stale
- * rather than crash or show a zero it never received. The event is plain
- * JSON-serialisable data, so a scenario can record one; the thrown value
- * itself goes to the log, not here.
- */
-export interface FailureEvent {
-  /** Discriminates a failure from a data event. */
-  readonly type: "failure";
-  /** Why there is no data, for a log or a person: the error's own message. */
-  readonly message: string;
-  /**
-   * The secret the fetch could not run without, when that is why: one the
-   * source declares that is not stored, or is stored empty. Absent for any
-   * other failure, a store that could not be read among them.
-   */
-  readonly missingSecret?: MissingSecret;
-}
-
-/**
- * Everything a source emits: data, or a failure. Every refresh produces
- * exactly one of these.
- *
- * @typeParam Data - The type of the data, as the source's shape describes it.
- */
-export type SourceEvent<Data> = DataEvent<Data> | FailureEvent;
-
-/**
- * One line of a source's log: which source, what it emitted, and for a
- * failure, what was thrown or which violations were found.
- *
- * The event is the same value subscribers received, so the log and the deck
- * never disagree about what happened.
- */
-export interface SourceLogEntry {
-  /** The name of the source. */
-  readonly source: string;
-  /** The event the refresh produced. */
-  readonly event: SourceEvent<unknown>;
-  /**
-   * For a failure, the reason as the runtime saw it: the value the fetch
-   * threw, or the list of schema violations in the data. Absent for data.
-   */
-  readonly cause?: unknown;
-}
 
 /**
  * Where a source's log lines go. The default writes to the console.
