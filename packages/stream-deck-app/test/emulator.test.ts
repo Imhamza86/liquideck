@@ -283,6 +283,14 @@ describe("swipes", () => {
 });
 
 describe("keys and dials", () => {
+  it.each([Infinity, NaN, -1])("rejects a hold of %s ms before pressing the key", (duration) => {
+    const { app, events } = installed();
+    expect(() => { app.tap({ row: 0, column: 0 }, duration); }).toThrow(RangeError);
+    expect(events).toEqual([]);
+    app.tap({ row: 0, column: 0 }, 0);
+    expect(events).toEqual(["down key 0,0", "up key 0,0"]);
+  });
+
   it("tap: the key goes down now and comes up after it is held", () => {
     const { app, time, events } = installed();
     app.tap({ row: 3, column: 8 }, 100);
