@@ -89,9 +89,14 @@ export type FieldValue<Kind extends FieldKind> =
  * property named without the `?`; it may be absent or undefined, whether or
  * not `exactOptionalPropertyTypes` is enabled. Every other field is required.
  *
+ * In a helper that is generic over the shape, an optional field reads as the
+ * union of the shape's field types. To keep the precise type, make the helper
+ * generic over the data instead, as in
+ * `<D extends { readonly due?: Date | undefined }>`.
+ *
  * @typeParam Shape - The source's {@link DataShape}, as given to
- * {@link defineSource}, {@link defineFeed}, or {@link defineKeptSource}; its
- * keys name the properties, without a trailing `?`.
+ * {@link defineSource}, {@link defineFeed}, or {@link defineKeptSource}. Each
+ * key names a property; a trailing `?` is dropped from the name.
  *
  * @example
  * ```ts
