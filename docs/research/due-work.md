@@ -464,8 +464,7 @@ operation's runs, resolved effects and outstanding writes settle, including
 failure take-backs. A declared follow-on still waiting to be admitted is not
 waited for: the comparison is made when the runs before it settle, nothing is
 retained across the wait, and the waiting follow-on holds no operation and no
-scope. Its own changes, once admitted, are compared in turn (see "As built in
-C3" in §9). A run that writes no moment, awaits, then
+scope. This prevents mutual waits, but another due piece can observe a half-finished external change between the run and its follow-on. A clear followed by a restore in that follow-on can therefore abort an open piece; its attempted moment remains suppressed after the restore. A never-begun piece, by contrast, can become eligible again. Keep changes that must be compared together in one run and its saves. A controlled-clock test could keep the due body open across the clear and restore, then assert abort and suppression; no test currently pins this case. Its own changes, once admitted, are compared in turn (see "As built in C3" in §9). A run that writes no moment, awaits, then
 restores the same moment creates one comparison, not two cancellations. Visible
 data still changes at each write; only due reconciliation waits.
 
@@ -490,7 +489,7 @@ cancels its piece, even if those particular operations could not form a cycle.
 For example, focus's unfinished change of lightsTimer can cause the lights
 piece's own write to be rejected even when focus needs nothing from lights.
 This is deliberate over-rejection to avoid a dependency graph and cycle
-inference; log the exact conflict. Pending descriptions hold no operation and
+inference; log the exact conflict. This also refuses a writer meeting the open owner of that source, even if no cycle is possible. Declare the change as an expected change to wait for admission. An exclusive group serializes runs, but a prior run's save can still hold the scope after the group is free, so a later body write can still be refused. Pending descriptions hold no operation and
 can wait safely. Ordinary operations always retain precedence and can settle
 without waiting for a due request. This is a necessary extension
 of the due-write drop policy, not a new ordinary-input wait.
@@ -737,47 +736,18 @@ line applies instead (“failure settlement reports still-owed data once
 without retrying”, `due-dispatch.test.ts`). The own-write case has no
 committed test; sketch S7 agrees, and C3's §6 row first pins it.
 
-**Decision.** Divide responsibility at the moment a piece **begins**. That is
-the later of its moment and the instant the work before it reached when its
-runs settled, or the clock when it was derived if no work came before it, as
-at a mount. This keeps a hold shorter than the next-but-one moment from changing outcomes; a longer hold permits at most one late run before skipping the rest. Waiting behind other work before the first admission does not move the begin. Its `perform(now)` still runs at the first
-admission, with the real clock as `now`.
+**Decision.** A piece's **begin** separates what its plan could see from what elapsed during its work. It is the later of its moment and the previous piece's settlement on that piece's own timeline, or, with no previous piece or after an external change moves or removes its moment, the clock at derivation. Waiting for admission does not move it; `perform(now)` receives the real clock at admission.
 
-- A moment already reached when the piece began was visible to that piece's
-  `perform(now)`. Its own next moment at or before that time is skipped, as in
-  C2, with the new reason `it was already due when the work before it began`.
-  The record keeps it, so a later mount can attempt it once.
-- A moment after the piece began and reached by its settlement elapsed where
-  no plan could see it. Admit it as a fresh piece at once, with a fresh
-  `perform(now)` and the ordinary began-late line. Such a piece is
-  **catching up**.
-- A catching-up piece does not carry another. If a moment elapses while a
-  catching-up piece is open, it is skipped at that piece's settlement with
-  `it elapsed while the work before it was catching up`. The record keeps
-  it, so a later mount can attempt it once.
-- A future moment schedules normally, and the next piece begins on time.
+- A next moment at or before the begin is skipped with `it was already due when the work before it began`.
+- A moment after the begin reached on the piece's own timeline at settlement runs late as **catching up**, subject to the hold rule below.
+- A moment reached on a catching-up piece's own timeline at settlement is skipped with `it elapsed while the work before it was catching up`, regardless of any hold.
+- A moment still future on the own timeline schedules normally, subject to the hold rule below. A skipped record remains for a later mount.
 
-A piece is open only while its own runs are. Its saves still in flight, and a
-continuation waiting for admission behind other work, are not open time. Its
-scope stays held through its own saves, so the external comparison and the
-cross-piece hold wait for them. Reachedness is judged on the piece's own
-timeline, the clock less every wait behind other work since it began.
+A piece is open only while its own runs are, not while saves or a waiting continuation remain. Its scope stays held through its own saves, except that cancellation ends the scope when its bodies are aborted, even if the take-back save is in flight. The own timeline judges reachedness: it starts at the begin and advances only while the piece is open, so it leaves out every wait for admission and any offset the begin inherited. Its settlement is the begin plus its open time.
 
-A hold is any wait between work being ready and its admission: behind another
-operation's change of the source, an exclusive group, a waiting press, a load,
-a slow save or the clock advancing before admission. The next-but-one moment is the next moment the held piece's settlement would derive if the schedule continues unchanged: for A at +1 s, B at +2 s and C at +3 s, C is the next-but-one moment when an unrelated edit holds B's admission. A hold that ends before that moment leaves every outcome as it would be with no hold. A longer
-hold is catch-up under the one-late-run limit: one moment that elapsed during
-the hold runs late, whether the piece's own timeline has reached it or still
-treats it as future, and a further one from the same hold is skipped with
-`it elapsed while the work before it was catching up`. So no hold replays a
-run of missed moments, and the record keeps what it skips. Each hold runs from
-the instant the held work was ready to its admission and is judged on its
-own. A moment that elapsed between two holds belongs to neither and is judged
-as if no hold had happened, and a piece run late for one hold that is then
-held again has its own one late run for the new hold. For example, reminders
-one second apart at +1, +2, +3 and +4 s, with a touch holding A until +2.9 s
-and another holding B from +3.1 s to +3.65 s: B runs late for the first hold,
-and C, which elapsed at +3 s while A ran, runs as it would with no hold.
+A **hold** bounds the effect of delayed admission. It runs from readiness to admission, whether the wait is for another operation, an exclusive group, a press, a load, a save, or admission on a later clock step than readiness. The next-but-one is the moment after the held piece's next moment. For A, B, C and D at successive seconds, C is A's next-but-one moment and D is B's. A hold ending before the held piece's next-but-one moment leaves runtime perform/skip decisions as without the hold; `perform(now)` still receives the later clock, so a recurrence derived from it can shift. A longer hold permits at most one additional moment that elapsed during it to run late and skips further moments from that hold with `it elapsed while the work before it was catching up`. Each hold has its own allowance. A moment between holds belongs to neither and is judged as if no hold had happened. For instance, A held until +2.9 s makes B run late for that hold; B held from +3.1 to +3.65 s still lets C at +3 s run, because C elapsed between the holds.
+
+A hold can change the outcome for a moment still future on the own timeline, or skip a moment that would otherwise run catching up if that hold's late run was already used. It cannot change the skip of a moment already due at the begin or reached by a catching-up piece's own timeline. If catching-up B is held past C and D, and B's own timeline has not reached C, C can use that hold's unused late run; C is not catching up. If B's own timeline has reached C, C is skipped even when the hold's late run is unused. Every run admitted after its moment logs `began late` alike, whether it is catching up, uses a hold's late run or was delayed for another reason. That line alone does not identify the hold's one late run.
 
 For example, reminders A 18:30, B 18:31 and C 18:32, with an unrelated edit
 open from 18:30:52 to 18:32:15 holding B's admission. B begins at 18:31, and
@@ -789,7 +759,7 @@ This is the same rule for a list and for a recurrence. Only the derived
 moment's time relative to the begin decides, under the hold rule above.
 Whether another operation touched the source no longer decides it, which
 removes C2's exception; another operation can change an outcome only through
-a hold that lasts past the held piece's next-but-one moment, and then it
+a hold that ends at or after the held piece's next-but-one moment, and then it
 decides at most one late run and the skips after it. A moved
 or removed moment from an external change is still compared as in §4, and a
 distinct earlier unattempted moment introduced by another operation stays
@@ -881,7 +851,7 @@ reminder C:
 | No bound: admit every moment that elapsed after the piece began              | Back to back for the whole mount. Contradicts rule 8.                                                                                                                                                                                                                                                    | B runs late. A C at 18:33 that elapses behind B's open body also runs late, and so on down any list.                                                                                                                                                                                                                                                                                             | Rejected.        |
 | While a piece is open, a later elapsed moment supersedes an earlier one      | No change. A source exposes one current moment: settlement derives a single `next` (`:2991`) and holds one piece for it (`:3018`), so there is never an earlier and a later moment to merge. Each settlement still yields one elapsed moment.                                                              | No change: after A, `due` exposes only B.                                                                                                                                                                                                                                                                                                                                                         | Rejected.        |
 | Skip a moment the same piece derived; admit late only one another operation introduced | Stops after one call, as in C2. But the runtime cannot tell the two apart. Settlement evaluates `due` on the settled value (`:2991`); the piece's own writes are recorded only as ended take-backs (`:3633`), not as the moments they produced. A tick that writes its next time and a reminder whose acknowledgement exposes B look the same. | If "derived by the same piece" means the piece's own write changed the current moment, then in case 1 A's acknowledgement changes it from 18:30 to 18:31, so B is skipped. That is C2's outcome. Telling them apart needs `due` run on a value the piece never wrote, or an author flag, which is the rejected independence declaration.                                                          | Rejected.        |
-| A catching-up piece does not carry another                                   | Two calls, then quiet; one skip line. A restart admits one late tick, which can carry one more.                                                                                                                                                                                                          | B runs late, because A began on time. C at 18:31:30, already due when B began, is decided by B's plan as before. C at 18:33, elapsing behind B's open body until 18:34, is skipped and logged. The record keeps it, and a later mount performs it once. A piece admitted late for any other reason, such as a load or an exclusive group, still carries one, because it was not catching up. | **Decided.**    |
+| A catching-up piece does not carry another                                   | Two calls, then quiet; one skip line. A restart admits one late tick, which can carry one more.                                                                                                                                                                                                          | B runs late, because A began on time. C at 18:31:30, already due when B began, is decided by B's plan as before. C at 18:33, elapsing behind B's open body until 18:34, is skipped and logged, including if it falls in a hold with an unused late run. The record keeps it, and a later mount performs it once. A piece admitted late for any other reason, such as a load or an exclusive group, still carries one, because it was not catching up. | **Decided.**    |
 
 The decided bound keeps the case the begin-time rule exists for: a
 moment that elapsed behind work that began on its own schedule. It limits
@@ -898,7 +868,10 @@ with a log line naming why, or for a plan that sweeps every item reached at
 | Admit every unattempted reached moment at settlement     | Handles both cases without author work. But an old-time recurrence replays history: a 15-minute tick loaded at 20:00 with 18:30 writes 18:45, then 19:00 and so on, six calls in one mount. This contradicts rules 3 and 8.                                                                                            | Rejected.                                                                |
 | Author-declared independence on `DueWork`                | The author states which moments are independent. It is a new API member that can be mislabelled. It adds nothing for case 2, which the plan already sees, and nothing for case 1 that the begin-time boundary does not already give.                                                                                   | Rejected.                                                                |
 | Begin at first admission | Unrelated latency of any length moves the boundary and can decide which moments run. | Rejected. |
-| Divide at the piece's begin time                         | No new API. The plan owns what it could see, and the runtime owns what elapsed after it. Replay from an old time is still skipped. Costs: a plan that ignores elapsed items still loses them for the mount, with a log line. A body longer than its period gets one late tick at settlement where C2 skipped it, and a body that always outlasts its period stops after that one. A moment that elapses behind a catching-up piece waits for a later mount. A hold that lasts past the held piece's next-but-one moment lets unrelated activity decide one late run and the skips after it. Each source keeps hold records and each piece its own timeline, in mount memory only. C2's skip test changes its expected outcome. | **Decided.**                                                            |
+| Begin at readiness | Readiness follows the predecessor on the real clock, so a prior hold can move the boundary and make the plan responsible for moments it could not have seen without that hold. | Rejected. |
+| Holds never change decisions | Preserving all decisions through arbitrarily long holds requires replaying every missed moment. Even if ordinary input can end that replay, it repeats elapsed history, which rule 8 excludes. | Rejected. |
+| Use the next moment as the hold threshold | A hold crossing only that moment can already change decisions, making short unrelated delays more consequential; the chosen next-but-one threshold permits one elapsed moment without changing the decisions. | Rejected. |
+| Divide at the piece's begin time                         | No new API. The plan owns what it could see, and the runtime owns what elapsed after it. Replay from an old time is still skipped. Costs: a plan that ignores elapsed items still loses them for the mount, with a log line. A body longer than its period gets one late tick at settlement where C2 skipped it, and a body that always outlasts its period stops after that one. A moment reached on a catching-up piece's own timeline waits for a later mount, even if it falls in a hold with an unused late run. A hold that ends at or after the held piece's next-but-one moment lets unrelated activity decide one late run and the skips after it. Each source keeps hold records and each piece its own timeline, in mount memory only. C2's skip test changes its expected outcome. | **Decided.**                                                            |
 
 The runtime keeps each piece's begin time, ready time, catching-up flag, settlement time and accumulated wait, alongside attempt memory. The settlement time and accumulated wait give its own timeline. Each source also keeps relevant holds with their start, end and whether their one late run has been used. Nothing new is persisted, and nothing crosses a hand-over.
 
@@ -1449,7 +1422,7 @@ marks a row that was not run against C2.
 | A held old-time recurrence | The same tick, held behind a press of its exclusive group for 20, 60 or 120 minutes. Each runs at most two steps: the held one and 18:45. Held 20 minutes, 19:00 then runs on time, as with no hold. Held longer, 19:00 is skipped with the catching-up line and later beats are quiet; a later mount runs it once. | — |
 | A short hold changes nothing | Reminder schedules run alone and beside a touch, an edit or a slow save of another field at many offsets. Every variant whose hold ends before the held piece's next-but-one moment performs and skips exactly what the schedule alone does, including an edit that holds a catching-up B from +2.6 s to +3.6 s, before C at +3.75 s. | — |
 | A long hold replays one moment | The same schedules with holds over more than one moment: no moment runs twice, and of the moments that elapsed during each hold, at most one beyond the held piece still runs. A follow-on held across B, C and D after A ran on time runs only B late. A held A whose body outlasts B's moment, held past C, runs B late as catching up and skips C. | — |
-| Two short holds | The same schedules beside pairs of touches, the second opening just after the first ends, and beside random sequences of two or three short activities. A moment that elapsed between two holds that each end before the held piece's next-but-one moment runs as with no hold: with touches holding A until +2.9 s and B from +3.1 s to +3.65 s, C at +3 s runs. | — |
+| Two short holds | The same schedules beside pairs of touches, the second opening just after the first ends, and beside random sequences of two or three short activities. A moment that elapsed between two holds that each end before the held piece's next-but-one moment is judged as if no hold had happened: with touches holding A until +2.9 s and B from +3.1 s to +3.65 s, C at +3 s runs. | — |
 | A moment between a begin and a held admission | Reminders A, B and C one second apart; an edit holds B's admission until after C's moment. B's `now` is the real clock. Earliest-only: C runs late once. Sweeping: B's piece performs B and C. Neither runs C twice. | — |
 | A body outlasting its period                         | A 1-second tick derives its next moment from the run's `now` and stays open 4 s. At settlement, one late tick runs and works at once; its own next moment is future. Two calls in total, not five.                                                                                                                                                         | Skipped (“derives its next moment after settlement, skips an elapsed recurrence, and permits it after restart”, `due-dispatch.test.ts`). C3 replaces that assertion and adds the old-time control above.        |
 | A body that always outlasts its period | A 1-second tick due at +1 s derives its next moment from the run's `now`, and every run stays open 4 s. Runs at +1 s and, catching up, at +5 s with began-late. At +9 s, +6 s is skipped with `it elapsed while the work before it was catching up`. Advance to +30 s: no third call and no further line. Stop and mount again at +31 s on the same world: one late tick at +31 s and one catching-up tick at +35 s, then the skip line at +39 s. | One call at +1 s; at +5 s, +2 s is skipped with `the next recurring moment is not in the future` (`runtime.ts:3005`–`:3009`), then quiet. This is the shape of “derives its next moment after settlement, skips an elapsed recurrence, and permits it after restart”, `due-dispatch.test.ts`. |
@@ -1684,8 +1657,7 @@ runs. No metadata map or extra deck or test-deck object member is exposed.
 
 Alternatives included duplicating the check in each host, exposing source metadata,
 or adding a separate public entry point. The shared root check keeps the rule in
-core and lets hosts validate served data without exposing the metadata or adding
-a subpath; it does add a host-facing export to the root API.
+core and lets hosts validate served data without exposing the metadata. A subpath would add a public entry point, packaging and documentation to maintain; the root export instead adds a host-facing name to the namespace deck authors use, although authors need not call it.
 
 ```ts
 /** One kept source's obligation at one scheduled moment. */
@@ -1902,7 +1874,7 @@ or predecessor due disablement until an integration-only slice.
 
 #### As built in C3
 
-C3 refines §4's begin from first admission to the later of the piece's moment and the settlement of the work before it, on that work's own timeline. The aim is to bound the effect of how long work holding admission takes: a hold shorter than the next-but-one moment changes nothing, while a longer hold permits at most one late run before skipping the rest. Building C3 also settled four points the rules leave to the code:
+C3 refines §4's begin from first admission to the later of the piece's moment and the settlement of the work before it, on that work's own timeline. The aim is to bound the effect of how long work holding admission takes: a hold ending before the held piece's next-but-one moment preserves runtime perform/skip decisions, while a longer hold permits at most one additional elapsed moment to run before skipping the rest. Building C3 also settled four points the rules leave to the code:
 
 - **The conflict rule is symmetric on a listed due source.** A due write of a
   listed due source is refused, and its piece cancelled, whenever another due
@@ -1997,9 +1969,9 @@ their owners; question 6 records the B decision.
    **Decided:** distinguish them by the piece's begin time, with no new
    discriminator or acknowledgement rule
    ([§4](#a-moment-that-elapses-behind-an-open-piece)). A moment that elapsed
-   after the piece began is admitted late; one already due at the begin was
+   after the piece began is admitted late subject to the hold and catching-up rules; one already due at the begin was
    visible to `perform(now)` and is skipped as before. A piece admitted late because it elapsed while its predecessor was open
-   is catching up and carries no further late moment. Admission late after a
+   is catching up and does not carry a further moment reached on its own timeline, even if an unused hold contains it. Admission late after a
    hold alone does not make it catching up; each hold has its own one-late-run limit (§4). Case 1 then performs B
    late. Case 2 performs B when the plan selects every item reached at `now`,
    and otherwise logs the loss for this mount. §6's C3 cases prove both, the
@@ -2120,16 +2092,18 @@ reopen those contracts.
    write ever depends on a due request. C3 implements this policy; questions 7
    and 8 apply it and do not reopen it.
 7. **Past next recurrence and distinct elapsed moments.** Decided: divide at
-   the piece's begin time (§4), the later of its moment and the same source's previous piece settling on that piece's own timeline, or derivation with nothing before it. This refines
+   the piece's begin time (§4), the later of its moment and the same source's previous piece settling on that piece's own timeline, or, with no previous piece or after an external change moves or removes its moment, the clock at derivation. This refines
    the former first-admission rule: unrelated latency no longer moves the
-   boundary. A hold shorter than the next-but-one moment changes no outcome;
+   boundary. A hold ending before the held piece's next-but-one moment preserves runtime perform/skip decisions;
    a longer hold permits at most one late run before skipping the rest. A piece
    admitted late after a hold alone is not catching up. A newly derived next moment already due when
    the piece began is skipped for this mount, with normal late admission on a
-   later restart from that record. A moment that elapsed after the piece began
-   is admitted late at settlement, unless that piece was itself admitted that
-   way. A moment elapsing behind such a catching-up piece is skipped and
-   logged. Without that bound the rule would contradict rule 8: a 1-second
+   later restart from that record. A moment reached on the own timeline after the piece began is admitted late
+   at settlement as catching up, unless that piece was itself catching up or
+   the moment fell in a hold whose late run was used. A moment reached on a
+   catching-up piece's own timeline is skipped and logged, even if it falls
+   in a hold whose late run remains unused. A moment still future on the own
+   timeline can use an unused hold allowance (§4). Without that bound the rule would contradict rule 8: a 1-second
    tick whose body always takes 4 s would run back to back for the whole
    mount, where C2 stops it after one call. With it, the tick runs twice and
    then stops for the mount. The cost is a reminder C at 18:33 that elapses

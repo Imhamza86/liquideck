@@ -655,3 +655,9 @@ cross-source changes are allowed and when a conflicting write is refused.
 These teaching changes apply to later runs and make those results distinct
 from older baselines. Earlier instrument entries and study evidence remain
 unchanged; no study is launched or rescored.
+
+### Instrument change: 2026-11-24 — due timing and author guidance
+
+The model defines the next-but-one moment as the moment after the held piece's next moment. Its own timeline starts at its begin and advances while its actions are open. The hold rule can affect a future moment or a late catch-up, while a moment reached by a catching-up piece is skipped. The model also names an ordinary write or press overtaking a due write, and a sibling run's conflicting write refusal, among the causes of an abort. The curator guide now links the model's rule for writing any kept source from a due body.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.

@@ -715,7 +715,7 @@ that it owes no ending; it does not prove how the marker was saved.
 Only a saved acknowledgement prevents the next mount's replay. `write`
 fulfills when its covering save settles, even if storage failed; failure
 marks the source stale and logs a warning. A refused write rejects. Failed undo,
-an aborted run (an exclusive sibling superseding the end, a moved or removed moment, or [final stop](#restart-and-push)),
+an aborted run (an exclusive sibling superseding the end, a moved or removed moment, an ordinary write or press overtaking one of the piece's due writes, a sibling run's write refused as conflicting, or [final stop](#restart-and-push)),
 a refused or failed acknowledgement write, a missed retirement deadline or
 abrupt termination can leave the record owing another undo, even after external
 success. Refusal includes overtaking, detach, a write that would wait during
@@ -759,39 +759,22 @@ not overtake a newer due request. Storage saves still run serially.
 
 #### One current moment
 
-A source exposes one current moment, not a history of timers. A piece begins at
-the later of its moment and the settlement of the work before it: the same
-source's previous piece's begin plus the time that piece was open (below). When
-it is derived with nothing before it, as at a mount, it begins at the clock
-then. Any other work can hold admission without moving that begin; `perform`
-still receives the real clock as `now`.
+A source exposes one current moment, not a history of timers. A piece is open only while its own actions run, not while saves are in flight or a follow-on waits. Its own timeline judges reachedness: it starts at the piece's begin and advances only while the piece is open.
 
-When a piece's actions settle, the moment the source then describes is its
-next one, judged by when the piece began:
+A piece's begin separates what its plan could see from what elapsed during its work. It is the later of its moment and the previous piece's settlement on that piece's own timeline, or the clock at derivation if there is no previous piece or an external change moved or removed its moment. Other work can hold admission without moving the begin; `perform` receives the real clock as `now`.
 
-- a future moment is scheduled as usual;
-- a moment already due when the piece began was visible to its `perform`, so
-  it is skipped for this mount with `it was already due when the work before it began`;
-- a moment that elapsed while the piece was open is performed at once, late;
-- a piece performed late that way carries no further late moment, so one that
-  elapses behind it is skipped with
-  `it elapsed while the work before it was catching up`.
+When a piece settles, its next moment is judged by the begin and its own timeline:
 
-A piece is open only while its own actions run, not while its saves are in
-flight or a follow-on waits. A hold is the wait from when a piece or follow-on
-is ready until it is admitted, behind other work, a load or the clock. The
-next-but-one moment is the next moment the held piece's settlement would
-derive, if the schedule continues unchanged. For A at +1 s, B at +2 s and C
-at +3 s, C is the next-but-one moment when an unrelated edit holds B's admission. A hold ending before it changes no outcome; a longer hold
-runs at most one missed moment late and skips the rest with the catching-up
-reason. Each hold is judged on its own: a moment that elapses between two
-holds runs as if neither had happened.
+- a future moment is scheduled as usual, subject to the hold rule below;
+- a moment already due when the piece began is skipped for this mount with `it was already due when the work before it began`;
+- a moment after its begin that elapsed while the piece was open is performed at once, late, as catching up, subject to the hold rule below;
+- a moment after its begin reached on a catching-up piece's own timeline at settlement is skipped with `it elapsed while the work before it was catching up`.
 
-A new mount may attempt a skipped stored moment once. Derive recurrence from
-the admission's `now`: after a mount, an old-time next moment is already due
-when its piece began, so it is skipped and the recurrence stops for that mount.
-A body that outlasts its period once gets one late run; one that always
-outlasts it runs twice and then stops for the mount.
+A hold bounds the effect of delayed admission: it runs from readiness to admission, whether waiting for other work, a load, or a later clock step. It can change the outcome for a moment still future on the own timeline: that moment runs late, or, once the hold's one late run is used, it is skipped. A used late run also skips a moment that would otherwise run as catching up. It cannot change either skip in the second and fourth bullets. If a catching-up piece is held over a moment its own timeline has not reached, that moment can use the hold's unused late run; it is not itself catching up.
+
+The next-but-one moment is the moment after the held piece's next moment. For A, B, C and D at successive seconds, C is A's next-but-one moment and D is B's. If a hold of B ends before D, runtime perform/skip decisions match those without the hold; if it ends at or after D, at most one additional moment that elapsed in that hold runs late and the rest are skipped with the catching-up reason. For an unchanged earliest-only schedule where B's own timeline has not reached C at settlement, if B's hold covers C but ends before D, C runs; if it covers both, C runs and D is skipped. Each hold has its own allowance; a moment between holds is judged as if no hold had happened. `perform(now)` still sees the later clock, so a recurrence based on `now` can shift.
+
+A new mount may attempt a skipped stored moment once. Derive recurrence from the admission's `now`: after a mount, an old-time next moment already due when its piece began is skipped, and the recurrence stops for that mount. For example, a 15-minute tick due at 18:30 mounted at 18:50 runs once; writing 18:45 from the old time skips it with `it was already due when the work before it began`. Writing 19:05 from the run's `now` instead schedules the next tick. A body that outlasts its period once gets one late run; one that always outlasts it runs twice and then stops for the mount.
 
 For a list of reminders whose `due` returns the earliest, a reminder that
 elapses while an earlier one is open runs late, as catching up. A reminder that
