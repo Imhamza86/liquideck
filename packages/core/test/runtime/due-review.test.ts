@@ -29,6 +29,31 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     running.advanceTo(later(10000)); expect(recording.runs.some(run => run.request.action === "restore")).toBe(false); running.stop();
   });
 
+  it("carries a body result into a follow-on expectation for another listed source", async () => {
+    const lights = timer("lights", later(2000), () => restore());
+    const focus = defineKeptSource({ name: "focus", shape: { "at?": "date", "result?": "date" }, initial: { at: later(1000) }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => begin() } });
+    const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action<Date>(() => undefined, { expect: at => lights.patch(() => ({ at })) }), restore: action(() => undefined, { expect: () => lights.patch(data => data) }) });
+    const recording = recordingWorld(); const logs: string[] = [];
+    const running = mountDeck(deckOf([focus, lights]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    running.advanceTo(later(1000)); await deliver();
+    const result = later(12000);
+    await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, result }));
+    running.advanceTo(later(2000)); await deliver();
+    // The completed body supplies its result as the follow-on payload.
+    recording.runs[0]?.work(finish(result)); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore"]);
+    expect(running.read(focus).value).toEqual({ result });
+    expect(running.read(lights).value).toEqual({ at: later(2000) });
+    recording.runs[1]?.work(); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "finish"]);
+    expect(running.read(lights).value).toEqual({ at: result });
+    expect(logs.some(line => line.includes("was refused"))).toBe(false);
+    recording.runs[2]?.work(); await deliver();
+    running.advanceTo(result); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "finish", "restore"]);
+    running.stop();
+  });
+
   it("recovers an unavailable required read without consuming the scheduled attempt", async () => {
     const history = defineKeptSource({ name: "history", shape: { n: "integer" }, initial: { n: 0 } });
     const clock = timer("clock", later(1000), () => finish());

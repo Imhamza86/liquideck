@@ -694,7 +694,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     running.stop();
   });
 
-  it("currently cancels a due piece between another piece's clear and its waiting restore follow-on", async () => {
+  it.each(["stop", "push"] as const)("currently cancels a due piece between another piece's clear and its waiting restore follow-on (%s)", async boundary => {
     const r = reminders({ a: s(1) }, { consume: "body" });
     const gate = defineKeptSource({ name: "gate", shape: { n: "integer" }, initial: { n: 0 } });
     const { clear, restore } = defineActions({ clear: action(() => undefined), restore: action(() => undefined, { expect: () => [gate.patch(data => data), r.source.patch(data => ({ ...data, a: s(1) }))] }) });
@@ -712,6 +712,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     expect(recording.runs.some(run => run.request.action === "restore")).toBe(true);
     expect(running.read(r.source).value?.a).toEqual(s(1));
     expect(reminded(recording)).toEqual(["a"]);
+    if (boundary === "push") running.retire();
     running.stop();
     const successor = mount([r.source, other], s(3), recording, world); await deliver();
     expect(reminded(recording)).toEqual(["a", "a"]);
