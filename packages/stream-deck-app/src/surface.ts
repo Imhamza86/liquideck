@@ -44,7 +44,7 @@
 import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type KeptReceipt, type RetirementReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
-import { nativeTimer, type Timer } from "./timer.js";
+import { MAX_TIMER_DELAY_MS, nativeTimer, type Timer } from "./timer.js";
 
 /** Allow far more than the observed 125 ms page switch while bounding a prompt that waits for a user decision. */
 const PAGE_ANSWER_MS = 5_000;
@@ -324,7 +324,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // successive small frames cannot transmit faster than the shared rate.
     // Retain the requested frame line independently of the wall clock a
     // timeout observes: native callbacks can arrive just before that line.
-    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed())));
+    // Long deadlines need intermediate wake-ups: the timer contract only
+    // supports signed 32-bit delays. Drawing rechecks the deck's wall time
+    // and schedules whatever remains, including after a clock adjustment.
+    cancel = timer.schedule(() => { draw(armedLine); }, Math.min(MAX_TIMER_DELAY_MS, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed()))));
   }
 
   /** Move the deck clock to the wall clock. */

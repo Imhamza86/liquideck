@@ -411,6 +411,28 @@ describe("frames", () => {
     expect(moving.every((call) => call.slot === app.slotAt(KEY_0_0))).toBe(true);
   });
 
+  it("keeps long animation waits within the timer range and wakes at the start", () => {
+    const limit = 2_147_483_647;
+    const startsAt = Math.ceil((FAKE_TIME_START + 2 * limit + 5_000) / BEAT_MS) * BEAT_MS;
+    const clock = fakeTime();
+    const waits: number[] = [];
+    let callbacks = 0;
+    const time: FakeTime = { ...clock, timer: { ...clock.timer, schedule: (fire, ms) => {
+      waits.push(ms);
+      return clock.timer.schedule(() => { callbacks += 1; fire(); }, ms);
+    } } };
+    const { app, hosted } = host(oneKey(key({ show: () => ({ type: "animate", start: new Date(startsAt), duration: 0, translate: [[0, 0], [0, 100]], children: [label("x")] }) })), { time });
+    const before = app.imageCommands.length;
+    const initialCallbacks = callbacks;
+    time.advance(startsAt - time.now() - 1);
+    expect(app.imageCommands).toHaveLength(before);
+    expect(callbacks - initialCallbacks).toBeLessThanOrEqual(3);
+    time.advance(1);
+    expect(app.imageCommands).toHaveLength(before + 1);
+    expect(waits.every((ms) => ms >= 0 && ms <= limit)).toBe(true);
+    hosted.stop();
+  });
+
   it("wake a strip layer at its delayed animation start when nothing else is due", () => {
     const startsAt = Math.ceil((FAKE_TIME_START + INSTALLED_MS + BEAT_MS + 5_000) / BEAT_MS) * BEAT_MS;
     const deck = defineDeck({
