@@ -28,11 +28,12 @@ export type KeptReading = { readonly data: unknown } | { readonly violations: re
  *
  * @param schema - The kept source's compiled shape.
  * @param value - An initial value or the result of a patch or run's write.
+ * @param protect - Protect complete diagnostic values before they are shortened.
  * @returns Shape or plain-record violations; empty when the data can be kept.
  */
-export function keptViolations(schema: ObjectSchema, value: unknown): readonly string[] {
+export function keptViolations(schema: ObjectSchema, value: unknown, protect?: (text: string) => string): readonly string[] {
   const plain = plainDataViolations(value);
-  return plain.length > 0 ? plain : schemaViolations(schema, value);
+  return plain.length > 0 ? plain : schemaViolations(schema, value, protect);
 }
 
 /** Explain data that storage cannot preserve without exposing its contents. */
@@ -174,13 +175,14 @@ const ISO_DATE_TIME = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+
  *
  * @param schema - The kept source's compiled shape.
  * @param json - What a world kept as JSON, or unconverted test-deck starting data.
+ * @param protect - Protect complete diagnostic values before they are shortened.
  * @returns The data, or the violations that keep it from fitting.
  */
-export function readKept(schema: ObjectSchema, json: unknown): KeptReading {
+export function readKept(schema: ObjectSchema, json: unknown, protect?: (text: string) => string): KeptReading {
   const plain = plainDataViolations(json);
   if (plain.length > 0) return { violations: plain };
   const data = withDates(schema, json);
-  const violations = keptViolations(schema, data);
+  const violations = keptViolations(schema, data, protect);
   // A test may supply Date values directly. Validate before converting,
   // then use the same JSON form as storage, including omitted optionals.
   return violations.length === 0 ? { data: withDates(schema, keptJson(data)) } : { violations };

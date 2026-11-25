@@ -8,7 +8,7 @@
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
-import { recordSecret } from "./secret-recorder.js";
+import { protectSecretText, recordSecret } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
@@ -334,23 +334,22 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
   }
   const scrub = scrubberOf(secrets);
 
-  let data: Data;
   try {
-    data = await definition.fetch({ secrets, read: deck.read });
+    const data = await definition.fetch({ secrets, read: deck.read });
+    const violations = schemaViolations(definition.schema, data, text => scrub.text(protectSecretText(deck, text)));
+    if (violations.length > 0) {
+      return {
+        event: {
+          type: "failure",
+          message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+        },
+        cause: scrub.cause(violations),
+      };
+    }
+    return { event: { type: "data", data } };
   } catch (error: unknown) {
     return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }
-  const violations = schemaViolations(definition.schema, data);
-  if (violations.length > 0) {
-    return {
-      event: {
-        type: "failure",
-        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
-      },
-      cause: scrub.cause(violations),
-    };
-  }
-  return { event: { type: "data", data } };
 }
 
 /**
