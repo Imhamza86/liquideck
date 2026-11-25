@@ -48,7 +48,7 @@
 import { controlId, describeDeck } from "@liquideck/core";
 import type { Control, Deck, DialNumber, World } from "@liquideck/core";
 import { emulateStreamDeckApp, hostDeck, profileLayout } from "@liquideck/stream-deck-app";
-import { nativeTimer, type AppListeners, type SlotAppearance, type StreamDeckApp, type SwipeDirection, type Timer } from "@liquideck/stream-deck-app";
+import { nativeTimer, type AppListeners, type SlotAppearance, type StreamDeckApp, type SwipeDirection, type Timer, type ViolationKind } from "@liquideck/stream-deck-app";
 
 /** The gap between keys and between dials, in CSS px. */
 const GAP = 16;
@@ -292,7 +292,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
   /** The page name shown between the arrows, by page. */
   const pageLabels = new Map<string, HTMLElement>();
   /** The kinds already logged as something the real app would get wrong. */
-  const reported = new Set<string>();
+  const reported = new Set<ViolationKind>();
   let violations = 0;
 
   const banner = doc.createElement("div");
@@ -301,7 +301,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
   banner.hidden = true;
 
   /** Show what the real app would get wrong, and log it the first time it happens. */
-  function violation(message: string, kind: string): void {
+  function violation(message: string, kind: ViolationKind): void {
     violations += 1;
     banner.hidden = false;
     banner.dataset["count"] = String(violations);

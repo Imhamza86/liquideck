@@ -181,6 +181,35 @@ export interface PageRequest {
 export type SwipeDirection = "next" | "previous";
 
 /**
+ * The kind of app violation, independent of its changing details.
+ *
+ * @public
+ */
+export type ViolationKind =
+  /** An image addressed a slot that is not visible. */
+  | "image-invisible"
+  /** A key image addressed a dial. */
+  | "key-image-on-dial"
+  /** A slice image addressed a key. */
+  | "slice-image-on-key"
+  /** An image is not in a supported base64 data URL encoding. */
+  | "image-encoding"
+  /** The image FIFO would exceed the permitted backlog. */
+  | "image-backlog"
+  /** A profile key lies outside the device's grid. */
+  | "key-outside-grid"
+  /** A profile dial lies outside the device's controls. */
+  | "dial-outside-grid"
+  /** A key or dial was released after its slot disappeared. */
+  | "release-after-disappear"
+  /** An alert addressed a slot that is not a visible key. */
+  | "alert-invisible"
+  /** A page request addressed a device the app has not reported. */
+  | "unknown-device"
+  /** A page request addressed a page outside the profile. */
+  | "unknown-page";
+
+/**
  * How the emulated app is set up.
  *
  * @public
@@ -189,9 +218,10 @@ export interface EmulatedAppOptions {
   /** The deck's profile, from {@link profileLayout}: the pages and slots the device shows. */
   readonly profile: ProfileLayout;
   /**
-   * Record command, page request, alert and plugin operation sequences for
-   * tests. Defaults to true. A long-running host can set this to false to
-   * retain only current images, bounded by the number of visible slots.
+   * Record {@link EmulatedStreamDeckApp.imageCommands}, {@link EmulatedStreamDeckApp.pageRequests},
+   * {@link EmulatedStreamDeckApp.alerts} and {@link EmulatedStreamDeckApp.pluginOperations}
+   * for tests that assert on whole sequences. Defaults to `true`. When `false`,
+   * those records stay empty and retained images are bounded by visible slots.
    */
   readonly recordHistory?: boolean;
   /**
@@ -232,7 +262,7 @@ export interface EmulatedAppOptions {
    * The second argument identifies the kind of violation independently of
    * details such as slot ids and timing.
    */
-  readonly violation?: (message: string, kind: string) => void;
+  readonly violation?: (message: string, kind: ViolationKind) => void;
 }
 
 /**
@@ -269,11 +299,11 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly deviceId: string;
   /** The installed profile's zero-based physical page indices, in profile order; logical names belong to the running deck. */
   readonly pages: readonly number[];
-  /** Accepted image commands, oldest first; empty when `recordHistory` is false. */
+  /** Accepted image commands, oldest first; empty when {@link EmulatedAppOptions.recordHistory} is false. */
   readonly imageCommands: readonly ImageCommand[];
-  /** Every page request the app acted on, oldest first; empty when `recordHistory` is false. */
+  /** Every page request the app acted on, oldest first; empty when {@link EmulatedAppOptions.recordHistory} is false. */
   readonly pageRequests: readonly PageRequest[];
-  /** Alert commands sent over visible keys, oldest first; empty when `recordHistory` is false. Alerts preserve the cached image. */
+  /** Alert commands sent over visible keys, oldest first; empty when {@link EmulatedAppOptions.recordHistory} is false. Alerts preserve the cached image. */
   readonly alerts: readonly {
     /** The visible key's opaque slot id, preserved exactly as it appeared. */
     readonly slot: string;
@@ -283,7 +313,7 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
    * Deck code replacements cannot refresh it; only installing a profile can.
    */
   readonly installedProfile: ProfileLayout | undefined;
-  /** Plugin installs and restarts, oldest first; empty when `recordHistory` is false. A deck replacement records neither. */
+  /** Plugin installs and restarts, oldest first; empty when {@link EmulatedAppOptions.recordHistory} is false. A deck replacement records neither. */
   readonly pluginOperations: readonly ("install" | "restart")[];
 
   /**
@@ -386,10 +416,11 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   slotAt(control: Control): string;
 
   /**
-   * The current image of a slot, key or slice.
+   * The last image the app took for a still-visible slot, key or slice.
+   * It survives plugin restarts, regardless of {@link EmulatedAppOptions.recordHistory}.
    *
    * @param slot - The slot's id.
-   * @returns The image, as sent, or `undefined` when none was taken or the slot has disappeared.
+   * @returns The image, as the surface sent it, or `undefined` when none was taken or the slot has disappeared.
    */
   imageAt(slot: string): string | undefined;
 }
@@ -410,8 +441,12 @@ export interface EmulatedAppInternals extends EmulatedStreamDeckApp {
    * which the app then reports as a slot with no page.
    *
    * @param key - Where; not checked against any grid.
+   * @returns The id of the placed slot.
    */
-  placeOnAnotherDevice(key: SlotCoordinates): void;
+  placeOnAnotherDevice(key: SlotCoordinates): string;
+
+  /** Remove a previously placed slot on the other device and report its disappearance. */
+  removeFromAnotherDevice(slot: string): void;
 }
 
 /** One slot of a profile page: where it is, and the physical page index its settings carry. */
@@ -495,6 +530,8 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   const reported = new Set<string>();
   /** Every slot the app shows, by id. */
   const visible = new Map<string, SlotKind>();
+  /** Slots placed by hand on the other device, which do not belong to a profile page. */
+  const otherSlots = new Set<string>();
   /** The id of each slot of the page shown, by {@link slotName}. */
   const onPage = new Map<string, string>();
   /** The slot each key or dial went down on, by {@link slotName}, while it is down. */
@@ -573,9 +610,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     requireListeners().slotAppeared({ slot: id, kind: slot.kind, deviceId: DEVICE_ID, coordinates: slot.coordinates, pageIndex: slot.pageIndex });
   }
 
-  function disappear(name: string, slot: string): void {
+  /** Withdraw a slot and its current image before reporting its disappearance. */
+  function disappear(slot: string): void {
     visible.delete(slot);
-    onPage.delete(name);
     currentImages.delete(slot);
     requireListeners().slotDisappeared(slot);
   }
@@ -585,9 +622,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     const page = pages[to];
     if (page === undefined) return;
     const leaving = [...onPage].map(([name, slot]) => ({ name, slot, kind: visible.get(slot) }));
-    for (const slot of leaving) if (slot.kind === "key") disappear(slot.name, slot.slot);
+    for (const slot of leaving) if (slot.kind === "key") { onPage.delete(slot.name); disappear(slot.slot); }
     for (const slot of page.keys) appear(slot);
-    for (const slot of leaving) if (slot.kind === "dial") disappear(slot.name, slot.slot);
+    for (const slot of leaving) if (slot.kind === "dial") { onPage.delete(slot.name); disappear(slot.slot); }
     for (const slot of page.dials) appear(slot);
     shown = to;
   }
@@ -768,8 +805,15 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     placeOnAnotherDevice(key) {
       const slot = newSlot();
       visible.set(slot, "key");
+      otherSlots.add(slot);
       reported.add(OTHER_DEVICE_ID);
       requireListeners().slotAppeared({ slot, kind: "key", deviceId: OTHER_DEVICE_ID, coordinates: key, pageIndex: undefined });
+      return slot;
+    },
+
+    removeFromAnotherDevice(slot) {
+      if (!otherSlots.delete(slot)) throw new Error("The slot is not placed on another device.");
+      disappear(slot);
     },
   };
   return { app, internals };

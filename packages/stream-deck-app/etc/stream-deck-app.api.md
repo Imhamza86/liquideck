@@ -36,7 +36,7 @@ export interface EmulatedAppOptions {
     readonly recordHistory?: boolean;
     readonly switchDelayMs?: number;
     readonly timer?: Timer;
-    readonly violation?: (message: string, kind: string) => void;
+    readonly violation?: (message: string, kind: ViolationKind) => void;
 }
 
 // @public
@@ -179,5 +179,30 @@ export interface Timer {
     readonly elapsed: () => number;
     readonly schedule: (fire: () => void, ms: number) => () => void;
 }
+
+// @public
+export type ViolationKind =
+/** An image addressed a slot that is not visible. */
+"image-invisible"
+/** A key image addressed a dial. */
+| "key-image-on-dial"
+/** A slice image addressed a key. */
+| "slice-image-on-key"
+/** An image is not in a supported base64 data URL encoding. */
+| "image-encoding"
+/** The image FIFO would exceed the permitted backlog. */
+| "image-backlog"
+/** A profile key lies outside the device's grid. */
+| "key-outside-grid"
+/** A profile dial lies outside the device's controls. */
+| "dial-outside-grid"
+/** A key or dial was released after its slot disappeared. */
+| "release-after-disappear"
+/** An alert addressed a slot that is not a visible key. */
+| "alert-invisible"
+/** A page request addressed a device the app has not reported. */
+| "unknown-device"
+/** A page request addressed a page outside the profile. */
+| "unknown-page";
 
 ```
