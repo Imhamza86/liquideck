@@ -26,7 +26,7 @@ if (root === null) {
 }
 try {
   const secrets = devServerSecrets();
-  mountDeckViewer(root, deck, { world: liveWorld({ secrets }), secrets });
+  mountDeckViewer(root, deck, { world: liveWorld({ secrets }) });
 } catch (error: unknown) {
   const refusal = document.createElement("pre");
   refusal.style.color = "#f2f2f7";

@@ -13,6 +13,24 @@ import { declareSecretNames } from "../../src/secret-names.js";
 import { MONDAY, flush, later, oneKey, onePage, storeWith, tap } from "./helpers.js";
 
 describe("runtime log protection", () => {
+  it("records a feed's world read before a rebuilt connection delivers its value", async () => {
+    vi.useFakeTimers();
+    try {
+      const token = "fixture-world-read";
+      let calls = 0;
+      const secrets = { read: (name: string) => name !== "worldReadToken" ? Promise.resolve(undefined) : ++calls === 1 ? Promise.resolve(token) : new Promise<string | undefined>(() => undefined), howToStore: () => "Store it." };
+      const inner = liveWorld({ secrets });
+      const world = { ...inner, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
+      const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["worldReadToken"], connect: ({ secrets: values, emit }) => { emit({ n: values.worldReadToken as unknown as number }); return new Promise<void>(() => undefined); } });
+      const lines: string[] = [];
+      const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world, log: line => lines.push(line) });
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(lines.join("\n")).toContain("[secret worldReadToken]");
+      expect(lines.join("\n")).not.toContain(token);
+      deck.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["forwarded", "copied"] as const)("protects a feed violation through a world with %s context", async mode => {
     const token = 'dummy-tok"en';
     const lines: string[] = [];
@@ -20,7 +38,7 @@ describe("runtime log protection", () => {
     const inner = liveWorld({ secrets: store });
     const world = { ...inner, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, mode === "copied" ? { ...connection } : connection) };
     const feed = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets, emit }) => { emit({ n: secrets.token as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), {  at: MONDAY, world, log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("event outside its shape was dropped");
     expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
@@ -37,7 +55,7 @@ describe("runtime log protection", () => {
     const { change } = defineActions({ secrets: ["token"] }, { change: action(async (_: undefined, { secrets, write }) => {
       await write(counter, () => { throw new Error(`write refused ${secrets.token}`); });
     }) });
-    const deck = mountDeck(oneKey(key({ show: () => null, tap: change() })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ show: () => null, tap: change() })), {  at: MONDAY, world, log: line => lines.push(line) });
     tap(deck, 0, 0);
     await flush();
     expect(lines.some(line => line.includes("write") && line.includes("refused"))).toBe(true);
@@ -54,7 +72,7 @@ describe("runtime log protection", () => {
     const world = { ...inner, fetch: (source: Parameters<typeof inner.fetch>[0], reads: Parameters<typeof inner.fetch>[1]) => inner.fetch(source, mode === "copied" ? { ...reads } : reads) };
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: () => Promise.resolve({ n: 1 }) });
     const feed = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), {  at: MONDAY, world, log: line => lines.push(line) });
     await flush();
     emit?.({ n: token as unknown as number });
     await flush();
@@ -73,8 +91,8 @@ describe("runtime log protection", () => {
     const secondLines: string[] = [];
     const first = defineFeed({ name: "first", keep: 1, shape: { n: "integer" }, secrets: ["a"], connect: ({ secrets, emit }) => { emit({ n: secrets.a as unknown as number }); return new Promise<void>(() => undefined); } });
     const second = defineFeed({ name: "second", keep: 1, shape: { n: "integer" }, secrets: ["b"], connect: ({ secrets, emit }) => { emit({ n: secrets.b as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deckA = mountDeck(oneKey(key({ read: view => view.data(first), show: () => null })), { secrets: store, at: MONDAY, world, log: line => firstLines.push(line) });
-    const deckB = mountDeck(oneKey(key({ read: view => view.data(second), show: () => null })), { secrets: store, at: MONDAY, world, log: line => secondLines.push(line) });
+    const deckA = mountDeck(oneKey(key({ read: view => view.data(first), show: () => null })), {  at: MONDAY, world, log: line => firstLines.push(line) });
+    const deckB = mountDeck(oneKey(key({ read: view => view.data(second), show: () => null })), {  at: MONDAY, world, log: line => secondLines.push(line) });
     b.resolve("fixture-second-token");
     await flush();
     a.resolve("fixture-first-token");
@@ -115,14 +133,25 @@ describe("runtime log protection", () => {
     expect(lines).toEqual(["a line"]);
   });
 
-  it("waits for the empty store's declared-name reads", async () => {
+  it("does not delay an earlier line for a read started afterward", () => {
+    const lines: string[] = [];
+    const sink = logSink({ log: line => lines.push(line) });
+    const first = sink.hold();
+    sink.write("first line");
+    const second = sink.hold();
+    sink.write("second line");
+    first();
+    expect(lines).toEqual(["first line"]);
+    second();
+    expect(lines).toEqual(["first line", "second line"]);
+  });
+
+  it("does not wait for the empty store's declared-name reads", () => {
     const lines: string[] = [];
     const sink = logSink({ log: line => lines.push(line) });
     declareSecretNames(["emptyStoreToken"]);
     const reads = logSecretReads(noSecrets, sink);
     sink.write("a line");
-    expect(lines).toEqual([]);
-    await flush();
     expect(lines).toEqual(["a line"]);
     reads.close();
   });
@@ -188,7 +217,7 @@ describe("runtime log protection", () => {
       read: () => Promise.resolve(undefined),
       write: (name) => { writes.push(name); return save.promise; },
     } });
-    const deck = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(onePage(), {  at: MONDAY, world, log: line => lines.push(line) });
     deck.read(poll);
     deck.read(counter);
     await flush();
@@ -213,7 +242,7 @@ describe("runtime log protection", () => {
     const poll = defineSource({ name: "poll", cadenceMs: 1_000, shape: { n: "integer" }, secrets: ["token"], fetch: () => Promise.resolve({ n: 1 }) });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
     const mountStore1 = storeWith(values);
-    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(push); }, show: () => null })), { secrets: mountStore1, at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(push); }, show: () => null })), {  at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: line => lines.push(line) });
     await flush();
     values["token"] = current;
     deck.advanceTo(later(1_000));
@@ -233,7 +262,7 @@ describe("runtime log protection", () => {
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: ({ secrets }) => { throw new Error(`failure ${secrets.token}`); } });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets }) => { throw new Error(`failure ${secrets.token}`); } });
     const mountStore2 = storeWith({ token });
-    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { secrets: mountStore2, at: MONDAY, world: liveWorld({ secrets: mountStore2 }), log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), {  at: MONDAY, world: liveWorld({ secrets: mountStore2 }), log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("failure");
     expect(lines.join("\n")).not.toContain(token);
@@ -246,7 +275,7 @@ describe("runtime log protection", () => {
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: ({ secrets }) => Promise.resolve({ n: secrets.token as unknown as number }) });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets, emit }) => { emit({ n: secrets.token as unknown as number }); return new Promise<void>(() => undefined); } });
     const mountStore3 = storeWith({ token });
-    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { secrets: mountStore3, at: MONDAY, world: liveWorld({ secrets: mountStore3 }), log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), {  at: MONDAY, world: liveWorld({ secrets: mountStore3 }), log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("expected an integer");
     expect(lines.join("\n")).not.toContain(token);

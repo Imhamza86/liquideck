@@ -1,5 +1,4 @@
 /** Source-floor boundaries use report evidence, not connection readiness. */
-import { noSecrets } from "../../src/index.js";
 import {expect,it,vi} from "vitest";
 import * as digest from "../../src/report-digest.js";
 import {snapshotOf} from "../../src/reaction-history.js";
@@ -17,9 +16,9 @@ it("allows a nonmatching later feed event to meet a report floor", async () => {
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { view.state(wake); return view.data(presence).value?.at(-1)?.where; };
   const definition = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: (item: string) => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(definition("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now }); await flush();
+  const a = feedWorld(); const old = mountDeck(definition("old"), {  at: MONDAY, world: a.world, now: () => now }); await flush();
   now = T0 + 5_000; const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(definition("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(definition("new"), {  at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 30_000; a.conns[0]?.emit({ where: "home" }); await flush();
   now = T0 + 32_000; candidate.commit(old.retire()); await flush();
   now = T0 + 40_000; b.conns[0]?.emit({ where: "car" }); await flush();
@@ -35,9 +34,9 @@ it("accepts a report at the exact time boundary with different data", async () =
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { view.state(wake); const v = view.data(cal).value; return v === undefined ? undefined : v.busy ? "busy" : "free"; };
   const definition = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "cal", read, enter: (item: string) => mark(`${label}:${item}`) })] });
-  const aw = recordingWorld(); const a = mountDeck(definition("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now }); aw.answer(cal, { busy: false }); await flush();
+  const aw = recordingWorld(); const a = mountDeck(definition("old"), {  at: MONDAY, world: aw.world, now: () => now }); aw.answer(cal, { busy: false }); await flush();
   now = T0 + 5_000; const bw = recordingWorld();
-  const b = mountDeck(definition("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined }); bw.answer(cal, { busy: false }); await flush();
+  const b = mountDeck(definition("new"), {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined }); bw.answer(cal, { busy: false }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(cal, { busy: true }); await flush();
   b.advanceTo(new Date(T0 + 35_000)); bw.answer(cal, { busy: false }); await flush();
   now = T0 + 31_000; b.commit(a.retire()); await flush();
@@ -49,7 +48,7 @@ it("accepts a report at the exact time boundary with different data", async () =
 
 it("serializes the reported value identity in a retired reading",async()=>{
   const source=defineSource({name:"carriedDigest",shape:{n:"integer"},fetch:()=>Promise.resolve({n:1})});
-  const world=recordingWorld();const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"carried",read:view=>view.data(source).value?.n,enter:[]})]}),{ secrets: noSecrets,at:MONDAY,world:world.world});
+  const world=recordingWorld();const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"carried",read:view=>view.data(source).value?.n,enter:[]})]}),{ at:MONDAY,world:world.world});
   world.answer(source,{n:1});await flush();
   expect(snapshotOf(deck.retire()).readings[0]?.sources).toEqual([{name:source.name,at:T0,digest:digest.reportDigest({n:1})}]);
   deck.stop();
@@ -59,8 +58,8 @@ it("memoises a retained window across multiple reaction floors",async()=>{
   const source=defineFeed({name:"memoEvents",keep:3,shape:{where:"string"},connect:()=>Promise.resolve()});
   const read=(view:View)=>view.data(source).value?.at(-1)?.where;
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"first",read,enter:[]}),reaction({name:"second",read,enter:[]})]});
-  const aw=feedWorld();const a=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:aw.world,now:()=>now});await flush();
-  now=T0+500;const bw=feedWorld();const b=mountDeck(definition,{ secrets: noSecrets,at:new Date(now),committed:false,world:bw.world,now:()=>now,log:()=>undefined});await flush();
+  const aw=feedWorld();const a=mountDeck(definition,{ at:MONDAY,world:aw.world,now:()=>now});await flush();
+  now=T0+500;const bw=feedWorld();const b=mountDeck(definition,{ at:new Date(now),committed:false,world:bw.world,now:()=>now,log:()=>undefined});await flush();
   now=T0+1_000;aw.conns[0]?.emit({where:"home"});bw.conns[0]?.emit({where:"home"});await flush();
   now=T0+2_000;aw.conns[0]?.emit({where:"car"});bw.conns[0]?.emit({where:"car"});await flush();
   now=T0+10_000;aw.conns[0]?.emit({where:"home"});await flush();
@@ -74,8 +73,8 @@ it.each([1,2,3])("limit: timestamps can admit an intermediate backlogged event (
   const {mark}=defineActions({mark:action<string>(()=>undefined)});
   const read=(view:View)=>view.data(source).value?.at(-1)?.where;
   const definition=(who:string)=>defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"backlog",read,enter:item=>mark(`${who}:${item}`)})]});
-  const aw=feedWorld();const a=mountDeck(definition("old"),{ secrets: noSecrets,at:MONDAY,world:aw.world,now:()=>now});await flush();
-  const bw=feedWorld();const logs:string[]=[];const b=mountDeck(definition("new"),{ secrets: noSecrets,at:MONDAY,committed:false,world:bw.world,now:()=>now,log:line=>{logs.push(line);}});await flush();
+  const aw=feedWorld();const a=mountDeck(definition("old"),{ at:MONDAY,world:aw.world,now:()=>now});await flush();
+  const bw=feedWorld();const logs:string[]=[];const b=mountDeck(definition("new"),{ at:MONDAY,committed:false,world:bw.world,now:()=>now,log:line=>{logs.push(line);}});await flush();
   now=T0+1_000;aw.conns[0]?.emit({where:"home"});await flush();
   now=T0+1_100;bw.conns[0]?.emit({where:"home"});await flush();
   now=T0+2_000;aw.conns[0]?.emit({where:"car"});await flush();

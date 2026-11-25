@@ -4,8 +4,12 @@
 "@liquideck/simulator": minor
 ---
 
-Every deck mount now requires the secret store used by its world. The runtime
-uses it to remove declared values from log lines even before a source or
-action reads them, when the store can supply those values. Hosts without
-secrets can use `noSecrets`. The Stream Deck host and simulator viewer also
-require the store when hosting a deck.
+Core: `World` now carries the secret store it reads, and `liveWorld` requires
+that store. Hosts without secrets can use `noSecrets` from core. This breaks
+the previous world and mount APIs.
+
+Stream Deck host: `HostOptions.secrets` is removed; the host uses the store
+on its world. This breaks the previous host API.
+
+Simulator: deck logs remove declared secret values obtained from the store.
+This release uses the new world contract and breaks the previous API.

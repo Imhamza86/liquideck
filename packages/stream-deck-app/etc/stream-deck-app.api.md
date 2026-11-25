@@ -13,7 +13,6 @@ import { KeptReceipt } from '@liquideck/core';
 import { ReactionHistory } from '@liquideck/core';
 import { ReactionHistoryUnavailableCause } from '@liquideck/core';
 import { RetirementReport } from '@liquideck/core';
-import { SecretStore } from '@liquideck/core';
 import { World } from '@liquideck/core';
 
 // @public
@@ -90,7 +89,6 @@ export interface HostOptions {
     readonly committed?: boolean;
     readonly log: (line: string, cause?: unknown) => void;
     readonly now?: () => number;
-    readonly secrets: SecretStore;
     readonly timer?: Timer;
     readonly world: World;
 }

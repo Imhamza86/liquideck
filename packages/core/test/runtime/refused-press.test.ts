@@ -11,7 +11,6 @@
  * whose name another source already has), so a refusal partway left state
  * behind and the effects ahead of it had already run.
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { action, at, defineActions, defineSource, key, mountDeck, showPage, type Do, type Effects, type MountedDeck } from "../../src/index.js";
@@ -52,7 +51,7 @@ function scenario(delivery: Delivery, refused: () => readonly Do[], extra: reado
     at(0, 1, key({ show: () => label("c"), tap: chain() })),
     ...extra.map((effects, column) => at(1, column, key({ show: () => label("x"), tap: () => effects }))),
   ];
-  const running = mountDeck(onePage(...placements), { secrets: noSecrets, at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+  const running = mountDeck(onePage(...placements), {  at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
   const deliver = async (): Promise<unknown> => {
     try {
       if (delivery === "a key") tap(running, 0, 0);

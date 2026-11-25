@@ -19,7 +19,6 @@
  *
  * @see ../../src/controls.ts (`KeySpec`, `DialSpec`)
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, container, defineActions, defineDeck, defineSource, dial, key, mountDeck, page, showPage, state, type Deck, type Key, type Message, type Reading } from "../../src/index.js";
@@ -59,7 +58,7 @@ const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 
 /** Mount the deck on a recording world; the first fetch of the level stays open until the test answers it. */
 function mount(of: Deck = deck) {
   const world = recordingWorld();
-  const running = mountDeck(of, { secrets: noSecrets, at: MONDAY, world: world.world });
+  const running = mountDeck(of, {  at: MONDAY, world: world.world });
   return { running, world };
 }
 

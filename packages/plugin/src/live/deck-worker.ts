@@ -153,7 +153,6 @@ try {
     committed: false,
     now,
     timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
-    secrets,
     world: liveWorld({ secrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   if (receiptEvidence.invalidated) hosted.invalidateKeptReceipt();
   send({ type: "mounted" });

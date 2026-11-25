@@ -9,7 +9,6 @@
  *
  * @see docs/research/paradigm-simplification.md, section 2, decision 7, "Redrawing"
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { BEAT_MS, STREAM_DECK_PLUS_XL, at, defineDeck, defineRoles, defineSource, defineStyle, key, mountDeck, page, state } from "../../src/index.js";
@@ -17,7 +16,7 @@ import { MONDAY, flush, label, later, onePage, oneKey, recordingWorld, tap } fro
 
 const tasks = defineSource({ name: "tasks", shape: { count: "integer" }, fetch: () => Promise.resolve({ count: 0 }) });
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, {  at: MONDAY, world: recordingWorld().world });
 
 describe("tracked reads", () => {
   it("redraws for a distinct class value in UI state even when its fields are equal", () => {
@@ -46,7 +45,7 @@ describe("tracked reads", () => {
       },
     });
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(counted), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(counted), {  at: MONDAY, world: recording.world });
     recording.answer(tasks, { count: 3 });
     await flush();
     running.key(0, 0);

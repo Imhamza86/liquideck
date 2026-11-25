@@ -84,7 +84,7 @@ import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.j
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
 import { schemaFor, schemaViolations } from "./schema.js";
-import { MissingSecretError, type SecretStore } from "./secret-store.js";
+import { MissingSecretError } from "./secret-store.js";
 import { logSecretReads } from "./log-secret-reads.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
@@ -117,15 +117,8 @@ export interface MountOptions {
    * reconnection falls due at its exact moment.
    */
   readonly at: Date;
-  /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
+  /** Where the deck's runs, fetches and connections go: a live world on a device, a recording world in a test. */
   readonly world: World;
-  /**
-   * The store the deck's declared secrets are read from. The runtime reads
-   * every declared name to protect log lines. This must be the same store
-   * that the world reads for its work. Log lines wait for those reads to
-   * settle and remove the values successfully read.
-   */
-  readonly secrets: SecretStore;
   /**
    * Whether reactions and due work may enter from mount. Defaults to true. Set false
    * while preparing a replacement, then call {@link MountedDeck.commit}.
@@ -1626,7 +1619,7 @@ class Running {
     this.checkDueSources();
     this.checkPresses();
     const sink = logSink(options);
-    const secretReads = logSecretReads(options.secrets, sink);
+    const secretReads = logSecretReads(options.world.secrets, sink);
     this.refreshLogSecrets = () => { secretReads.refresh(); };
     this.closeLogSecrets = () => { secretReads.close(); };
     this.log = line => { secretReads.refresh(); sink.write(line); };

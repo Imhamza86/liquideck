@@ -58,6 +58,7 @@ vi.mock("@liquideck/stream-deck-app", async (importOriginal) => {
 
 /** A world nothing comes back from: runs resolve to nothing, fetches, connections and kept-data reads stay open, and keeping is accepted. */
 const nowhere: World = {
+  secrets: noSecrets,
   perform: () => Promise.resolve(undefined),
   fetch: () => new Promise(() => undefined),
   connect: () => new Promise(() => undefined),
@@ -279,15 +280,14 @@ const twoPages = () =>
   });
 
 /** Mount a deck into a stand-in page, with the clock and timers in the test's hands. */
-function shown(deck: Deck, width = 1600, world: World = nowhere, secrets?: SecretStore) {
+function shown(deck: Deck, width = 1600, world: World = nowhere) {
   const doc = new FakeDocument();
   doc.documentElement.clientWidth = width;
   const root = doc.createElement("main");
   const time = fakeTime();
   const logged: string[] = [];
-  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { secrets: noSecrets,
+  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
     world,
-    ...(secrets === undefined ? {} : { secrets }),
     now: time.now,
     timer: time.timer,
     log: (line) => { logged.push(line); },
@@ -340,11 +340,11 @@ describe("the deck viewer", () => {
     const token = 'fixture-viewer-"token';
     const secrets: SecretStore = { read: name => Promise.resolve(name === "viewerToken" ? token : undefined), howToStore: () => "Store it." };
     const inner = liveWorld({ secrets });
-    const world: World = { ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
-    defineActions({ secrets: ["viewerToken"] }, { use: action(() => undefined) });
+    const world: World = { secrets: inner.secrets, perform: inner.perform.bind(inner), fetch: inner.fetch.bind(inner), load: inner.load.bind(inner), keep: inner.keep.bind(inner), connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
+    const { use } = defineActions({ secrets: ["viewerToken"] }, { use: action(() => undefined) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
-    const { viewer, logged } = shown(deck, 1600, world, secrets);
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, key({ read: view => view.data(feed), show: () => null, tap: use() }))])] });
+    const { viewer, logged } = shown(deck, 1600, world);
     await new Promise(resolve => { setTimeout(resolve, 0); });
     expect(logged.join("\n")).toContain("dropped");
     expect(logged.join("\n")).toContain("[secret viewerToken]");
@@ -636,14 +636,14 @@ describe("the deck viewer's kept sources", () => {
   // a reload starts over. This covers the viewer on such a memory-backed
   // world; the page's own choice of world is in src/page/main.ts.
   it("holds kept data in memory on a live world with no kept store: a press writes it, and a new viewer starts from initial", async () => {
-    const first = installed(counting(), undefined, liveWorld());
+    const first = installed(counting(), undefined, liveWorld({ secrets: noSecrets }));
     await settle(first);
     expect(textOn(first.key(0, 0))).toBe("0");
     first.press(first.key(0, 0));
     await settle(first);
     expect(textOn(first.key(0, 0))).toBe("1");
     first.viewer.stop();
-    const reloaded = installed(counting(), undefined, liveWorld());
+    const reloaded = installed(counting(), undefined, liveWorld({ secrets: noSecrets }));
     await settle(reloaded);
     expect(textOn(reloaded.key(0, 0))).toBe("0");
   });
@@ -660,7 +660,7 @@ describe("the deck viewer's kept sources", () => {
         ]),
       ],
     });
-    const viewer = installed(twins, undefined, liveWorld());
+    const viewer = installed(twins, undefined, liveWorld({ secrets: noSecrets }));
     await settle(viewer);
     viewer.press(viewer.key(0, 0));
     viewer.press(viewer.key(0, 1));
@@ -735,7 +735,7 @@ it("paces the viewer's production default in monotonic milliseconds through a wa
     doc.documentElement.clientWidth = 1600;
     const root = doc.createElement("main");
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counterKey())])] });
-    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { secrets: noSecrets, world: nowhere });
+    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {  world: nowhere });
     const control = root.all().find(e => e.dataset["row"] === "0" && e.dataset["column"] === "0");
     if (control === undefined) throw new Error("The counter key must exist before installation");
     let firstFrameAt: number | undefined;

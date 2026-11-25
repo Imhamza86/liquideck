@@ -1,16 +1,29 @@
 /** Read declared names for a mount's log boundary, independently of its world. */
 import { observeSecretNames } from "./secret-names.js";
-import type { SecretStore } from "./secret-store.js";
+import { noSecrets, type SecretStore } from "./secret-store.js";
 import type { SecretRecorder } from "./secret-recorder.js";
 
+/** A slow store cannot delay log output beyond one second. */
+const LOG_SECRET_READ_DEADLINE_MS = 1_000;
+
 /**
- * Keep output held until every read settles. Successful reads add their
- * values before releasing the hold; failed reads add no pattern.
+ * Keep output held while reads settle, up to the deadline or the mount's
+ * stop. Values arriving later still protect subsequent output.
  */
 export function logSecretReads(store: SecretStore, sink: { readonly record: SecretRecorder; hold(): () => void }): { refresh(): void; close(): void } {
+  if (store === noSecrets) return { refresh: () => undefined, close: () => undefined };
   const names = new Set<string>();
+  const holds = new Set<() => void>();
+  let closed = false;
   const read = (name: string) => {
-    const release = sink.hold();
+    const releaseSink = sink.hold();
+    const release = () => {
+      if (!holds.delete(release)) return;
+      clearTimeout(timer);
+      releaseSink();
+    };
+    holds.add(release);
+    const timer = setTimeout(release, LOG_SECRET_READ_DEADLINE_MS);
     void Promise.resolve().then(() => store.read(name)).then(value => {
       sink.record(name, value);
       release();
@@ -18,7 +31,11 @@ export function logSecretReads(store: SecretStore, sink: { readonly record: Secr
   };
   const subscription = observeSecretNames(name => { names.add(name); read(name); });
   for (const name of subscription.names) names.add(name);
-  const refresh = () => { for (const name of names) read(name); };
+  const refresh = () => { if (!closed) for (const name of names) read(name); };
   refresh();
-  return { refresh, close: () => { subscription.close(); } };
+  return { refresh, close: () => {
+    closed = true;
+    subscription.close();
+    for (const release of holds) release();
+  } };
 }

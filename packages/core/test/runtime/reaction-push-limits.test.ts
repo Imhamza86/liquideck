@@ -1,5 +1,4 @@
 /** Report-floor outcomes at replacement: the remaining limits and the cases a retained floor prevents. */
-import { noSecrets } from "../../src/index.js";
 import {expect,it} from "vitest";
 import {STREAM_DECK_PLUS_XL,action,defineActions,defineDeck,defineFeed,defineSource,mountDeck,page,reaction,state,type Connection,type View,type World} from "../../src/index.js";
 import {snapshotOf} from "../../src/reaction-history.js";
@@ -17,9 +16,9 @@ it.each([2, 3])("limit: a repeated event can match an earlier occurrence (capaci
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const last = view.data(presence).value?.at(-1); return last === undefined ? undefined : (view.state(dim) ? "dim-" : "") + last.where; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), {  at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   now = T0 + 500; const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ where: "home" }); b.conns[0]?.emit({ where: "home" }); await flush();
   now = T0 + 2_000; a.conns[0]?.emit({ where: "car" }); b.conns[0]?.emit({ where: "car" }); await flush();
   now = T0 + 10_000; a.conns[0]?.emit({ where: "home" }); await flush();
@@ -39,10 +38,10 @@ it("limit: a short branch visit can end before a cadence-bound hold", async () =
   const read = (view: View) => { const f = view.data(focus).value; if (f === undefined) return undefined; if (!f.running) return "idle"; const d = view.data(dnd).value; return d === undefined ? undefined : d.on ? "quiet" : "focus"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: item => mark(`${label}:${item}`) })] });
   const aw = recordingWorld(); const logs: string[] = [];
-  const a = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const a = mountDeck(deck("old"), {  at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(focus, { running: true }); await flush(); aw.answer(dnd, { on: false }); await flush();
   now = T0 + 5_000; const bw = recordingWorld();
-  const b = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   bw.answer(focus, { running: true }); await flush(); bw.answer(dnd, { on: false }); await flush();
   now = T0 + 60_000; a.advanceTo(new Date(now)); aw.answer(dnd, { on: true }); await flush();
   aw.answer(focus, { running: false }); await flush();
@@ -63,9 +62,9 @@ it.each([1,2,3])("limit: repeated switch content can hide a pending event (capac
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { view.state(wake); const last = view.data(mic).value?.at(-1); return last === undefined ? undefined : last.on ? "on" : "off"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "mic", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), {  at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: MONDAY, committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), {  at: MONDAY, committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ on: true }); await flush();
   now = T0 + 1_100; b.conns[0]?.emit({ on: true }); await flush();
   now = T0 + 2_000; a.conns[0]?.emit({ on: false }); await flush();
@@ -88,14 +87,14 @@ it("preserves the inherited boundary across an early prepared third build", asyn
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { view.state(wake); return view.data(s).value?.v; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "cal", read, enter: item => mark(`${label}:${item}`) })] });
-  const aw = recordingWorld(); const a = mountDeck(deck("A"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const aw = recordingWorld(); const a = mountDeck(deck("A"), {  at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(s, { v: "V" }); await flush();
   now = T0 + 1_000; const bw = recordingWorld(); const bl: string[] = [];
-  const b = mountDeck(deck("B"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { bl.push(line); } });
+  const b = mountDeck(deck("B"), {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { bl.push(line); } });
   bw.answer(s, { v: "V" }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(s, { v: "X" }); await flush();
   now = T0 + 40_000; const cw = recordingWorld(); const cl: string[] = [];
-  const c = mountDeck(deck("C"), { secrets: noSecrets, at: new Date(now), committed: false, world: cw.world, now: () => now, log: line => { cl.push(line); } });
+  const c = mountDeck(deck("C"), {  at: new Date(now), committed: false, world: cw.world, now: () => now, log: line => { cl.push(line); } });
   cw.answer(s, { v: "X" }); await flush();
   now = T0 + 60_000; a.advanceTo(new Date(now)); aw.answer(s, { v: "V" }); await flush();
   now = T0 + 62_000; b.commit(a.retire()); await flush();
@@ -123,10 +122,10 @@ it("retains the boundary when older equal data precedes cached differing data", 
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const sv = view.data(s).value; const tv = view.data(t).value; return sv === undefined || tv === undefined ? undefined : sv.v; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "pair", read, enter: item => mark(`${label}:${item}`) })] });
-  const aw = recordingWorld(); const a = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const aw = recordingWorld(); const a = mountDeck(deck("old"), {  at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(s, { v: "V" }); aw.answer(t, { ok: true }); await flush();
   now = T0 + 5_000; const bw = recordingWorld(); const logs: string[] = [];
-  const b = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   bw.answer(s, { v: "V" }); bw.answer(t, { ok: true }); await flush();
   now = T0 + 15_000; b.advanceTo(new Date(now)); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(s, { v: "X" }); await flush();
@@ -154,9 +153,9 @@ it.each([1, 2])("limit: repeated content can hide a whole event cycle (capacity 
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const last = view.data(mic).value?.at(-1); return last === undefined ? undefined : last.on ? "on" : "off"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "mic2", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), {  at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: MONDAY, committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), {  at: MONDAY, committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ on: true }); await flush();
   now = T0 + 1_100; b.conns[0]?.emit({ on: true }); await flush();
   now = T0 + 2_000; a.conns[0]?.emit({ on: false }); await flush();

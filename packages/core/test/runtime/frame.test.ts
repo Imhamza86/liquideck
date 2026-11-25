@@ -14,7 +14,6 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received — the device events a surface turns into these inputs
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -45,7 +44,7 @@ import {
 import * as motion from "../../src/draw/motion.js";
 import { MONDAY, hold, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, {  at: MONDAY, world: recordingWorld().world });
 
 /** A tree that is always moving: a label turning once a second. */
 const turning = (text: string): Node => ({ type: "animate", period: 1_000, rotate: [0, 360], children: [label(text)] });
@@ -129,7 +128,7 @@ describe("a frame", () => {
     const recording = recordingWorld();
     const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     const pushed = defineFeed({ name: "pushed", keep: 5, shape: { text: "string" }, connect: () => Promise.resolve() });
-    const running = mountDeck(onePage(at(0, 0, key({ read: (view) => [view.data(polled), view.data(pushed)], show: () => null }))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, key({ read: (view) => [view.data(polled), view.data(pushed)], show: () => null }))), {  at: MONDAY, world: recording.world });
     running.frame();
     expect([recording.fetched.length, recording.connected.length]).toEqual([1, 1]);
     running.replugged();
@@ -258,7 +257,7 @@ describe("a key's presses", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
     const pressed = key({ show: () => null, down: fire("down"), up: fire("up"), tap: fire("tap"), hold: fire("hold") });
-    const running = mountDeck(oneKey(pressed), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(pressed), {  at: MONDAY, world: recording.world });
     return { running, fired: () => recording.runs.map((run) => run.request.payload) };
   };
 
@@ -280,7 +279,7 @@ describe("a key's presses", () => {
   it("do what a tap does on a hold when the key has no hold", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
-    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap") })), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap") })), {  at: MONDAY, world: recording.world });
     hold(running, 0, 0);
     expect(recording.runs.map((run) => run.request.payload)).toEqual(["tap"]);
   });
@@ -288,7 +287,7 @@ describe("a key's presses", () => {
   it("do nothing on a tap when the key has only a hold", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
-    const running = mountDeck(oneKey(key({ show: () => null, hold: fire("hold") })), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => null, hold: fire("hold") })), {  at: MONDAY, world: recording.world });
     running.keyDown(0, 0);
     running.keyUp(0, 0);
     expect(recording.runs).toEqual([]);
@@ -297,7 +296,7 @@ describe("a key's presses", () => {
   it("do nothing on a hold when the key's hold is an empty list, though it has a tap", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
-    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap"), hold: [] })), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => null, tap: fire("tap"), hold: [] })), {  at: MONDAY, world: recording.world });
     hold(running, 0, 0);
     expect(recording.runs).toEqual([]);
   });
@@ -306,7 +305,7 @@ describe("a key's presses", () => {
     const recording = recordingWorld();
     const { fire } = defineActions({ fire: action<string>(() => undefined) });
     const pressed = (name: string) => key({ show: () => null, tap: fire(`tap ${name}`), hold: fire(`hold ${name}`) });
-    const running = mountDeck(onePage(across(0, 0, [pressed("a"), pressed("b")])), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(across(0, 0, [pressed("a"), pressed("b")])), {  at: MONDAY, world: recording.world });
     running.keyDown(0, 0);
     running.advanceTo(later(HOLD_MS - 10));
     running.keyDown(0, 1);
@@ -336,7 +335,7 @@ describe("a dial and the strip", () => {
       },
       strip: stripLayer({ read: (view) => view.state(layerShowing), show: (on) => (on ? label("layer") : null), tap: fire("layer tap") }),
     });
-    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(deck, {  at: MONDAY, world: recording.world });
     return { running, fired: () => recording.runs.map((run) => run.request.payload) };
   };
 
@@ -402,7 +401,7 @@ describe("waking after an end rest", () => {
     // The 1,500.25 ms dwell ends before the next frame at 1,562.5 ms.
     // Its surface-facing Date rounds that frame upward to 1,563 ms.
     const tree: Node = { type: "animate", period: 8000, dwell: 1500.25, translate: [[0, 0], [-100, 0]], children: [label("x")] };
-    const running = mountDeck(oneKey(key({ show: () => tree })), { secrets: noSecrets, at: new Date(0), world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => tree })), {  at: new Date(0), world: recordingWorld().world });
     running.frame();
     expect(running.nextDue()?.getTime()).toBe(1563);
     running.advanceTo(new Date(1500));
@@ -418,7 +417,7 @@ describe("fractional animation wake-ups at epoch scale", () => {
     // A double at this epoch loses sub-millisecond remainders. Even when
     // dwell fills a half-period, each reported jump must be strictly later.
     const tree: Node = { type: "animate", period: 14225.76237805651, dwell: 7113.83358625576, translate: [[0, 0], [-100, 0]], children: [label("x")] };
-    const running = mountDeck(oneKey(key({ show: () => tree })), { secrets: noSecrets, at: new Date(1794449096786), world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => tree })), {  at: new Date(1794449096786), world: recordingWorld().world });
     running.frame();
     for (let step = 0; step < 12; step += 1) {
       const clock = running.clock.getTime();

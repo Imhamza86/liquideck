@@ -25,7 +25,7 @@ const reading = (read: (view: View) => Reading<unknown>) =>
 
 const liveDeck = (control: Parameters<typeof oneKey>[0], secrets: Readonly<Record<string, string>> = {}) => {
   const store = storeWith(secrets);
-  return mountDeck(oneKey(control), { secrets: store, at: MONDAY, world: liveWorld({ secrets: store }), log: () => undefined });
+  return mountDeck(oneKey(control), {  at: MONDAY, world: liveWorld({ secrets: store }), log: () => undefined });
 };
 
 describe("a polled source", () => {
@@ -83,7 +83,7 @@ describe("a polled source", () => {
     const recording = recordingWorld();
     const tasks = defineSource({ name: "tasks", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     const away = key({ read: (view) => view.data(tasks), show: () => null });
-    mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("away", [at(0, 0, away)])] }), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("away", [at(0, 0, away)])] }), {  at: MONDAY, world: recording.world });
     expect(recording.fetched).toEqual([tasks]);
   });
 
@@ -98,7 +98,7 @@ describe("a polled source", () => {
         return new Promise((resolve) => { answer = resolve; });
       },
     };
-    const running = mountDeck(oneKey(reading((view) => view.data(slow))), { secrets: noSecrets, at: MONDAY, world });
+    const running = mountDeck(oneKey(reading((view) => view.data(slow))), {  at: MONDAY, world });
     running.advanceTo(later(3_000));
     expect(fetches).toBe(1);
     expect(running.nextDue()).toBeUndefined();
@@ -121,7 +121,7 @@ describe("a polled source", () => {
   it("tells the surface the deck changed when an answer arrives", async () => {
     let changed = 0;
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
-    mountDeck(oneKey(reading((view) => view.data(counter))), { secrets: noSecrets, at: MONDAY, world: liveWorld(), changed: () => { changed += 1; } });
+    mountDeck(oneKey(reading((view) => view.data(counter))), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), changed: () => { changed += 1; } });
     expect(changed).toBe(0);
     await flush();
     expect(changed).toBe(1);
@@ -136,7 +136,7 @@ describe("when a polled source is next fetched", () => {
 
   it("is one cadence after the last fetch answered, the source's own or the default", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(counts)))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(counts)))), {  at: MONDAY, world: recording.world });
     running.advanceTo(later(2_000));
     recording.answer(lamp, { on: true });
     recording.answer(counts, { n: 1 });
@@ -147,7 +147,7 @@ describe("when a polled source is next fetched", () => {
 
   it("is the moment the deck fetches it, so advancing there fetches it", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world: recording.world });
     recording.answer(lamp, { on: true });
     await flush();
     const next = running.nextFetch(lamp);
@@ -162,7 +162,7 @@ describe("when a polled source is next fetched", () => {
   it("is undefined while a fetch is in flight, for a source the deck has not read, for a feed, and after stop", async () => {
     const recording = recordingWorld();
     const pushed = defineFeed({ name: "pushed", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
-    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(pushed)))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(pushed)))), {  at: MONDAY, world: recording.world });
     await flush();
     expect(running.nextFetch(lamp)).toBeUndefined();
     expect(running.nextFetch(counts)).toBeUndefined();
@@ -176,7 +176,7 @@ describe("when a polled source is next fetched", () => {
 
   it("is the clock itself from the read that starts a source until the caller next awaits, when its first fetch goes out on its own", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world: recording.world });
     running.advanceTo(later(1_500));
     running.read(counts);
     const next = running.nextFetch(counts);
@@ -192,7 +192,7 @@ describe("when a polled source is next fetched", () => {
   it("is exact, not on the beat: one cadence after where the clock stood when the fetch failed", async () => {
     const recording = recordingWorld();
     const failing: World = { ...recording.world, fetch: () => Promise.reject(new Error("the lamp is unplugged")) };
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world: failing, log: () => undefined });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world: failing, log: () => undefined });
     await flush();
     running.advanceTo(later(5_000));
     running.advanceTo(later(5_001));
@@ -203,7 +203,7 @@ describe("when a polled source is next fetched", () => {
   it("is undefined while any fetch of the source is open: a replug's fetch replaces the one in flight, whose later answer schedules nothing", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
     const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world });
     await flush();
     expect(answers).toHaveLength(1);
     running.replugged();
@@ -231,7 +231,7 @@ describe("when a polled source is next fetched", () => {
   it("does not mark the source stale or schedule when a fetch a replug replaced rejects while its replacement is open", async () => {
     const calls: { resolve: (data: { on: boolean }) => void; reject: (error: Error) => void }[] = [];
     const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve, reject) => { calls.push({ resolve, reject }); }) };
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world });
     await flush();
     running.replugged();
     await flush();
@@ -254,7 +254,7 @@ describe("when a polled source is next fetched", () => {
   it("counts only the newest fetch when a replug happens while its replacement is itself still out", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
     const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world });
     await flush();
     running.replugged();
     await flush();
@@ -277,7 +277,7 @@ describe("when a polled source is next fetched", () => {
   it("schedules nothing and changes nothing when the deck stops with two fetches of a source open", async () => {
     const answers: ((data: { on: boolean }) => void)[] = [];
     const world: World = { ...recordingWorld().world, fetch: () => new Promise((resolve) => { answers.push(resolve); }) };
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world });
     await flush();
     running.replugged();
     await flush();
@@ -300,7 +300,7 @@ describe("when a polled source is next fetched", () => {
     // A connection that ends at once, so the deck has a reconnection due a second later.
     const world: World = { ...recording.world, connect: () => { connects += 1; return Promise.resolve(); } };
     const dropping = defineFeed({ name: "dropping", keep: 1, shape: { n: "integer" }, connect: () => Promise.resolve() });
-    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(dropping)))), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(at(0, 0, reading((view) => view.data(lamp))), at(0, 1, reading((view) => view.data(dropping)))), {  at: MONDAY, world, log: () => undefined });
     recording.answer(lamp, { on: true });
     await flush();
     expect(running.nextDue()).toEqual(later(1_000));
@@ -316,7 +316,7 @@ describe("when a polled source is next fetched", () => {
 
   it("does not start a source the deck has not read", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(reading((view) => view.data(lamp))), {  at: MONDAY, world: recording.world });
     running.nextFetch(counts);
     await flush();
     expect(recording.fetched).toEqual([lamp]);
@@ -334,7 +334,7 @@ describe("a source first read after the deck mounted", () => {
       show: (it) => label(JSON.stringify(it)),
       tap: reads.start(),
     });
-    const running = mountDeck(oneKey(control), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(control), {  at: MONDAY, world: recording.world });
     expect(recording.fetched).toEqual([]);
     tap(running, 0, 0);
     expect(running.key(0, 0).texts).toEqual(["[null,null]"]);
@@ -368,7 +368,7 @@ describe("a feed", () => {
           });
         }),
     };
-    const running = mountDeck(oneKey(control), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(oneKey(control), {  at: MONDAY, world, log: () => undefined });
     clock = () => running.clock.getTime() - MONDAY.getTime();
     return { running, connections, source };
   };
@@ -437,7 +437,7 @@ describe("what the world answers", () => {
     const recording = recordingWorld();
     const logged: string[] = [];
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const running = mountDeck(oneKey(reading((view) => view.data(counter))), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    const running = mountDeck(oneKey(reading((view) => view.data(counter))), {  at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
     recording.answer(counter, { n: 1 });
     await flush();
     expect(running.key(0, 0).texts).toEqual(['{"n":1}']);

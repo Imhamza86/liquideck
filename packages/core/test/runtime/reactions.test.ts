@@ -3,7 +3,6 @@
  * docs/research/reacting-to-data.md, and the commitment contract.
  * Expectations describe those rules, independently of runtime output.
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, key, mountDeck, page, reaction, showPage, state, type Reaction, type View } from "../../src/index.js";
 import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
@@ -19,10 +18,10 @@ const item = (view: View) => view.state(mode) || undefined;
 describe("reaction entries", () => {
   it("counts a hand-over entry toward the once-per-event limit", () => {
     const read = (view: View) => view.state(mode) || undefined;
-    const old = mountDeck(deckWith(reaction({ name: "mode", read, enter: [] })), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
+    const old = mountDeck(deckWith(reaction({ name: "mode", read, enter: [] })), {  at: MONDAY, world: recordingWorld().world });
     const world = recordingWorld();
     const logs: string[] = [];
-    const candidate = mountDeck(deckWith(reaction({ name: "mode", read, enter: n => [light(String(n)), mode.set(n + 1)] })), { secrets: noSecrets, at: later(20_000), world: world.world, committed: false, log: line => { logs.push(line); } });
+    const candidate = mountDeck(deckWith(reaction({ name: "mode", read, enter: n => [light(String(n)), mode.set(n + 1)] })), {  at: later(20_000), world: world.world, committed: false, log: line => { logs.push(line); } });
     candidate.perform(mode.set(1));
     candidate.commit(old.retire());
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["1"]);
@@ -37,9 +36,9 @@ describe("reaction entries", () => {
     const oldWorld = recordingWorld();
     const nextWorld = recordingWorld();
     const read = (view: View) => { if (clock && view.now.getTime() < 0) return undefined; return view.data(source).value?.on ? "meeting" : undefined; };
-    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), {  at: MONDAY, world: oldWorld.world });
     oldWorld.answer(source, { on: false }); await flush();
-    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { secrets: noSecrets, at: later(scenario === "lost" ? 20_000 : 25_000), world: nextWorld.world, committed: false });
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), {  at: later(scenario === "lost" ? 20_000 : 25_000), world: nextWorld.world, committed: false });
     nextWorld.answer(source, { on: scenario === "lost" }); await flush();
     if (scenario === "twice") {
       old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
@@ -61,11 +60,11 @@ describe("reaction entries", () => {
     const b = defineSource({ name: "otherCalendar", shape: { on: "boolean", other: "boolean" }, fetch: () => Promise.resolve({ on: true, other: true }) });
     const read = (view: View) => view.data(a).value?.on ? "meeting" : undefined;
     const oldWorld = recordingWorld();
-    const old = mountDeck(deckWith(...(change === "new" ? [] : [reaction({ name: "lights", read, enter: [] })])), { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+    const old = mountDeck(deckWith(...(change === "new" ? [] : [reaction({ name: "lights", read, enter: [] })])), {  at: MONDAY, world: oldWorld.world });
     if (change !== "new") { oldWorld.answer(a, { on: false, other: false }); await flush(); }
     const nextWorld = recordingWorld();
     const logs: string[] = [];
-    const candidate = mountDeck(deckWith(reaction({ name: change === "renamed" ? "renamedLights" : "lights", read: change === "source" ? view => view.data(b).value?.on ? "meeting" : undefined : change === "derived" ? view => view.data(a).value?.other ? "meeting" : undefined : read, enter: light("never") })), { secrets: noSecrets, at: later(20_000), world: nextWorld.world, committed: false, log: line => { logs.push(line); } });
+    const candidate = mountDeck(deckWith(reaction({ name: change === "renamed" ? "renamedLights" : "lights", read: change === "source" ? view => view.data(b).value?.on ? "meeting" : undefined : change === "derived" ? view => view.data(a).value?.other ? "meeting" : undefined : read, enter: light("never") })), {  at: later(20_000), world: nextWorld.world, committed: false, log: line => { logs.push(line); } });
     nextWorld.answer(change === "source" ? b : a, { on: true, other: true }); await flush();
     candidate.commit(old.retire());
     expect(nextWorld.runs).toEqual([]);
@@ -79,9 +78,9 @@ describe("reaction entries", () => {
     const oldWorld = recordingWorld();
     const nextWorld = recordingWorld();
     let fail = false;
-    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), {  at: MONDAY, world: oldWorld.world });
     oldWorld.answer(source, { on: false }); await flush();
-    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { secrets: noSecrets, at: later(25_000), world: { ...nextWorld.world, fetch: (...args) => fail ? Promise.reject(new Error("offline")) : nextWorld.world.fetch(...args) }, committed: false, log: () => undefined });
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), {  at: later(25_000), world: { ...nextWorld.world, fetch: (...args) => fail ? Promise.reject(new Error("offline")) : nextWorld.world.fetch(...args) }, committed: false, log: () => undefined });
     nextWorld.answer(source, { on: false }); await flush();
     old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
     candidate.commit(old.retire());
@@ -99,9 +98,9 @@ describe("reaction entries", () => {
     const { setMode } = defineActions({ setMode: action<boolean>(() => undefined, { expect: on => source.patch(() => ({ on })) }) });
     const oldWorld = recordingWorld();
     const nextWorld = recordingWorld();
-    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), {  at: MONDAY, world: oldWorld.world });
     oldWorld.answer(source, { on: false }); await flush();
-    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), { secrets: noSecrets, at: later(25_000), world: nextWorld.world, committed: false });
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("new") })), {  at: later(25_000), world: nextWorld.world, committed: false });
     nextWorld.answer(source, { on: false }); await flush();
     old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
     candidate.commit(old.retire());
@@ -126,9 +125,9 @@ describe("reaction entries", () => {
     };
     const oldWorld = recordingWorld();
     const nextWorld = recordingWorld();
-    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+    const old = mountDeck(deckWith(reaction({ name: "lights", read, enter: light("old") })), {  at: MONDAY, world: oldWorld.world });
     oldWorld.answer(source, { on: false }); await flush();
-    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: it => light(`new:${it}`) })), { secrets: noSecrets, at: later(25_000), world: nextWorld.world, committed: false });
+    const candidate = mountDeck(deckWith(reaction({ name: "lights", read, enter: it => light(`new:${it}`) })), {  at: later(25_000), world: nextWorld.world, committed: false });
     nextWorld.answer(source, { on: false }); await flush();
     old.advanceTo(later(30_000)); oldWorld.answer(source, { on: true }); await flush();
     candidate.commit(old.retire());
@@ -143,7 +142,7 @@ describe("reaction entries", () => {
     const deck = mountDeck(deckWith(
       reaction({ read: item, enter: (n) => light(String(n)) }),
       reaction({ read: item, enter: light("second") }),
-    ), { secrets: noSecrets, at: MONDAY, world: world.world });
+    ), {  at: MONDAY, world: world.world });
     deck.perform([mode.set(1), before()]);
     expect(world.runs.map(({ request }) => [request.action, request.payload])).toEqual([["before", undefined], ["light", "1"], ["light", "second"]]);
     deck.frame(); deck.pageShown("work"); deck.replugged(); deck.advanceTo(later(1_000));
@@ -156,11 +155,11 @@ describe("reaction entries", () => {
   it("reacts to the end of a clock walk, skipping a state crossed in full", () => {
     const world = recordingWorld();
     const timed = reaction({ read: (view) => { const ms = view.now.getTime() - MONDAY.getTime(); return ms >= 1_000 && ms < 2_000 ? "meeting" : undefined; }, enter: light("clock") });
-    const skipped = mountDeck(deckWith(timed), { secrets: noSecrets, at: MONDAY, world: world.world });
+    const skipped = mountDeck(deckWith(timed), {  at: MONDAY, world: world.world });
     expect(skipped.nextDue()).toEqual(later(125));
     skipped.advanceTo(later(3_000));
     expect(world.runs).toEqual([]);
-    const entered = mountDeck(deckWith(timed), { secrets: noSecrets, at: MONDAY, world: world.world });
+    const entered = mountDeck(deckWith(timed), {  at: MONDAY, world: world.world });
     entered.advanceTo(later(1_500));
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["clock"]);
     entered.advanceTo(later(1_875));
@@ -171,7 +170,7 @@ describe("reaction entries", () => {
     const source = defineSource({ name: "meeting", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
     let fail = true;
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("reported") })), { secrets: noSecrets,
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("reported") })), {
       at: MONDAY, world: { ...world.world, fetch: () => fail ? Promise.reject(new Error("offline")) : Promise.resolve({ on: true }) }, log: () => undefined,
     });
     await flush();
@@ -186,7 +185,7 @@ describe("reaction entries", () => {
     const deck = mountDeck(deckWith(reaction({
       read: (view) => { view.data(source); return item(view); },
       enter: light("pressed"),
-    })), { secrets: noSecrets, at: MONDAY, world: world.world });
+    })), {  at: MONDAY, world: world.world });
     deck.perform(mode.set(1));
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["pressed"]);
   });
@@ -194,7 +193,7 @@ describe("reaction entries", () => {
   it("does not suppress a press made before the first report", async () => {
     const source = defineSource({ name: "late", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on || view.state(mode) > 0 ? "on" : undefined, enter: light("pressed") })), { secrets: noSecrets, at: MONDAY, world: world.world });
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on || view.state(mode) > 0 ? "on" : undefined, enter: light("pressed") })), {  at: MONDAY, world: world.world });
     deck.perform(mode.set(1));
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["pressed"]);
     world.answer(source, { on: true }); await flush();
@@ -204,7 +203,7 @@ describe("reaction entries", () => {
   it("treats a kept source's load as its first report", async () => {
     const source = defineKeptSource({ name: "keptMode", shape: { on: "boolean" }, initial: { on: true } });
     const world = recordingWorld();
-    mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("loaded") })), { secrets: noSecrets, at: MONDAY, world: world.world });
+    mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("loaded") })), {  at: MONDAY, world: world.world });
     await flush();
     expect(world.runs).toEqual([]);
   });
@@ -213,7 +212,7 @@ describe("reaction entries", () => {
     let reads = 0;
     const world = recordingWorld();
     const watched = reaction({ read: (view) => { reads += 1; return item(view); }, enter: [] });
-    const deck = mountDeck(deckWith(watched), { secrets: noSecrets, at: MONDAY, world: world.world });
+    const deck = mountDeck(deckWith(watched), {  at: MONDAY, world: world.world });
     const other = state({ initial: 0, on: { add: (n: number) => n + 1 } });
     deck.frame(); deck.advanceTo(later(1_000)); deck.perform(other.add());
     expect(reads).toBe(1);
@@ -226,7 +225,7 @@ describe("reaction entries", () => {
     const world = recordingWorld();
     const deck = mountDeck(deckWith(
       reaction({ name: "meeting", read: item, enter: (n) => [light(String(n)), mode.set(n + 1)] }),
-    ), { secrets: noSecrets, at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    ), {  at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
     deck.perform(mode.set(1));
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["1"]);
     expect(logged).toEqual(["the reaction meeting: entered again within one event; not performed"]);
@@ -239,7 +238,7 @@ describe("reaction entries", () => {
     const deck = mountDeck(deckWith(
       reaction({ read: item, enter: [mode.set(2), showPage("work")] }),
       reaction({ read: (view) => view.state(mode) === 2 && view.page === "work" ? "ready" : undefined, enter: light("ready") }),
-    ), { secrets: noSecrets, at: MONDAY, world: world.world, log: () => undefined });
+    ), {  at: MONDAY, world: world.world, log: () => undefined });
     deck.perform(mode.set(1));
     expect(deck.page).toBe("work");
     expect(world.runs.map(({ request }) => request.payload)).toEqual(["ready"]);
@@ -248,7 +247,7 @@ describe("reaction entries", () => {
   it("logs refused effects as one set and does not retry the entry", () => {
     const logged: string[] = [];
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ name: "badPage", read: item, enter: [light("never"), showPage("missing")] })), { secrets: noSecrets, at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    const deck = mountDeck(deckWith(reaction({ name: "badPage", read: item, enter: [light("never"), showPage("missing")] })), {  at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
     deck.perform(mode.set(1)); deck.advanceTo(later(1_000)); deck.frame();
     expect(world.runs).toEqual([]);
     expect(logged).toHaveLength(1);
@@ -258,7 +257,7 @@ describe("reaction entries", () => {
   it("does not retry a failed action while the item stays the same", async () => {
     const world = recordingWorld();
     const logged: string[] = [];
-    const deck = mountDeck(deckWith(reaction({ read: item, enter: light("once") })), { secrets: noSecrets, at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    const deck = mountDeck(deckWith(reaction({ read: item, enter: light("once") })), {  at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
     deck.perform(mode.set(1)); world.runs[0]?.fail("offline"); await flush();
     deck.advanceTo(later(1_000)); deck.frame();
     expect(world.runs).toHaveLength(1);
@@ -268,8 +267,8 @@ describe("reaction entries", () => {
   it("refuses duplicates and a read that throws at mount", () => {
     const world = recordingWorld();
     const same = reaction({ read: item, enter: [] });
-    expect(() => mountDeck(deckWith(same, same), { secrets: noSecrets, at: MONDAY, world: world.world })).toThrow(/reaction.*twice/i);
-    expect(() => mountDeck(deckWith(reaction({ read: () => { throw new Error("broken read"); }, enter: [] })), { secrets: noSecrets, at: MONDAY, world: world.world })).toThrow("broken read");
+    expect(() => mountDeck(deckWith(same, same), {  at: MONDAY, world: world.world })).toThrow(/reaction.*twice/i);
+    expect(() => mountDeck(deckWith(reaction({ read: () => { throw new Error("broken read"); }, enter: [] })), {  at: MONDAY, world: world.world })).toThrow("broken read");
   });
 
   it("logs a later throwing read once per reason, keeps its item, and recovers", () => {
@@ -279,7 +278,7 @@ describe("reaction entries", () => {
       const n = view.state(mode);
       if (n === 1 || n === 2) throw new Error("broken read");
       return n || undefined;
-    }, enter: (n) => light(String(n)) })), { secrets: noSecrets, at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
+    }, enter: (n) => light(String(n)) })), {  at: MONDAY, world: world.world, log: (line) => { logged.push(line); } });
     deck.perform(mode.set(3));
     deck.perform(mode.set(1)); deck.perform(mode.set(2));
     expect(logged).toEqual(["the reaction fragile: broken read"]);
@@ -290,7 +289,7 @@ describe("reaction entries", () => {
   it("reads and performs nothing after stop, including commit", () => {
     let reads = 0;
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => { reads += 1; return view.now.getTime(); }, enter: light("never") })), { secrets: noSecrets, at: MONDAY, world: world.world, committed: false });
+    const deck = mountDeck(deckWith(reaction({ read: (view) => { reads += 1; return view.now.getTime(); }, enter: light("never") })), {  at: MONDAY, world: world.world, committed: false });
     deck.stop(); deck.commit(); deck.advanceTo(later(1_000)); deck.frame();
     expect(reads).toBe(1);
     expect(world.runs).toEqual([]);
@@ -298,7 +297,7 @@ describe("reaction entries", () => {
 
   it("defers reactions until commitment and uses commitment's state as a starting point", () => {
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: item, enter: (n) => light(String(n)) })), { secrets: noSecrets, at: MONDAY, world: world.world, committed: false });
+    const deck = mountDeck(deckWith(reaction({ read: item, enter: (n) => light(String(n)) })), {  at: MONDAY, world: world.world, committed: false });
     deck.perform(mode.set(1)); deck.frame();
     expect(world.runs).toEqual([]);
     deck.commit();
@@ -312,7 +311,7 @@ describe("reaction entries", () => {
   it("takes a first report after commitment as a starting point", async () => {
     const source = defineSource({ name: "lateCommit", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: true }) });
     const world = recordingWorld();
-    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("never") })), { secrets: noSecrets, at: MONDAY, world: world.world, committed: false });
+    const deck = mountDeck(deckWith(reaction({ read: (view) => view.data(source).value?.on ? "on" : undefined, enter: light("never") })), {  at: MONDAY, world: world.world, committed: false });
     deck.commit();
     world.answer(source, { on: true }); await flush();
     expect(world.runs).toEqual([]);
@@ -321,7 +320,7 @@ describe("reaction entries", () => {
   it("performs and logs an explicit run result while uncommitted without replaying it at commitment", async () => {
     const world = recordingWorld();
     const logged: string[] = [];
-    const deck = mountDeck(deckWith(), { secrets: noSecrets, at: MONDAY, world: world.world, committed: false, log: line => { logged.push(line); } });
+    const deck = mountDeck(deckWith(), {  at: MONDAY, world: world.world, committed: false, log: line => { logged.push(line); } });
     deck.perform(before().whenWorked(light("requested follow-on")));
     world.runs[0]?.work(light("follow-on"));
     await flush();
@@ -336,14 +335,14 @@ describe("reaction entries", () => {
 
   it("reads initial state at mount without entering, even when already committed", () => {
     const world = recordingWorld();
-    mountDeck(deckWith(reaction({ read: () => "already", enter: light("never") })), { secrets: noSecrets, at: MONDAY, world: world.world });
+    mountDeck(deckWith(reaction({ read: () => "already", enter: light("never") })), {  at: MONDAY, world: world.world });
     expect(world.runs).toEqual([]);
   });
 
   it("includes all effects of a key release before its reactions", () => {
     const world = recordingWorld();
     const control = key({ show: () => null, tap: mode.set(1), up: [before(), mode.set(2)] });
-    const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)])], reactions: [reaction({ read: item, enter: (n) => light(String(n)) })] }), { secrets: noSecrets, at: MONDAY, world: world.world });
+    const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)])], reactions: [reaction({ read: item, enter: (n) => light(String(n)) })] }), {  at: MONDAY, world: world.world });
     deck.keyDown(0, 0); deck.keyUp(0, 0);
     expect(world.runs.map(({ request }) => [request.action, request.payload])).toEqual([["before", undefined], ["light", "2"]]);
   });

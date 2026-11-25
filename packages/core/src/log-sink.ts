@@ -25,20 +25,25 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
       console.error(scrub().text(`Deck callback failed: ${detail}`));
     } catch { /* The error sink is best effort. */ }
   };
-  /** Pending reads hold every later message, including fallback reports, in order. */
-  let holds = 0;
+  /** A line waits for reads already in flight, not for reads begun later. */
+  const holds = new Set<object>();
   let draining = false;
-  const queue: (() => void)[] = [];
+  const queue: { readonly pending: Set<object>; readonly write: () => void }[] = [];
   const drain = () => {
     if (draining) return;
     draining = true;
     try {
-      while (holds === 0 && queue.length > 0) queue.shift()?.();
+      for (;;) {
+        const next = queue[0];
+        if (next === undefined || next.pending.size > 0) break;
+        queue.shift();
+        next.write();
+      }
     } finally { draining = false; }
   };
   return {
     write(line) {
-      queue.push(() => {
+      queue.push({ pending: new Set(holds), write: () => {
         const safe = scrub().text(line);
         try { (options.log ?? console.error)(safe); }
         catch (error) {
@@ -46,20 +51,19 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
             try { console.error(scrub().text(`${safe.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`)); } catch { /* The error sink is best effort. */ }
           } else report(error);
         }
-      });
+      } });
       drain();
     },
     report(error) {
-      queue.push(() => { report(error); });
+      queue.push({ pending: new Set(holds), write: () => { report(error); } });
       drain();
     },
     hold() {
-      holds += 1;
-      let released = false;
+      const hold = {};
+      holds.add(hold);
       return () => {
-        if (released) return;
-        released = true;
-        holds -= 1;
+        if (!holds.delete(hold)) return;
+        for (const line of queue) line.pending.delete(hold);
         drain();
       };
     },

@@ -14,7 +14,7 @@ import { MONDAY, flush, onePage } from "./helpers.js";
 it("passes the store's current retry authority through without reading data", () => {
   let allowed = true;
   let reads = 0;
-  const world = liveWorld({ kept: {
+  const world = liveWorld({ secrets: noSecrets, kept: {
     canRetryRead: () => allowed,
     read: () => { reads += 1; return Promise.resolve(undefined); },
     write: () => Promise.resolve(),
@@ -23,7 +23,7 @@ it("passes the store's current retry authority through without reading data", ()
   allowed = false;
   expect(world.canRetryLoad?.()).toBe(false);
   expect(reads).toBe(0);
-  expect(liveWorld().canRetryLoad?.()).toBe(true);
+  expect(liveWorld({ secrets: noSecrets }).canRetryLoad?.()).toBe(true);
 });
 
 const focus = defineKeptSource({
@@ -52,7 +52,7 @@ function storage(initial: Readonly<Record<string, string>> = {}) {
 
 /** Mount an empty deck on a world, start a kept source and let the run of `effects` reach it. */
 async function mounted(world: ReturnType<typeof liveWorld>, lines: string[] = []) {
-  const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
+  const running = mountDeck(onePage(), {  at: MONDAY, world, log: (line) => lines.push(line) });
   running.read(focus);
   await flush();
   return running;
@@ -61,7 +61,7 @@ async function mounted(world: ReturnType<typeof liveWorld>, lines: string[] = []
 describe("a live world with a KeptStore", () => {
   it("keeps the data and only the data, as JSON, with dates as ISO strings and an undefined field omitted", async () => {
     const kept = storage();
-    const running = await mounted(liveWorld({ kept: kept.kept }));
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }));
     running.perform(start(new Date("2026-11-02T11:05:00.000Z")));
     await flush();
     expect(kept.writes).toEqual([["focus", '{"endsAt":"2026-11-02T11:05:00.000Z"}']]);
@@ -69,14 +69,14 @@ describe("a live world with a KeptStore", () => {
 
   it("reads what was kept from the text under the kept source's name", async () => {
     const kept = storage({ focus: '{"pausedLeftMs":42000}' });
-    const running = await mounted(liveWorld({ kept: kept.kept }));
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }));
     expect(running.read(focus).value).toEqual({ pausedLeftMs: 42_000 });
   });
 
   it("sets aside text that does not fit the shape at the first write, not at load", async () => {
     const kept = storage({ focus: '{"endsAt":"soon"}' });
     const lines: string[] = [];
-    const running = await mounted(liveWorld({ kept: kept.kept }), lines);
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }), lines);
     expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
     expect(kept.writes).toEqual([]);
     expect(lines).toEqual(['focus: what was kept does not fit its shape ($.endsAt: expected a date, got "soon"); starting from its initial value']);
@@ -93,7 +93,7 @@ describe("a live world with a KeptStore", () => {
 
   it("never sets aside text that fits the shape, leaving an earlier set-aside as it was", async () => {
     const kept = storage({ focus: '{"pausedLeftMs":42000}', "focus.set-aside": '{"running":true}' });
-    const running = await mounted(liveWorld({ kept: kept.kept }));
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }));
     running.perform(start(new Date("2026-11-02T11:05:00.000Z")));
     await flush();
     expect(kept.writes).toEqual([["focus", '{"endsAt":"2026-11-02T11:05:00.000Z"}']]);
@@ -103,7 +103,7 @@ describe("a live world with a KeptStore", () => {
   it("starts from initial when the text is not JSON, says so, and sets the text aside", async () => {
     const kept = storage({ focus: "{endsAt:" });
     const lines: string[] = [];
-    const running = await mounted(liveWorld({ kept: kept.kept }), lines);
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }), lines);
     expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^focus: what was kept does not fit its shape \(.*\); starting from its initial value$/);
@@ -116,7 +116,7 @@ describe("a live world with a KeptStore", () => {
     const kept = storage();
     kept.failing.read = "permission denied";
     const lines: string[] = [];
-    const running = await mounted(liveWorld({ kept: kept.kept }), lines);
+    const running = await mounted(liveWorld({ secrets: noSecrets, kept: kept.kept }), lines);
     expect(running.read(focus)).toMatchObject({ value: undefined, stale: true });
     expect(lines).toEqual(["focus: could not be read: permission denied"]);
   });
@@ -124,7 +124,7 @@ describe("a live world with a KeptStore", () => {
   it("gives a polled source's fetch the deck's read of a kept source", async () => {
     const kept = storage({ focus: '{"pausedLeftMs":1000}' });
     const left = defineSource({ name: "left", shape: { ms: "integer" }, fetch: async ({ read }) => ({ ms: (await read(focus)).pausedLeftMs ?? 0 }) });
-    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: liveWorld({ kept: kept.kept }) });
+    const running = mountDeck(onePage(), {  at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: kept.kept }) });
     running.read(left);
     await flush();
     await flush();
@@ -134,7 +134,7 @@ describe("a live world with a KeptStore", () => {
 
 describe("a live world with no KeptStore", () => {
   it("keeps kept data in memory for the world's life, which a preview wants", async () => {
-    const world = liveWorld();
+    const world = liveWorld({ secrets: noSecrets });
     const first = await mounted(world);
     first.perform(start(new Date("2026-11-02T11:05:00.000Z")));
     await flush();
@@ -144,7 +144,7 @@ describe("a live world with no KeptStore", () => {
   });
 
   it("starts each new world from initial", async () => {
-    const running = await mounted(liveWorld());
+    const running = await mounted(liveWorld({ secrets: noSecrets }));
     expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
   });
 });

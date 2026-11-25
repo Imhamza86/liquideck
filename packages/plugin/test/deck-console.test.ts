@@ -80,14 +80,14 @@ describe("an action's console output on the device (#70)", () => {
     const token = 'fixture-plugin-"token';
     const secrets: SecretStore = { read: name => Promise.resolve(name === "pluginToken" ? token : undefined), howToStore: () => "Store it." };
     const inner = liveWorld({ secrets });
-    const world = { ...inner, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
-    defineActions({ secrets: ["pluginToken"] }, { use: action(() => undefined) });
+    const world = { secrets: inner.secrets, perform: inner.perform.bind(inner), fetch: inner.fetch.bind(inner), load: inner.load.bind(inner), keep: inner.keep.bind(inner), connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
+    const { use } = defineActions({ secrets: ["pluginToken"] }, { use: action(() => undefined) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
-    const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+    const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null, tap: use() }))])] });
     const { logger, entries } = recordingLogger();
     const { log } = deckLog(logger);
     const app = emulateStreamDeckApp({ profile: profileLayout(describeDeck(definition)), collapseInstallWait: true });
-    const options = { world, secrets, log };
+    const options = { world,  log };
     hosted = hostDeck(app, definition, options);
     app.install();
     await vi.advanceTimersByTimeAsync(1_000);
@@ -103,7 +103,7 @@ describe("an action's console output on the device (#70)", () => {
     const { log, write } = deckLog(logger);
     restore = routeConsole(console, write);
     const app = emulateStreamDeckApp({ profile: profileLayout(describeDeck(deck)), collapseInstallWait: true });
-    hosted = hostDeck(app, deck, { secrets: store, world: liveWorld({ secrets: store }), log });
+    hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: store }), log });
     app.install();
     await vi.advanceTimersByTimeAsync(1_000);
     return app;

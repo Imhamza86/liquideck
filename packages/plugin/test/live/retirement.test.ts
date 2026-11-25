@@ -17,7 +17,7 @@ vi.mock("node:worker_threads", async () => {
     constructor() { super(); control.emit.mockImplementation(message => { this.emit("message", message); }); }
     postMessage(message: ToWorker): void {
       control.sends.push(message);
-      if (message.type === "retire" && control.history) control.emit({ type: "retired", history: mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])] }), { secrets: noSecrets, at: new Date(0), world: liveWorld() }).retire() });
+      if (message.type === "retire" && control.history) control.emit({ type: "retired", history: mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])] }), {  at: new Date(0), world: liveWorld({ secrets: noSecrets }) }).retire() });
       if (message.type === "openRuns") {
         const report: Extract<FromWorker, { readonly type: "openRuns" }> = { type: "openRuns", id: message.id, count: 0, pending: control.pending, saving: control.saving };
         control.reports.push(report);

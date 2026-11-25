@@ -19,7 +19,7 @@ it.each(["resolve", "reject"] as const)("reports real %s settlement after stop, 
     setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(),
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { secrets: noSecrets, world: liveWorld(), log: () => undefined, now: time.now, timer: time.timer });
+  const hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: noSecrets }), log: () => undefined, now: time.now, timer: time.timer });
   try {
     expect(hosted.openRuns).toBe(0);
     listeners?.slotAppeared({ slot: "key", kind: "key", deviceId: "sentinel", pageIndex: 0, coordinates: { row: 0, column: 0 } });
@@ -57,7 +57,7 @@ it("reports zero while a successful execution's expected change still awaits sou
     setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(),
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { secrets: noSecrets, world: liveWorld(), log: () => undefined, now: time.now, timer: time.timer });
+  const hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: noSecrets }), log: () => undefined, now: time.now, timer: time.timer });
   try {
     await setImmediate();
     listeners?.slotAppeared({ slot: "key", kind: "key", deviceId: "sentinel", pageIndex: 0, coordinates: { row: 0, column: 0 } });
@@ -91,7 +91,7 @@ it("requests a settled run's page before stopping without drawing a new frame", 
     showDevicePage: (_device, index) => { pages.push(index); return Promise.resolve(); },
     alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { secrets: noSecrets, world: liveWorld(), log: () => undefined, now: time.now, timer: time.timer });
+  const hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: noSecrets }), log: () => undefined, now: time.now, timer: time.timer });
   try {
     listeners?.slotAppeared({ slot: "key", kind: "key", deviceId: "sentinel", pageIndex: 0, coordinates: { row: 0, column: 0 } });
     time.flush();

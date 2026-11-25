@@ -6,13 +6,12 @@
  * the next rather than stepping every beat (finding 10), so a deck advanced
  * a day does the day's work and no more.
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { BEAT_MS, action, defineActions, key, mountDeck, state, type Message } from "../../src/index.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, {  at: MONDAY, world: recordingWorld().world });
 
 describe("what is read", () => {
   it("is the beat the clock is in: view.now and a message's now never run ahead of the clock", () => {
@@ -37,7 +36,7 @@ describe("what is read", () => {
   it("is a run's now too", async () => {
     const recording = recordingWorld();
     const { mark } = defineActions({ mark: action(() => undefined) });
-    const running = mountDeck(oneKey(key({ show: () => null, tap: mark() })), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => null, tap: mark() })), {  at: MONDAY, world: recording.world });
     running.advanceTo(later(BEAT_MS + 1));
     tap(running, 0, 0);
     await flush();
@@ -60,7 +59,7 @@ describe("advanceTo", () => {
         await after(2 * 60 * 60_000);
         seen.push(`after at ${now.toISOString()}`);
       }) });
-    const running = mountDeck(oneKey(key({ read: (view) => view.state(note), show: (value) => label(value), tap: [note.set(), wait()] })), { secrets: noSecrets, at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ read: (view) => view.state(note), show: (value) => label(value), tap: [note.set(), wait()] })), {  at: MONDAY, world: recording.world });
     tap(running, 0, 0);
     const [first] = recording.runs;
     if (first === undefined) throw new Error("the run was not handed to the world");

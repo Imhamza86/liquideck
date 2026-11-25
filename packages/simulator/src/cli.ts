@@ -63,9 +63,11 @@ const [deckPath, ...extra] = parsed.positionals;
 if (deckPath === undefined) misuse("No deck module was given.");
 if (extra.length > 0) misuse(`Expected one deck module, got ${String(parsed.positionals.length)}.`);
 
+/** Explain the selected empty store in the simulator's own terms. */
+const disabledSecrets = { ...noSecrets, howToStore: () => "The simulator was started with --no-secrets, so no secret is stored for this run." };
 const server = await startDevServer({
   deckModule: resolve(deckPath),
-  secretStore: parsed.values["no-secrets"] === true ? noSecrets : userSecrets,
+  secretStore: parsed.values["no-secrets"] === true ? disabledSecrets : userSecrets,
   open: true,
 });
 server.printUrls();

@@ -582,6 +582,8 @@ const SETTLE_ROUNDS = 1000;
  * which fetches the one and connects the other.
  */
 class RecordingWorld implements World {
+  /** This world never gives a real secret to a deck. */
+  readonly secrets = noSecrets;
   readonly runs: RecordedRun[] = [];
 
   /** The names of the secrets the test says are not stored. */
@@ -846,7 +848,6 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
   const running = mountDeck(deck, {
     at: localTime(options.at),
     world,
-    secrets: noSecrets,
     log: (line) => {
       if (!line.includes(standInFailed)) logged.push(line);
     },

@@ -6,11 +6,14 @@
 import type { MissingSecret } from "./types.js";
 
 /**
- * Where the live world reads the secrets a source or action group declares.
+ * Where a world reads the secrets a source or action group declares.
  *
  * `liveWorld` reads it before each fetch, connection or run that declares
  * secrets, so a secret stored while the deck runs is used from the next
  * one. Deck code never reads a store; it is handed the values it declared.
+ * A mounted deck also reads declared names to protect its log, even when no
+ * fetch, connection or action has used a name yet. It skips these reads for
+ * {@link noSecrets}.
  * The user's own store (`userSecrets` from `@liquideck/secrets`) lives
  * outside every project, so a secret is never under version control and
  * never packed into the plugin. A test hands in values of its own.
@@ -43,13 +46,21 @@ export interface SecretStore {
 }
 
 /**
- * The store for a host with no secrets. Every name reads as missing.
+ * A store that holds nothing, for a host or run that must not use the user's
+ * store. It reads no file or environment. Every name reads as missing, so a
+ * source, feed or action group declaring a secret fails as it does when the
+ * secret is not stored.
+ *
+ * @example
+ * ```ts
+ * const world = liveWorld({ secrets: noSecrets });
+ * ```
  *
  * @public
  */
 export const noSecrets: SecretStore = {
   read: () => Promise.resolve(undefined),
-  howToStore: () => "This host has no secret store, as when the simulator is started with --no-secrets.",
+  howToStore: () => "This host was started with no secret store, so no secret is stored.",
 };
 
 /**

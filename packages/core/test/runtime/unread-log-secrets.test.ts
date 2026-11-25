@@ -11,7 +11,7 @@ describe("declared secrets in runtime logs", () => {
     defineActions({ secrets: ["readableToken", "unavailableToken"] }, { use: action(() => undefined) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
     const lines: string[] = [];
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }), secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }),  log: line => lines.push(line) });
     await flush();
     expect(lines).toEqual([]);
     failed.reject(new Error("unavailable"));
@@ -30,7 +30,7 @@ describe("declared secrets in runtime logs", () => {
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); emit({ n: "second-violation" as unknown as number }); return new Promise<void>(() => undefined); } });
     const secrets = { read: (name: string) => name === "waitingToken" ? read.promise : Promise.resolve(undefined), howToStore: () => "Store it." };
     const world = liveWorld({ secrets });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world, secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world,  log: line => lines.push(line) });
     await flush();
     expect(lines).toEqual([]);
     read.resolve(token);
@@ -48,7 +48,7 @@ describe("declared secrets in runtime logs", () => {
     const kept = defineKeptSource({ name: "kept", shape: { n: "integer" }, initial: { n: 0 } });
     const secrets = storeWith({ keptToken: token });
     const world = liveWorld({ secrets, kept: { read: () => Promise.resolve(JSON.stringify({ n: token })), write: () => Promise.resolve() } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(kept), show: () => null })), { at: MONDAY, world, secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(kept), show: () => null })), { at: MONDAY, world,  log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("[secret keptToken]");
     expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
@@ -60,7 +60,7 @@ describe("declared secrets in runtime logs", () => {
     const { use } = defineActions({ secrets: ["unreadToken"] }, { use: action(() => undefined) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
     const secrets = storeWith({ unreadToken: token });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: reach === "direct" ? use() : () => use() })), { at: MONDAY, world: liveWorld({ secrets }), secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: reach === "direct" ? use() : () => use() })), { at: MONDAY, world: liveWorld({ secrets }),  log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("dropped");
     expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
@@ -78,7 +78,7 @@ describe("declared secrets in runtime logs", () => {
     const poll = defineSource({ name: "clock", cadenceMs: 1000, shape: {}, fetch: () => Promise.resolve({}) });
     const lines: string[] = [];
     const secrets = storeWith(values);
-    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), { at: MONDAY, world: liveWorld({ secrets }), secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), { at: MONDAY, world: liveWorld({ secrets }),  log: line => lines.push(line) });
     await flush();
     values["refreshToken"] = token;
     deck.advanceTo(later(1000));
@@ -99,7 +99,7 @@ describe("declared secrets in runtime logs", () => {
     let emit: ((event: { n: number }) => void) | undefined;
     defineActions({ secrets: ["earlyToken"] }, { use: action(() => undefined) });
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }), secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }),  log: line => lines.push(line) });
     await flush();
     values["earlyToken"] = "fixture-early-new";
     emit?.({ n: values["earlyToken"] as unknown as number });
@@ -115,7 +115,7 @@ describe("declared secrets in runtime logs", () => {
     let emit: ((event: { n: number }) => void) | undefined;
     const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
     const secrets = storeWith({ lateToken: token });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }), secrets, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets }),  log: line => lines.push(line) });
     await flush();
     defineActions({ secrets: ["lateToken"] }, { use: action(() => undefined) });
     emit?.({ n: token as unknown as number });

@@ -2,7 +2,6 @@
  * The reaction contract at its input and world-completion boundaries.
  * Initial reports seed history; later entries act without needing a frame.
  */
-import { noSecrets } from "../../src/index.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineFeed, defineKeptSource, dial, mountDeck, page, reaction, state, stripLayer, type Connection } from "../../src/index.js";
 import { MONDAY, flush, label, later, recordingWorld } from "./helpers.js";
@@ -20,7 +19,7 @@ it("closes a feed when its synchronous starting data makes a mount-time read thr
       return undefined;
     }, enter: [] })],
   });
-  expect(() => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: { ...world.world, connect: (_source, connection) => { connections.push(connection); return new Promise(() => undefined); } } })).toThrow("cannot read connected data");
+  expect(() => mountDeck(deck, {  at: MONDAY, world: { ...world.world, connect: (_source, connection) => { connections.push(connection); return new Promise(() => undefined); } } })).toThrow("cannot read connected data");
   expect(connections).toHaveLength(1);
   expect(connections[0]?.signal.aborted).toBe(true);
 });
@@ -33,7 +32,7 @@ it.each(["turn", "press", "touch", "page"] as const)("enters from %s input witho
     dials: { 1: dial({ show: () => null, turn: () => mode.on(), press: mode.on() }) },
     strip: stripLayer({ show: () => label("touch"), tap: mode.on() }),
     reactions: [reaction({ read: view => (view.state(mode) || view.page === "work") ? "on" : undefined, enter: mark(kind) })],
-  }), { secrets: noSecrets, at: MONDAY, world: world.world });
+  }), {  at: MONDAY, world: world.world });
   if (kind === "turn") deck.dialTurn(1, 1);
   else if (kind === "press") { deck.dialDown(1); deck.dialUp(1); }
   else if (kind === "touch") deck.touch(1);
@@ -48,7 +47,7 @@ it("enters from a dial slice touch when there is no strip layer", () => {
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     dials: { 1: dial({ show: () => null, tap: mode.on() }) },
     reactions: [reaction({ read: view => view.state(mode) ? "on" : undefined, enter: mark("slice") })],
-  }), { secrets: noSecrets, at: MONDAY, world: world.world });
+  }), {  at: MONDAY, world: world.world });
   deck.touch(1);
   expect(world.runs.map(({ request }) => request.payload)).toEqual(["slice"]);
 });
@@ -60,7 +59,7 @@ it("enters from feed events immediately, including after an initial connection f
   const deck = mountDeck(defineDeck({
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     reactions: [reaction({ read: view => view.data(feed).value?.at(-1)?.n, enter: n => mark(String(n)) })],
-  }), { secrets: noSecrets, at: MONDAY, world: { ...world.world, connect: (_source, connection) => {
+  }), {  at: MONDAY, world: { ...world.world, connect: (_source, connection) => {
     connections.push(connection);
     return connections.length === 1 ? Promise.reject(new Error("offline")) : new Promise(() => undefined);
   } }, log: () => undefined });
@@ -81,7 +80,7 @@ it("reads a kept load's completion as a starting point without waiting for a fra
   mountDeck(defineDeck({
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     reactions: [reaction({ read: view => { const n = view.data(source).value?.n; readings.push(n); return n; }, enter: mark("never") })],
-  }), { secrets: noSecrets, at: MONDAY, world: { ...world.world, load: () => loaded.promise } });
+  }), {  at: MONDAY, world: { ...world.world, load: () => loaded.promise } });
   expect(readings).toEqual([undefined]);
   loaded.resolve({ n: 3 }); await flush();
   expect(readings).toEqual([undefined, 3]);
@@ -95,7 +94,7 @@ it("enters from failed and recovered kept saves without a frame or input after c
   const deck = mountDeck(defineDeck({
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     reactions: [reaction({ read: view => view.data(source).stale ? "offline" : "saved", enter: item => mark(item) })],
-  }), { secrets: noSecrets, at: MONDAY, world: world.world, log: () => undefined });
+  }), {  at: MONDAY, world: world.world, log: () => undefined });
   await flush();
   world.failing.save = "disk unavailable";
   deck.perform(write());
@@ -113,7 +112,7 @@ it("treats NaN as a new item on each tracked read, according to strict equality"
   const deck = mountDeck(defineDeck({
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     reactions: [reaction({ read: view => { view.now.getTime(); return NaN; }, enter: mark("NaN") })],
-  }), { secrets: noSecrets, at: MONDAY, world: world.world });
+  }), {  at: MONDAY, world: world.world });
   deck.advanceTo(later(125)); deck.advanceTo(later(250));
   expect(world.runs.map(({ request }) => request.payload)).toEqual(["NaN", "NaN"]);
 });
@@ -125,7 +124,7 @@ it("retires reactions while admitted work keeps its results and whenWorked follo
   const deck = mountDeck(defineDeck({
     device: STREAM_DECK_PLUS_XL, pages: [page("home", [])],
     reactions: [reaction({ read: view => view.state(mode), enter: mark("reaction") })],
-  }), { secrets: noSecrets, at: MONDAY, world: world.world, log: line => { logged.push(line); } });
+  }), {  at: MONDAY, world: world.world, log: line => { logged.push(line); } });
   deck.perform(mark("asked").whenWorked(mark("follow-on")));
   deck.retire();
   expect(world.runs[0]?.request.context.signal.aborted).toBe(false);
@@ -143,7 +142,7 @@ it("starts an already-admitted press after its kept data loads even when retired
   const source = defineKeptSource({ name: "waiting", shape: { n: "integer" }, initial: { n: 0 } });
   const { asked } = defineActions({ asked: action(() => undefined, { expect: () => source.patch(({ n }) => ({ n: n + 1 })) }) });
   const world = recordingWorld();
-  const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { secrets: noSecrets, at: MONDAY, world: { ...world.world, load: () => loaded.promise } });
+  const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), {  at: MONDAY, world: { ...world.world, load: () => loaded.promise } });
   deck.perform([asked(), asked()]);
   deck.retire();
   expect(world.runs).toEqual([]);

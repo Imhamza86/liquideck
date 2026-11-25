@@ -85,9 +85,9 @@ it("protects a never-read secret in the worker's deck log", async () => {
       await storeSecret(join(root, "home"), "workerToken", token);
       await writeFile(join(root, "src/deck.ts"), `
 import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, key, page } from "@liquideck/core";
-defineActions({ secrets: ["workerToken"] }, { use: action(() => undefined) });
+const { use } = defineActions({ secrets: ["workerToken"] }, { use: action(() => undefined) });
 const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: ${JSON.stringify(token)} }); return new Promise(() => undefined); } });
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null, tap: use() }))])] });
 `);
     },
   });

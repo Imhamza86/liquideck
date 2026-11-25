@@ -23,7 +23,7 @@ describe("a fetch that parses dates before counting", () => {
       read: (view: View) => view.data(dueToday),
       show: ({ value, stale }) => label(`${String(value?.count ?? "…")}${stale ? " (stale)" : ""}`),
     });
-    const running = mountDeck(oneKey(control), { secrets: noSecrets, at: MONDAY, world: liveWorld(), log: () => undefined });
+    const running = mountDeck(oneKey(control), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), log: () => undefined });
     try {
       await flush();
       expect(running.key(0, 0).texts).toEqual(["1"]);

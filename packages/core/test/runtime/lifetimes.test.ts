@@ -13,13 +13,12 @@
  *
  * @see docs/research/paradigm-simplification.md, section 2, decision 2
  */
-import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { at, container, defineSource, exact, key, mountDeck, state, type Do, type Message, type StateRef } from "../../src/index.js";
 import { MONDAY, flush, label, later, onePage, oneKey, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, {  at: MONDAY, world: recordingWorld().world });
 
 /** A key that shows a state's value and sends `message` on a tap. */
 const showing = <S>(ref: StateRef<S>, tap: Do) =>
@@ -111,7 +110,7 @@ describe("a source's reports", () => {
     const recording = recordingWorld();
     const running = mountDeck(
       oneKey(key({ read: (view) => ({ value: view.state(note), count: view.data(polled).value?.count }), show: ({ value }) => label(value), tap: note.set("noted") })),
-      { secrets: noSecrets, at: MONDAY, world: recording.world },
+      {  at: MONDAY, world: recording.world },
     );
     recording.answer(polled, { count: 1 });
     await flush();

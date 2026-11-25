@@ -36,7 +36,7 @@ function mountReading(source: Source<unknown>, store: SecretStore): { readonly r
         },
       }),
     ),
-    { secrets: mountStore1, at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: () => undefined },
+    {  at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: () => undefined },
   );
   return {
     running,

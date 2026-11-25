@@ -1,5 +1,4 @@
 /** Replacement decisions use settled reads and preserve the complete recovery turn. */
-import { noSecrets } from "../../src/index.js";
 import { olderEvidence } from "./reaction-history-fixtures.js";
 import { snapshotOf } from "../../src/reaction-history.js";
 import { expect, it } from "vitest";
@@ -23,12 +22,12 @@ it.each([
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "conditional", read, enter: mark })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+  const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world });
   if (kind === "polled") { oldWorld.answer(focus, { running: true }); }
   await flush();
   const focusLoad = Promise.withResolvers<unknown>(); const dndLoad = Promise.withResolvers<unknown>();
   const nextWorld = recordingWorld(); const logs: string[] = []; const loads: string[] = [];
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(2_000), committed: false, world: { ...nextWorld.world, load: source => {
+  const candidate = mountDeck(definition, {  at: later(2_000), committed: false, world: { ...nextWorld.world, load: source => {
     loads.push(source.name);
     return source.name === focus.name ? focusLoad.promise : dndLoad.promise;
   } }, log: line => { logs.push(line); } });
@@ -72,7 +71,7 @@ it.each([true, false])("keeps synchronous replay inside the load recovery turn (
   const status = key({ read: view => view.data(dnd), show: () => null });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, status)])], reactions: [reaction({ name: "replay", read, enter: mark })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world, log: () => undefined });
+  const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world, log: () => undefined });
   await flush();
   old.perform(quiet()); old.perform(quiet()); old.perform(quiet()); await flush();
   old.advanceTo(later(1_000)); oldWorld.failing.save = "disk full"; old.perform(end()); await flush();
@@ -84,7 +83,7 @@ it.each([true, false])("keeps synchronous replay inside the load recovery turn (
   const load = Promise.withResolvers<unknown>(); const nextWorld = recordingWorld();
   const logs: string[] = []; const during: string[][] = [];
   let replayed = false;
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(2_000), committed: false, world: { ...nextWorld.world,
+  const candidate = mountDeck(definition, {  at: later(2_000), committed: false, world: { ...nextWorld.world,
     load: source => source.name === focus.name ? load.promise : Promise.resolve({ n: 3 }),
   }, log: line => { logs.push(line); }, changed: () => {
     if (replayed || candidate.read(focus).value?.running !== true) return;
@@ -107,10 +106,10 @@ it("does not retry a failed kept read on clock beats even when that reaction rea
   const source = defineKeptSource({ name: "clockRetry", shape: { n: "integer" }, initial: { n: 0 } });
   const read = (view: View) => view.now.getTime() < 0 ? undefined : view.data(source).value?.n;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "clock retry", read, enter: [] })] });
-  const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world }); await flush();
+  const old = mountDeck(definition, {  at: MONDAY, world: recordingWorld().world }); await flush();
   let attempts = 0;
   const nextWorld = recordingWorld();
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...nextWorld.world, load: () => {
+  const candidate = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...nextWorld.world, load: () => {
     attempts += 1; return Promise.reject(new Error("read failed"));
   } }, log: () => undefined });
   candidate.commit(old.retire()); await flush();
@@ -128,10 +127,10 @@ it("retries shared failed reads on ordinary input and consulted successful repor
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, visible)])], reactions: [
     reaction({ name: "event first", read, enter: [] }), reaction({ name: "event second", read, enter: [] }),
   ] });
-  const oldWorld = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+  const oldWorld = recordingWorld(); const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world });
   oldWorld.answer(reports, { n: 0 }); await flush();
   const nextWorld = recordingWorld(); const attempt = Promise.withResolvers<unknown>(); let attempts = 0;
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...nextWorld.world, load: () => {
+  const candidate = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...nextWorld.world, load: () => {
     attempts += 1;
     return attempts === 1 ? Promise.reject(new Error("read failed")) : attempt.promise;
   } }, log: () => undefined });
@@ -152,9 +151,9 @@ it("names an omitted carried source separately from missing revision evidence", 
   const source = defineKeptSource({ name: "droppedReason", shape: { n: "integer" }, initial: { n: 0 } });
   const read = (view: View) => view.now.getTime() >= later(1_000).getTime() ? "manual" : view.data(source).value?.n;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "dropped", read, enter: [] })] });
-  const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world }); await flush();
+  const old = mountDeck(definition, {  at: MONDAY, world: recordingWorld().world }); await flush();
   const logs: string[] = [];
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
   candidate.commit(old.retire());
   expect(logs).toEqual(["the reaction dropped: starting fresh on push: a carried kept source is no longer read"]);
   old.stop(); candidate.stop();
@@ -167,10 +166,10 @@ it.each(["released", "unconfirmed-writer"] as const)("holds history without retr
   const read = (view: View) => view.now.getTime() < 0 ? undefined : view.data(source).value?.n;
   const visible = key({ read: view => view.data(reports), show: () => null });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, visible)])], reactions: [reaction({ name: "closed retry", read, enter: [] })] });
-  const oldWorld = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+  const oldWorld = recordingWorld(); const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world });
   oldWorld.answer(reports, { n: 0 }); await flush();
   const nextWorld = recordingWorld(); let attempts = 0; const logs: string[] = [];
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...nextWorld.world,
+  const candidate = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...nextWorld.world,
     canRetryLoad: () => false,
     load: () => { attempts += 1; return Promise.reject(new Error(`storage ${authority}`)); },
   }, log: line => { logs.push(line); } });
@@ -191,7 +190,7 @@ it("rejects an explicit kept read after retry authority is withdrawn instead of 
   const source = defineKeptSource({ name: "closedExplicitRead", shape: { n: "integer" }, initial: { n: 0 } });
   const { inspect } = defineActions({ inspect: action(() => undefined) });
   const world = recordingWorld(); let attempts = 0;
-  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), { secrets: noSecrets, at: MONDAY, world: { ...world.world,
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] }), {  at: MONDAY, world: { ...world.world,
     canRetryLoad: () => false,
     load: () => { attempts += 1; return Promise.reject(new Error("storage released")); },
   }, log: () => undefined });
@@ -216,10 +215,10 @@ it("retains a point through a failed selector and uses it when that selector rec
     return quiet === undefined ? undefined : selected ? "manual" : String(quiet.on);
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed selector", read, enter: mark })] });
-  const oldWorld = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+  const oldWorld = recordingWorld(); const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world });
   oldWorld.answer(focus, { running: true }); await flush();
   const nextWorld = recordingWorld(); const logs: string[] = []; let polls = 0;
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: (source, reads) => ++polls === 1 ? Promise.reject(new Error("selector unavailable")) : nextWorld.world.fetch(source, reads) }, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...nextWorld.world, fetch: (source, reads) => ++polls === 1 ? Promise.reject(new Error("selector unavailable")) : nextWorld.world.fetch(source, reads) }, log: line => { logs.push(line); } });
   const history = old.retire(); candidate.commit(history); await flush();
   candidate.perform(manual.select());
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual(["the reaction failed selector: waiting on push: failedSelector has not caught up"]);
@@ -245,10 +244,10 @@ it("does not grant a kept retry when a different source's report fails", async (
     return value === undefined || other === undefined ? undefined : value.n;
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed reports", read, enter: [] })] });
-  const oldWorld = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: oldWorld.world });
+  const oldWorld = recordingWorld(); const old = mountDeck(definition, {  at: MONDAY, world: oldWorld.world });
   oldWorld.answer(reports, { n: 0 }); await flush();
   const nextWorld = recordingWorld(); const failure = Promise.withResolvers<unknown>(); let attempts = 0;
-  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...nextWorld.world,
+  const candidate = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...nextWorld.world,
     load: () => { attempts += 1; return Promise.reject(new Error("kept unavailable")); },
     fetch: () => failure.promise,
   }, log: () => undefined });

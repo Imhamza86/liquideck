@@ -22,7 +22,7 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-import { MissingSecretError, noSecrets, type SecretStore } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
 import { recordSecret } from "./secret-recorder.js";
@@ -76,6 +76,18 @@ export interface Connection {
  * @public
  */
 export interface World {
+  /**
+   * The store this world reads for its declared secrets. The mount also reads
+   * every name declared in the process to protect its log, including names
+   * declared by other decks. It skips these reads for `noSecrets`. A wrapper
+   * that rebuilds a world must pass the inner world's store. The mount reads
+   * at startup, when it learns
+   * a declaration, on refresh, and before logging. A missing or rejected read
+   * contributes no value; lines still go out after reads settle or the
+   * one-second deadline. Values successfully read are removed in raw and
+   * JSON-escaped form, and retained for the mount's late output.
+   */
+  readonly secrets: SecretStore;
   /**
    * Whether a failed kept-source load may be attempted again. The world's
    * storage owner can refuse retries while another writer is active or after
@@ -174,7 +186,7 @@ export interface World {
  *   read: (name) => Promise.resolve(texts.get(name)),
  *   write: (name, text) => { texts.set(name, text); return Promise.resolve(); },
  * };
- * const world = liveWorld({ kept });
+ * const world = liveWorld({ secrets: noSecrets, kept });
  * ```
  *
  * @public
@@ -222,8 +234,8 @@ export interface KeptStore {
  * @public
  */
 export interface LiveWorldOptions {
-  /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
-  readonly secrets?: SecretStore;
+  /** Where declared secrets are read. A host with no secrets passes `noSecrets`. */
+  readonly secrets: SecretStore;
   /**
    * Where kept sources are kept, by name. Left out, in memory for the
    * world's life, which is what a preview wants: each new world starts
@@ -283,8 +295,8 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  *
  * @public
  */
-export function liveWorld(options: LiveWorldOptions = {}): World {
-  const store = options.secrets ?? noSecrets;
+export function liveWorld(options: LiveWorldOptions): World {
+  const store = options.secrets;
   const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
@@ -292,6 +304,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const unfit = new Map<string, string>();
 
   const world: World = {
+    secrets: store,
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
       const secrets = await secretsFor(store, request.secrets, request.action, request.context);
