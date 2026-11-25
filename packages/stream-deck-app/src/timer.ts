@@ -5,6 +5,9 @@
  * Deck moments remain on the separate wall clock.
  */
 
+/** Largest delay supported by native hosts and by the timer contract. @internal */
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 /**
  * One host's elapsed clock and scheduled work: frame wake-ups and image
  * capacity for the surface, plus install, page and input answers and FIFO

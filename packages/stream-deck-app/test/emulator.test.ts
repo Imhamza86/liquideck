@@ -38,6 +38,24 @@ const onePage = (): Deck => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [pa
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64");
 const GOOD_IMAGE = `data:image/svg+xml;base64,${SVG}`;
 
+it("releases a long tap at its elapsed deadline with bounded timer waits", () => {
+  const { app, time, events } = installed(onePage());
+  const waits: number[] = [];
+  const schedule = time.timer.schedule;
+  vi.spyOn(time.timer, "schedule").mockImplementation((fire, ms) => {
+    waits.push(ms);
+    return schedule(fire, ms);
+  });
+  const limit = 2_147_483_647;
+  app.tap({ row: 0, column: 0 }, limit + 100);
+  expect(events).toEqual(["down key 0,0"]);
+  time.advance(limit + 99);
+  expect(events).toEqual(["down key 0,0"]);
+  time.advance(1);
+  expect(events).toEqual(["down key 0,0", "up key 0,0"]);
+  expect(waits.every((ms) => ms >= 0 && ms <= limit)).toBe(true);
+});
+
 /** How a test sets the emulation up, past the deck and the clock. */
 type Setup = Omit<EmulatedAppSettings, "profile" | "now" | "timer">;
 
