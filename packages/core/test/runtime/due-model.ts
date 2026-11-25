@@ -2,7 +2,8 @@
  * A reference model of when a source's due pieces begin, run late or are
  * skipped, written from the rule in the due-work note and kept apart from the
  * runtime, so that a differential test can compare the two over random
- * schedules.
+ * schedules. This model re-derives the runtime's mechanism; the rule check
+ * in `due-rule.test.ts` checks the rule itself.
  *
  * The model has two layers.
  *
@@ -31,8 +32,8 @@
  *   A skipped moment stays in the data, so the source keeps describing it
  *   and nothing after it runs in the mount.
  *
- * The model has no opinion on a press of an exclusive group that would
- * supersede a run still open in that group, or on work still open when the
+ * The model has no opinion on a ring that would supersede an open chime,
+ * or on work still open when the
  * harness stops the deck; it reports such schedules as outside it.
  *
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece")
@@ -204,9 +205,9 @@ export function decide(schedule: Schedule, activities: readonly Activity[]): Mod
     const hold = holds.find(each => each.from < at && at <= each.until);
     const reached = at <= own;
     let catchingUp = false;
-    if (at <= ended.begins) { attempted.add(at); skipped.push({ at, why: "it was already due when the work before it began" }); return; }
+    if (at <= ended.begins) { attempted.add(at); skipped.push({ at, why: "it was already due when the work before it began" }); if (schedule.consumeSkipped === true) { present.delete(item); described = false; } return; }
     if (reached || hold !== undefined) {
-      if (hold?.used === true || (reached && ended.catchingUp)) { attempted.add(at); skipped.push({ at, why: "it elapsed while the work before it was catching up" }); return; }
+      if (hold?.used === true || (reached && ended.catchingUp)) { attempted.add(at); skipped.push({ at, why: "it elapsed while the work before it was catching up" }); if (schedule.consumeSkipped === true) { present.delete(item); described = false; } return; }
       catchingUp = reached;
       if (hold !== undefined) hold.used = true;
     }
@@ -241,8 +242,10 @@ export function decide(schedule: Schedule, activities: readonly Activity[]): Mod
     settleLooks();
     for (const activity of activities.filter(each => each.at === clock)) {
       if (activity.kind === "ring") {
-        if (group.chime || group.presses > 0) outside = true;
+        if (group.chime) outside = true;
         group.presses += 1;
+        // Supersession aborts the earlier ring, but its execution still
+        // occupies the group until the world reports it settled.
         start(activity.takes, () => { group.presses -= 1; });
         continue;
       }

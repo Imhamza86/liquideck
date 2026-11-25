@@ -36,6 +36,10 @@ export interface Schedule {
   readonly continuation?: { readonly item: Item; readonly kind: "press" | "chime"; readonly takes: number };
   /** An item whose own save takes this long. */
   readonly slowSave?: { readonly item: Item; readonly takes: number };
+  /** Replug the mounted deck at this offset while retaining its memory. */
+  readonly replugAt?: number;
+  /** Model an external consumer removing each skipped reminder. */
+  readonly consumeSkipped?: boolean;
 }
 
 /** Unrelated activity on the reminders source, opened at `at` for `takes` milliseconds. */
@@ -80,6 +84,7 @@ export async function run(schedule: Schedule, activities: readonly Activity[]): 
   });
   const { chime, ring } = defineActions({ exclusive: true }, { chime: action(() => undefined), ring: action(() => undefined) });
   const { touch, edit } = defineActions({ touch: action(() => undefined, { expect: () => source.patch(data => ({ ...data, note: data.note + 1 })) }), edit: action(() => undefined) });
+  const { clearSkipped } = defineActions({ clearSkipped: action<Item>(() => undefined) });
   const recording = recordingWorld();
   let clock = 0;
   const releases: { readonly at: number; readonly release: () => void; readonly activity: Activity | undefined }[] = [];
@@ -105,6 +110,7 @@ export async function run(schedule: Schedule, activities: readonly Activity[]): 
     return activity?.kind === "save" ? 100 : activity?.takes ?? 0;
   };
   const work = new Map<Item, { readonly began: number; ended: number }>();
+  const consumedSkips = new Set<string>();
   let current: Item | undefined;
   // A body starts the moment its run is dispatched, and makes its write then.
   const observe = async (): Promise<void> => {
@@ -127,13 +133,20 @@ export async function run(schedule: Schedule, activities: readonly Activity[]): 
           if (schedule.slowSave?.item === item) holdNext = { takes: schedule.slowSave.takes, activity: undefined };
           void each.request.context.write(source, data => without(data, item));
         }
+        if (name === "clearSkipped") { void each.request.context.write(source, data => without(data, item)); settled.add(each); each.work(); }
         await deliver();
+      }
+      if (schedule.consumeSkipped === true) for (const line of logs) {
+        if (!line.includes("was not performed") || consumedSkips.has(line)) continue;
+        const item = momentsOf(schedule).find(([, moment]) => line.includes(later(moment).toISOString()))?.[0];
+        if (item !== undefined) { consumedSkips.add(line); running.perform(clearSkipped(item)); found = true; }
       }
     }
   };
   await deliver(); await observe();
   for (clock = 0; clock <= END; clock += STEP) {
     running.advanceTo(later(clock)); await deliver(); await observe();
+    if (schedule.replugAt === clock) { running.replugged(); await deliver(); await observe(); }
     for (const activity of activities.filter(each => each.at === clock)) {
       performed.push(activity);
       running.perform(activity.kind === "touch" ? touch() : activity.kind === "ring" ? ring() : edit()); await deliver(); await observe();

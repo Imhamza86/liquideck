@@ -11,7 +11,8 @@
  * - a longer hold runs no moment twice, and lets at most one moment beyond
  *   the held piece run late.
  *
- * A window's held piece is the first reminder whose start the hold moved.
+ * A window's held piece is the first reminder whose work the hold moved,
+ * including a continuation of a reminder that had already started.
  * Cases still open near the end of the clock are left out.
  *
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece")
@@ -45,7 +46,8 @@ function generate(seed: number): Case {
   const continuation = next() < 0.4 ? { item: withItem(), kind: next() < 0.5 ? "chime" as const : "press" as const, takes: STEP * pick(2, 30) } : undefined;
   const slowSave = consume === "body" && next() < 0.3 ? { item: withItem(), takes: STEP * pick(2, 30) } : undefined;
   const kinds = ["touch", "edit", "save"] as const;
-  const activities = Array.from({ length: pick(1, 3) }, (): Activity => ({ kind: kinds[pick(0, 2)] ?? "touch", at: STEP * pick(6, 60), takes: STEP * pick(2, 60) }))
+  // A deterministic quarter of seeds favours holds that span more moments.
+  const activities = Array.from({ length: pick(1, 3) }, (): Activity => ({ kind: kinds[pick(0, 2)] ?? "touch", at: STEP * pick(6, 60), takes: STEP * pick(seed % 4 === 0 ? 30 : 2, 60) }))
     .sort((one, other) => one.at - other.at);
   return { schedule: { items, consume, remind, ...(continuation === undefined ? {} : { continuation }), ...(slowSave === undefined ? {} : { slowSave }) }, activities };
 }
@@ -65,17 +67,12 @@ function windowsOf(activities: readonly Activity[], variant: Outcome): Window[] 
   return merged;
 }
 
-/** The first moment, by order, of an item still open in `base` when the window starts; `undefined` when none is. */
-function firstOpen(moments: readonly (readonly [Item, number])[], base: Outcome, start: number): number | undefined {
-  const index = moments.findIndex(([id]) => { const work = base.work.get(id); return work === undefined || work.ended > start; });
-  return index < 0 ? undefined : index;
-}
-
-/** The first item whose start the window moved: it began later than with no activity, after the window opened. */
+/** The first item whose work the window moved, including a held continuation. */
 function heldBy(moments: readonly (readonly [Item, number])[], base: Outcome, variant: Outcome, start: number): Item | undefined {
   return moments.find(([id]) => {
     const work = variant.work.get(id);
-    return work !== undefined && work.began > start && work.began !== base.work.get(id)?.began;
+    const reference = base.work.get(id);
+    return work !== undefined && work.ended > start && (work.began !== reference?.began || work.ended !== reference.ended);
   })?.[0];
 }
 
@@ -88,10 +85,24 @@ async function broken(seed: number, test: Case): Promise<{ readonly short: boole
   if (Math.max(...ends) > CUTOFF) return undefined;
   const moments = momentsOf(schedule);
   const windows = windowsOf(activities, variant);
+  // Compare each window with the activities before it, so delay caused by
+  // an earlier window is not attributed to this one.
+  const judged = await Promise.all(windows.map(async ([start, end]) => {
+    const before = await run(schedule, activities.filter(activity => activity.at < start));
+    const through = await run(schedule, activities.filter(activity => activity.at <= end));
+    const held = heldBy(moments, before, through, start);
+    const work = held === undefined ? undefined : before.work.get(held);
+    // A continuation can only be held once the preceding run settles, even
+    // when the external operation was already open before that instant.
+    const continuation = held !== undefined && schedule.continuation?.item === held ? schedule.continuation.takes : 0;
+    const from = held !== undefined && work !== undefined && through.work.get(held)?.began === work.began && continuation > 0
+      ? Math.max(start, work.ended - continuation) : start;
+    return { start: from, end, through, held };
+  }));
   const where = `seed ${String(seed)}: ${JSON.stringify(test)}`;
-  const short = windows.every(([start, end]) => {
-    const first = firstOpen(moments, base, start);
-    const afterNext = first === undefined ? undefined : moments[first + 2];
+  const short = judged.every(({ end, held }) => {
+    const index = moments.findIndex(([id]) => id === held);
+    const afterNext = index < 0 ? undefined : moments[index + 2];
     return afterNext === undefined || end < afterNext[1];
   });
   if (short) {
@@ -101,12 +112,39 @@ async function broken(seed: number, test: Case): Promise<{ readonly short: boole
   }
   const performed = variant.decisions.performed;
   if (new Set(performed).size !== performed.length) return { short, why: `${where}\n  a moment ran twice: ${JSON.stringify(performed)}` };
-  for (const [start, end] of windows) {
-    const held = heldBy(moments, base, variant, start);
-    const late = moments.filter(([id, moment]) => moment > start && moment <= end && id !== held && (variant.work.get(id)?.began ?? 0) > moment && variant.work.has(id));
-    if (late.length > 1) return { short, why: `${where}\n  window ${String(start)}-${String(end)} held ${String(held)} yet let ${JSON.stringify(late.map(([id]) => id))} run late\n  began ${JSON.stringify([...variant.work])}` };
+  for (const { start, end, held, through } of judged) {
+    const late = moments.filter(([id, moment]) => moment > start && moment <= end && id !== held && (through.work.get(id)?.began ?? 0) > moment && through.work.has(id));
+    if (late.length > 1) return { short, why: `${where}\n  window ${String(start)}-${String(end)} held ${String(held)} yet let ${JSON.stringify(late.map(([id]) => id))} run late\n  began ${JSON.stringify([...through.work])}` };
   }
   return { short, why: "" };
+}
+
+/** Reduce a counterexample while it still violates the rule. */
+async function shrink(seed: number, initial: Case): Promise<Case> {
+  let current = initial;
+  for (let changed = true; changed;) {
+    changed = false;
+    const { schedule, activities } = current;
+    const candidates: Case[] = activities.map((_, index) => ({ schedule, activities: activities.filter((__, other) => other !== index) })).filter(each => each.activities.length > 0);
+    const { continuation, slowSave, ...rest } = schedule;
+    if (continuation !== undefined) candidates.push({ schedule: { ...rest, ...(slowSave === undefined ? {} : { slowSave }) }, activities });
+    if (slowSave !== undefined) candidates.push({ schedule: { ...rest, ...(continuation === undefined ? {} : { continuation }) }, activities });
+    const ids = ITEMS.filter(id => schedule.items[id] !== undefined);
+    const last = ids.at(-1);
+    if (ids.length > 1 && last !== undefined && continuation?.item !== last && slowSave?.item !== last) {
+      candidates.push({ schedule: { ...schedule, items: Object.fromEntries(Object.entries(schedule.items).filter(([id]) => id !== last)), remind: Object.fromEntries(Object.entries(schedule.remind).filter(([id]) => id !== last)) }, activities });
+    }
+    for (const id of ids) {
+      const takes = schedule.remind[id];
+      if (takes !== undefined && takes > 2 * STEP) candidates.push({ schedule: { ...schedule, remind: { ...schedule.remind, [id]: takes - STEP } }, activities });
+    }
+    for (const [index, activity] of activities.entries()) if (activity.takes > 2 * STEP) candidates.push({ schedule, activities: activities.map((each, other) => other === index ? { ...each, takes: each.takes - STEP } : each) });
+    for (const candidate of candidates) {
+      const result = await broken(seed, candidate);
+      if (result !== undefined && result.why !== "") { current = candidate; changed = true; break; }
+    }
+  }
+  return current;
 }
 
 /** Each repetition runs every case twice on a mounted deck, so it gets more than the default test time on a loaded machine. */
@@ -119,10 +157,11 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("the hold rul
     let longCases = 0;
     for (let index = 0; index < COUNT; index += 1) {
       const seed = BASE + (repetition - 1) * COUNT + index;
-      const result = await broken(seed, generate(seed));
+      const test = generate(seed);
+      const result = await broken(seed, test);
       if (result === undefined) continue;
       if (result.short) shortCases += 1; else longCases += 1;
-      if (result.why !== "") failures.push(result.why);
+      if (result.why !== "") failures.push((await broken(seed, await shrink(seed, test)))?.why ?? result.why);
     }
     expect(failures).toEqual([]);
     // Both sides of the rule are exercised in every repetition.
