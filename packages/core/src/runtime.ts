@@ -90,7 +90,8 @@ import { inPhase, stateDefinition, type ContentScope, type StateDefinition } fro
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
-import { protectWriteText } from "./write-protection.js";
+import { logSink } from "./log-sink.js";
+import { withSecretRecorder, type SecretRecorder } from "./secret-recorder.js";
 
 /**
  * How a deck is mounted.
@@ -1494,6 +1495,10 @@ class Running {
   private readonly spec: DeckSpec;
   private readonly world: World;
   private readonly log: (line: string) => void;
+  /** Reports callback failures through the same protected output boundary. */
+  private readonly reportLogFailure: (error: unknown) => void;
+  /** The sink's recorder follows each request that can read secrets. */
+  private readonly recordSecret: SecretRecorder;
   private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
@@ -1600,15 +1605,6 @@ class Running {
     this.reactions = listed.map((value) => ({ ...reactionDefinition(value), item: undefined, tracked: undefined, failure: undefined, observed: undefined, completed: undefined, freshReason: undefined, last: undefined, inherited: undefined, frontier: undefined, waiting: new Set(), reported: new Set() }));
     this.clock = options.at.getTime();
     this.world = options.world;
-    const logger = options.log ?? ((line: string) => { console.error(line); });
-    this.log = (line) => {
-      try { logger(line); }
-      catch (error) {
-        if (line.includes(": what was due at ") || line.includes(": what is due could not be worked out: ")) {
-          try { console.error(`${line.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`); } catch { /* The default error sink is best effort. */ }
-        } else this.reportSettlementError(error);
-      }
-    };
     this.changed = options.changed ?? (() => undefined);
     this.pageNames = this.checkPages();
     const startPage = spec.start === undefined ? spec.pages[0]?.name : spec.start(new Date(this.beat()));
@@ -1617,6 +1613,10 @@ class Running {
     this.page = startPage;
     this.checkDueSources();
     this.checkPresses();
+    const sink = logSink(options);
+    this.log = line => { sink.write(line); };
+    this.reportLogFailure = error => { sink.report(error); };
+    this.recordSecret = sink.record;
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
@@ -1913,7 +1913,7 @@ class Running {
 
   /** Report a failed callback without allowing the error sink to interrupt progress. */
   private reportSettlementError(error: unknown): void {
-    try { console.error("Deck callback failed:", error); } catch { /* The error sink is best effort. */ }
+    this.reportLogFailure(error);
   }
 
   /** Run independent settlement work even when a callback fails. */
@@ -2722,7 +2722,7 @@ class Running {
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
     const failed = (why: string, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
-    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
+    this.world.fetch(state.source, withSecretRecorder({ read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }, this.recordSecret)).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
@@ -2797,7 +2797,7 @@ class Running {
       this.settleStep(() => { this.notify(); });
     };
     this.world
-      .connect(state.source as Feed<unknown>, {
+      .connect(state.source as Feed<unknown>, withSecretRecorder({
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
@@ -2806,7 +2806,7 @@ class Running {
           }
         },
         signal: controller.signal,
-      })
+      }, this.recordSecret))
       .then(
         () => { again(false); },
         (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
@@ -3718,12 +3718,12 @@ class Running {
     const { promise: written, resolve, reject } = Promise.withResolvers<void>();
     const settled = new Error(`${source.name}: the run of ${run.action} has ended, so its write was dropped`);
     const drop = (why: Error) => {
-      this.log(protectWriteText(change, `${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`));
+      this.log(`${source.name}: a write from the run of ${run.action} was dropped: ${why === settled ? `the run of ${run.action} has ended` : why.message}`);
       written.catch(() => undefined);
       reject(why);
     };
     const fail = (why: Error) => {
-      this.log(protectWriteText(change, `${source.name}: a write from the run of ${run.action} failed: ${why.message}`));
+      this.log(`${source.name}: a write from the run of ${run.action} failed: ${why.message}`);
       written.catch(() => undefined);
       reject(why);
     };
@@ -3880,7 +3880,7 @@ class Running {
       remove();
       // Final stop owns the last due outcome. Late body callbacks lose
       // authority without extending that already-published report.
-      if (!this.stopped) this.dueLog(piece, protectWriteText(change, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`), true);
+      if (!this.stopped) this.dueLog(piece, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`, true);
       reject(why instanceof Error ? why : new Error(why));
     };
     const aborted = () => { refuse(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted"); };
@@ -4123,13 +4123,13 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const context: Omit<RunContext<string>, "secrets"> = {
+    const context: Omit<RunContext<string>, "secrets"> = withSecretRecorder({
       now: this.now(),
       signal,
       after,
       read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
-    };
+    }, this.recordSecret);
     let execution: Promise<Effects | undefined>;
     try {
       execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,

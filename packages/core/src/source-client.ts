@@ -8,6 +8,8 @@
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
+import { recordSecret } from "./secret-recorder.js";
+import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, MissingSecret } from "./types.js";
 
@@ -319,7 +321,7 @@ const NO_DECK: DeckReads = {
  * @returns A live source.
  */
 export function createSource<Data>(definition: SourceDefinition<Data>, options: SourceOptions = {}): Source<Data> {
-  const log = options.log ?? logToConsole;
+  const log = options.log ?? logSourceToConsole;
   const store = options.secretStore ?? NO_SECRETS;
   const listeners = new Set<(event: SourceEvent<Data>) => void>();
 
@@ -372,6 +374,7 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
     let value: string | undefined;
     try {
       value = await store.read(name);
+      recordSecret(deck, name, value);
     } catch (error: unknown) {
       return {
         event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
@@ -431,7 +434,7 @@ interface Scrubber {
  * @internal
  */
 export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
-  const entries = Object.entries(secrets).sort(([, first], [, second]) => second.length - first.length);
+  const entries = Object.entries(secrets).filter(([, value]) => value !== "").flatMap(([name, value]) => [[name, value] as const, [name, JSON.stringify(value).slice(1, -1)] as const]).sort(([, first], [, second]) => second.length - first.length);
   if (entries.length === 0) {
     return { text: (text) => text, cause: (cause) => cause };
   }
@@ -498,13 +501,4 @@ export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber 
 /** A thrown value as a failure message: an Error's message, anything else as text. */
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** The default log: data at debug level, failures with their cause at error level. */
-function logToConsole(entry: SourceLogEntry): void {
-  if (entry.event.type === "failure") {
-    console.error(`[liquideck] source ${entry.source} failed: ${entry.event.message}`, ...("cause" in entry ? [entry.cause] : []));
-  } else {
-    console.debug(`[liquideck] source ${entry.source} delivered data`);
-  }
 }
