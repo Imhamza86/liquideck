@@ -1,87 +1,105 @@
-/**
- * Tests for the decision to build before testing: a package needs building
- * when its output is missing or older than an input, and not otherwise.
- */
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+/** Completion records track the full input inventory and promised outputs. */
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { needsBuild } from "./needs-build.ts";
-
+import { buildInventory, needsBuild, writeBuildRecord } from "./needs-build.ts";
 import { TemporaryDirectories } from "./temp-dirs.ts";
 
-/** Roots made by this test file and removed at teardown. */
 const temporary = new TemporaryDirectories();
 afterEach(async () => { await temporary.removeAll(); });
-
-/** A fixed instant; every file is given a time relative to it, never the real clock. */
-const T0 = new Date("2024-01-15T10:00:00.000Z").getTime() / 1000;
-
 let packages: string;
+let record: string;
 
-/** Write `file` under `dir` with modification time `T0 + offset` seconds. */
-function write(dir: string, file: string, offset: number): void {
+/** Write a fixture file, creating its parent. */
+function write(dir: string, file: string, content = "x"): void {
   const path = join(dir, file);
   mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(path, "x");
-  utimesSync(path, T0 + offset, T0 + offset);
+  writeFileSync(path, content);
 }
 
-/** A package whose inputs are at `T0` and whose output is at `T0 + outputOffset`; `undefined` leaves it unbuilt. */
-function pkg(name: string, outputOffset: number | undefined): string {
+/** An initially complete package with a CLI and declaration. */
+function pkg(name: string): string {
   const dir = join(packages, name);
-  write(dir, "package.json", 0);
-  write(dir, "tsconfig.build.json", 0);
-  write(dir, "api-extractor.json", 0);
-  write(dir, "src/index.ts", 0);
-  if (outputOffset !== undefined) write(dir, "dist/index.js", outputOffset);
+  write(dir, "package.json", JSON.stringify({ name, exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } }, bin: { a: "./dist/cli.js" } }));
+  write(dir, "tsconfig.build.json");
+  write(dir, "api-extractor.json");
+  write(dir, "src/index.ts");
+  write(dir, "dist/index.js");
+  write(dir, "dist/index.d.ts");
+  write(dir, "dist/cli.js");
   return dir;
 }
 
+/** Record a successful build of the current fixture. */
+function complete(shared: readonly string[] = []): void {
+  writeBuildRecord(packages, shared, record, buildInventory(packages, shared));
+}
+
 beforeEach(() => {
-  packages = temporary.makeSync(join(tmpdir(), "liquideck-needs-build-"));
+  const root = temporary.makeSync(join(tmpdir(), "liquideck-needs-build-"));
+  packages = join(root, "packages");
+  record = join(root, "complete.json");
+  mkdirSync(packages);
 });
 
 describe("needsBuild", () => {
-  it("builds when a package has no dist", () => {
-    pkg("a", 10);
-    pkg("b", undefined);
-    expect(needsBuild(packages)).toBe(true);
+  it("rebuilds when the checked API report changes", () => {
+    const dir = pkg("a");
+    write(dir, "etc/a.api.md", "before");
+    complete();
+    write(dir, "etc/a.api.md", "after");
+    expect(needsBuild(packages, [], record)).toBe(true);
   });
 
-  it("builds when output is older than a source file", () => {
-    const dir = pkg("a", 10);
-    write(dir, "src/deep/new.ts", 20);
-    expect(needsBuild(packages)).toBe(true);
+  it("rebuilds when a previously built source is deleted", () => {
+    const dir = pkg("a");
+    write(dir, "src/removed.ts");
+    complete();
+    rmSync(join(dir, "src/removed.ts"));
+    expect(needsBuild(packages, [], record)).toBe(true);
   });
 
-  it.each(["package.json", "tsconfig.build.json", "api-extractor.json"])(
-    "builds when output is older than %s",
-    (file) => {
-      const dir = pkg("a", 10);
-      write(dir, file, 20);
-      expect(needsBuild(packages)).toBe(true);
-    },
-  );
+  it.each(["dist/cli.js", "dist/index.d.ts"])("rebuilds when required output %s is missing", (missing) => {
+    const dir = pkg("a");
+    complete();
+    rmSync(join(dir, missing));
+    expect(needsBuild(packages, [], record)).toBe(true);
+  });
 
-  it("builds when output is older than a shared input such as the base tsconfig", () => {
-    pkg("a", 10);
+  it("rebuilds without a successful completion record", () => {
+    pkg("a");
+    expect(needsBuild(packages, [], record)).toBe(true);
+  });
+
+  it.each(["src/deep/new.ts", "package.json", "tsconfig.build.json", "api-extractor.json"])("rebuilds after %s changes", (file) => {
+    const dir = pkg("a");
+    complete();
+    write(dir, file, file === "package.json" ? '{"name":"changed"}' : "changed");
+    expect(needsBuild(packages, [], record)).toBe(true);
+  });
+
+  it("rebuilds when a shared input changes", () => {
+    pkg("a");
     const base = join(packages, "tsconfig.base.json");
-    writeFileSync(base, "{}");
-    utimesSync(base, T0 + 20, T0 + 20);
-    expect(needsBuild(packages, [base])).toBe(true);
-    expect(needsBuild(packages)).toBe(false);
+    writeFileSync(base, "before");
+    complete([base]);
+    writeFileSync(base, "after");
+    expect(needsBuild(packages, [base], record)).toBe(true);
   });
 
-  it("does not build when every package's output is newer than its inputs", () => {
-    pkg("a", 10);
-    pkg("b", 10);
-    expect(needsBuild(packages)).toBe(false);
+  it("reuses a completed build with unchanged inputs and outputs", () => {
+    pkg("a");
+    pkg("b");
+    complete();
+    expect(needsBuild(packages, [], record)).toBe(false);
   });
 
-  it("does not build for an input whose time equals the output's", () => {
-    pkg("a", 0);
-    expect(needsBuild(packages)).toBe(false);
+  it("refuses to record a build whose sources changed while it ran", () => {
+    const dir = pkg("a");
+    const before = buildInventory(packages, []);
+    write(dir, "src/index.ts", "changed");
+    expect(() => { writeBuildRecord(packages, [], record, before); }).toThrow("changed during the build");
   });
 });
