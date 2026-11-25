@@ -711,7 +711,15 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     load.resolve(undefined); await deliver();
     expect(recording.runs.some(run => run.request.action === "restore")).toBe(true);
     expect(running.read(r.source).value?.a).toEqual(s(1));
+    expect(reminded(recording)).toEqual(["a"]);
     running.stop();
+    const successor = mount([r.source, other], s(3), recording, world); await deliver();
+    expect(reminded(recording)).toEqual(["a", "a"]);
+    expect(successor.logs).toContain(beganLate(s(1), s(3)));
+    recording.runs.filter(run => run.request.action === "remind").at(-1)?.work(); await deliver();
+    successor.running.advanceTo(s(4)); await deliver();
+    expect(reminded(recording)).toEqual(["a", "a"]);
+    successor.running.stop();
   });
 
   it("keeps a usable hold until its last judgement and drops it after a skip", async () => {

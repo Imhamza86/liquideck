@@ -3909,8 +3909,6 @@ class Running {
       if ("refused" in next) { refuse(`${source.name}: ${next.refused}`); return; }
       for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(() => { resolve(); });
-      // A due check releases a batch before it reads reactions.
-      if (!this.stopped && !this.checkingDue) this.notify();
     } };
     subscription.request = request;
     this.touchOperation(run.operation, source);

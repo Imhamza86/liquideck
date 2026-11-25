@@ -275,7 +275,7 @@ shell narrow the list to the files the old writer was saving. A retirement
 sample does carry a per-source `saving` flag, but it is the old worker's own
 account: the flag is set when it issues a save and cleared when the host's
 write call settles, whether that call succeeded or failed
-(`packages/core/src/runtime.ts:3699`, `:3713`, reported per source at `:2066`). A cleared
+(`packages/core/src/runtime.ts:3975`, `:3989`, reported per source at `:2162`). A cleared
 flag shows that the call settled, not that the file operation stopped, so it
 cannot rule a source out. And `releaseKept` (`packages/plugin/src/live/shell.ts:811`)
 holds the worker's reply until the release is confirmed (`:827`); when it is
