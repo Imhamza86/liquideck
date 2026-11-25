@@ -676,3 +676,10 @@ These teaching changes apply to later runs; earlier instrument entries and study
 The model now distinguishes readiness on the clock from settlement on a piece's own timeline, and makes the piece's moment a lower bound even when readiness uses the derivation clock. It lists the hold's effects alongside the settlement cases and calls the tick following a body that outlasts its period a catching-up tick. The earlier count changed from “at most one additional moment” to “at most one moment” elapsed during a hold.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+
+### Instrument change: 2026-11-24 — a hold's covered future moment
+
+The model now states explicitly that the hold's late-run allowance applies to a future moment covered by that hold, and gives the exact reason when its allowance was already used.
+
+This teaching change applies to later runs; earlier instrument entries and study evidence remain unchanged.

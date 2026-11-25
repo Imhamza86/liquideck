@@ -54,6 +54,38 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     running.stop();
   });
 
+  it.each(["push", "stop-then-remount"] as const)("loses a waiting result-dependent follow-on at %s", async boundary => {
+    const lights = timer("lights", later(2000), () => restore());
+    const focus = defineKeptSource({ name: "focus", shape: { "at?": "date", "result?": "date" }, initial: { at: later(1000) }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => begin() } });
+    const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action<Date>(() => undefined, { expect: at => lights.patch(() => ({ at })) }), restore: action(() => undefined, { expect: () => lights.patch(data => data) }) });
+    const recording = recordingWorld(); const logs: string[] = [];
+    const deck = deckOf([focus, lights]);
+    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    running.advanceTo(later(1000)); await deliver();
+    const result = later(12000);
+    await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, result }));
+    running.advanceTo(later(2000)); await deliver();
+    recording.runs[0]?.work(finish(result)); await deliver();
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore"]);
+    expect(logs).toContain(`focus: what was due at ${later(1000).toISOString()}: finish is waiting: an external change of lights has not settled`);
+    expect(running.read(lights).value).toEqual({ at: later(2000) });
+    if (boundary === "push") {
+      running.retire();
+      expect(logs).toContain(`focus: what was due at ${later(1000).toISOString()}: finish was not performed: this build detached before the continuation began`);
+    }
+    running.stop();
+    recording.runs[1]?.work(); await deliver();
+    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: () => undefined }); await deliver();
+    expect(successor.read(focus).value).toEqual({ result });
+    expect(successor.read(lights).value).toEqual({ at: later(2000) });
+    expect(recording.runs.map(run => run.request.action)).toEqual(["begin", "restore", "restore"]);
+    recording.runs[2]?.work(); await deliver();
+    successor.advanceTo(result); await deliver();
+    expect(successor.read(lights).value).toEqual({ at: later(2000) });
+    expect(recording.runs.some(run => run.request.action === "finish")).toBe(false);
+    successor.stop();
+  });
+
   it("recovers an unavailable required read without consuming the scheduled attempt", async () => {
     const history = defineKeptSource({ name: "history", shape: { n: "integer" }, initial: { n: 0 } });
     const clock = timer("clock", later(1000), () => finish());

@@ -774,7 +774,7 @@ Readiness is the later of the piece's moment and the previous piece's clock sett
 
 A hold runs from readiness to admission, whether waiting for other work, a load, or a later clock step. Its effects on the next moment correspond to the settlement cases above:
 
-- a moment still future on the piece's own timeline runs late if the hold covers it and has not used its one late run; otherwise it is skipped if that late run was already used. This also applies when the piece is catching up; the future moment is not itself catching up;
+- a moment still future on the piece's own timeline that a hold covers runs late unless that hold's one late run was already used; then it is skipped with `it elapsed while the work before it was catching up`. This also applies when the piece is catching up; the future moment is not itself catching up;
 - a moment already due when the piece began remains skipped;
 - a moment that would otherwise run as catching up is skipped if the hold's late run was already used;
 - a moment reached on a catching-up piece's own timeline remains skipped.
