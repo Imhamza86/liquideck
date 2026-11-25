@@ -1150,8 +1150,8 @@ interface DuePiece {
   waited: number;
   /**
    * Admitted late for a moment that elapsed while its predecessor was open.
-   * Such a piece carries no further late moment, so late admission happens
-   * at most once in a row.
+   * Such a piece cannot carry another moment reached on its own timeline;
+   * a separate hold may still admit one moment that elapsed during it.
    */
   readonly catchingUp: boolean;
   cancelled: string | undefined;
@@ -1444,6 +1444,20 @@ export function heldRuns(deck: MountedDeck): number {
 }
 
 /**
+ * Count a source's mount-local due holds for runtime tests, outside the
+ * authoring API.
+ *
+ * @param deck - A running deck from `mountDeck`.
+ * @param source - The source whose holds are counted.
+ * @returns The number of hold records retained for that source.
+ */
+export function heldDueHolds(deck: MountedDeck, source: KeptSource<unknown>): number {
+  const running = runnings.get(deck);
+  if (running === undefined) throw new TypeError("This deck was not mounted by mountDeck.");
+  return running.heldDueHoldCount(source);
+}
+
+/**
  * Mount a deck: check it, draw its first frame, and start it.
  *
  * @param deck - The deck, from `defineDeck`.
@@ -1623,6 +1637,11 @@ class Running {
 
   heldCount(): number {
     return this.held.size;
+  }
+
+  /** The holds retained for one source, exposed only to runtime tests. */
+  heldDueHoldCount(source: KeptSource<unknown>): number {
+    return this.dueEntries.get(source)?.holds.length ?? 0;
   }
 
   // ------------------------------------------------------------ checks
@@ -2891,8 +2910,7 @@ class Running {
   private unfinished(operation: Operation): boolean {
     if (operation.pending === 0) return false;
     if (operation.due?.cancelled === undefined) return true;
-    return [...this.held].some(run => run.operation === operation && run.status === "open")
-      || this.dueWrites.some(request => request.run.operation === operation);
+    return [...this.held].some(run => run.operation === operation && run.status === "open");
   }
 
   /**
@@ -3134,6 +3152,9 @@ class Running {
         }
       }
     }, operation);
+    // A continuation can consist solely of effects that start no run. Its
+    // work then settles here, before reactions or a later check move time.
+    this.noteRunsSettled(piece);
   }
 
   /** Event-end admission uses only current data and the clock walk's endpoint. */
@@ -3216,7 +3237,6 @@ class Running {
           let before: { readonly own: number; readonly clock: number } | undefined;
           if (piece !== undefined && settledAt !== undefined && next !== undefined && !(entry.dirtyExternal && moved)) {
             before = { own: settledAt, clock: settledAt + piece.waited };
-            entry.holds = entry.holds.filter(hold => hold.until >= next.at);
             const hold = entry.holds.find(each => each.from < next.at && next.at <= each.until);
             if (next.at === piece.at) this.dueLog(piece, "is still due after its actions settled; not repeated in this mount");
             else if (next.at <= settledAt || hold !== undefined) {
@@ -3240,6 +3260,13 @@ class Running {
           entry.dirtyExternal = false;
           entry.externalMoment = undefined;
           if (entry.piece === undefined && next !== undefined && !entry.attempted.has(next.at)) entry.piece = this.duePiece(entry, next.at, catchingUp, before);
+          // A successor's next moment at or before its begin is always
+          // skipped as already due. A hold ending no later than that begin
+          // therefore cannot affect any moment the successor can carry.
+          // With no successor, a later external change starts a fresh
+          // comparison, so no retained hold can affect it either.
+          const successor = entry.piece;
+          entry.holds = successor === undefined ? [] : entry.holds.filter(hold => hold.until > successor.begunAt);
         }
       }
     }
@@ -3455,6 +3482,9 @@ class Running {
       if (sameSet) this.dueLog(operation.due, `${each.action} was superseded by ${target.name} in the same set`, true);
       else if (each.operation.due !== undefined) this.cancelDue(each.operation.due, `${each.action} was superseded by another run of its group.`, false);
       this.supersede(each);
+      // A different piece's work ends at supersession. A run from this same
+      // piece is about to replace its sibling, so its work remains open.
+      if (!sameSet && each.operation.due !== undefined) this.noteRunsSettled(each.operation.due);
     }
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
     // Complete the validated cancellations before any expected source is
@@ -3717,7 +3747,9 @@ class Running {
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
       this.overtakeDueWrites(state, calledAt);
       void this.keepValue(state, next.value).then(() => { resolve(); });
-      if (!this.stopped) this.notify();
+      // The enclosing operation or due check settles its reactions once its
+      // changes are complete; a standalone write must wake the deck itself.
+      if (!this.stopped && this.operation === undefined && !this.checkingDue) this.notify();
     };
     const early = ended(false);
     if (early !== undefined) {
@@ -3877,7 +3909,8 @@ class Running {
       if ("refused" in next) { refuse(`${source.name}: ${next.refused}`); return; }
       for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(() => { resolve(); });
-      if (!this.stopped) this.notify();
+      // A due check releases a batch before it reads reactions.
+      if (!this.stopped && !this.checkingDue) this.notify();
     } };
     subscription.request = request;
     this.touchOperation(run.operation, source);

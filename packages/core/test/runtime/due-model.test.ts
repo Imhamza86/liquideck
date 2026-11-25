@@ -40,9 +40,10 @@ function generate(seed: number): Case {
   const continuation = next() < 0.4 ? { item: withItem(), kind: next() < 0.5 ? "press" as const : "chime" as const, takes: STEP * pick(2, 30) } : undefined;
   const slowSave = consume === "body" && next() < 0.3 ? { item: withItem(), takes: STEP * pick(2, 30) } : undefined;
   const kinds = ["touch", "edit", "save", "ring"] as const;
-  const activities = Array.from({ length: pick(0, 3) }, (): Activity => ({ kind: kinds[pick(0, 3)] ?? "touch", at: STEP * pick(6, 90), takes: STEP * pick(2, 60) }))
+  // A deterministic quarter of seeds favours holds that span more moments.
+  const activities = Array.from({ length: pick(0, 3) }, (): Activity => ({ kind: kinds[pick(0, 3)] ?? "touch", at: STEP * pick(6, 90), takes: STEP * pick(seed % 4 === 0 ? 30 : 2, 60) }))
     .sort((one, other) => one.at - other.at);
-  return { schedule: { items, consume, remind, ...(continuation === undefined ? {} : { continuation }), ...(slowSave === undefined ? {} : { slowSave }) }, activities };
+  return { schedule: { items, consume, remind, ...(continuation === undefined ? {} : { continuation }), ...(slowSave === undefined ? {} : { slowSave }), ...(seed % 8 === 0 ? { consumeSkipped: true } : {}) }, activities };
 }
 
 /** What the deck or the model decided, in one comparable form. */
@@ -81,7 +82,12 @@ function* smaller(test: Case): Generator<Case> {
   const last = ids.at(-1);
   if (ids.length > 1 && last !== undefined && continuation?.item !== last && slowSave?.item !== last) {
     const items: Partial<Record<Item, number>> = Object.fromEntries(Object.entries(schedule.items).filter(([id]) => id !== last));
-    yield { schedule: { ...schedule, items }, activities };
+    const remind: Partial<Record<Item, number>> = Object.fromEntries(Object.entries(schedule.remind).filter(([id]) => id !== last));
+    yield { schedule: { ...schedule, items, remind }, activities };
+  }
+  for (const id of ids) {
+    const takes = schedule.remind[id];
+    if (takes !== undefined && takes > 2 * STEP) yield { schedule: { ...schedule, remind: { ...schedule.remind, [id]: takes - STEP } }, activities };
   }
   for (const [index, activity] of activities.entries()) {
     if (activity.takes > 2 * STEP) yield { schedule, activities: activities.map((each, other) => other === index ? { ...each, takes: each.takes - STEP } : each) };

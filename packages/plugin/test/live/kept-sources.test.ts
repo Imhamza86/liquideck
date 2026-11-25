@@ -216,17 +216,17 @@ async function keptProject() {
 type Project = Awaited<ReturnType<typeof keptProject>>;
 
 /** Pack the project as `profileName`, then start a shell on an emulated app that installs it: a fresh plugin process. */
-async function install(p: Project, profileName = "kept-deck", env: NodeJS.ProcessEnv = { HOME: p.home, PATH }) {
+async function install(p: Project, profileName = "kept-deck", env: NodeJS.ProcessEnv = { HOME: p.home, PATH }, now?: () => number) {
   const packed = await packDeck({ deckModule: p.deckModule, outDir: p.outDir, profileName });
-  return start(p, packed.stageDir, packed.deck, env);
+  return start(p, packed.stageDir, packed.deck, env, true, now);
 }
 
 /** Start a shell from a packed stage, as the app starting the plugin does, with the deck worker's environment `env`; resolves once the deck has mounted unless `mounts` is false. */
-async function start(p: Project, stageDir: string, deck: Parameters<typeof profileLayout>[0], env: NodeJS.ProcessEnv = { HOME: p.home, PATH }, mounts = true) {
+async function start(p: Project, stageDir: string, deck: Parameters<typeof profileLayout>[0], env: NodeJS.ProcessEnv = { HOME: p.home, PATH }, mounts = true, now?: () => number) {
   const options = JSON.parse(await readFile(join(stageDir, "bin/live.json"), "utf8")) as { folder: string; profileKey: ProfileKey };
   const app = emulateStreamDeckApp({ profile: profileLayout(deck), collapseInstallWait: true });
   const logs: string[] = [];
-  const shell = await startShell(app, { ...options, env, log: (line) => { logs.push(line); } });
+  const shell = await startShell(app, { ...options, env, ...(now === undefined ? {} : { now }), log: (line) => { logs.push(line); } });
   cleanup.push(() => shell.stop());
   app.install();
   if (mounts) await until(() => { expect(image(app, 1)).toContain(">hand over<"); });
@@ -300,7 +300,7 @@ it("survives a plugin restart: the new process loads what was kept", async () =>
   await shows(second.app, "count 2");
 }, 30_000);
 
-it("currently replays an end when an old owed record is restored before a fresh shell (due-work §10 question 9)", async () => {
+it("currently replays an end when an old owed record is restored before restart or reinstall (due-work §10 question 9)", async () => {
   const p = await keptProject();
   const calls = join(p.root, "ends");
   const file = join(p.state, "kept-deck/focus.json");
@@ -322,20 +322,26 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [focus], pa
 `);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, owed);
-  const first = await install(p);
+  const now = () => Date.parse("2026-01-01T12:00:00.000Z");
+  const first = await install(p, "kept-deck", { HOME: p.home, PATH }, now);
   await until(async () => { expect(await text(calls)).toBe("end\n"); expect(JSON.parse((await text(file)) ?? "null")).toEqual({ at: "2000-01-01T00:00:00.000Z", done: true }); });
   await first.shell.stop();
   // Model the disk outcome of an old rename; survival of a physical writer is a separate observation.
   await writeFile(file, owed);
-  const restarted = await start(p, first.stageDir, first.deck);
+  const restarted = await start(p, first.stageDir, first.deck, { HOME: p.home, PATH }, true, now);
   await until(async () => { expect(await text(calls)).toBe("end\nend\n"); });
-  expect(restarted.logs).toEqual(expect.arrayContaining([expect.stringMatching(/^\[warn\] focus: what was due at 2000-01-01T00:00:00\.000Z: end began late, at .*Z$/)]));
+  expect(restarted.logs).toContain("[warn] focus: what was due at 2000-01-01T00:00:00.000Z: end began late, at 2026-01-01T12:00:00.000Z");
   await until(async () => { expect(JSON.parse((await text(file)) ?? "null")).toEqual({ at: "2000-01-01T00:00:00.000Z", done: true }); });
   await restarted.shell.stop();
-  const consumed = await start(p, first.stageDir, first.deck);
+  const consumed = await start(p, first.stageDir, first.deck, { HOME: p.home, PATH }, true, now);
   await until(() => { expect(image(consumed.app, 0)).toContain(">true<"); });
   expect(await text(calls)).toBe("end\nend\n");
   expect(consumed.logs.some(line => line.includes("end began late"))).toBe(false);
+  await consumed.shell.stop();
+  await writeFile(file, owed);
+  const reinstalled = await install(p, "kept-deck", { HOME: p.home, PATH }, now);
+  await until(async () => { expect(await text(calls)).toBe("end\nend\nend\n"); });
+  expect(reinstalled.logs).toContain("[warn] focus: what was due at 2000-01-01T00:00:00.000Z: end began late, at 2026-01-01T12:00:00.000Z");
 }, 30_000);
 
 it("holds kept data in memory across a replug, without reading the file again", async () => {

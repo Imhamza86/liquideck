@@ -390,6 +390,81 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due ordering
   });
 });
 
+it("an ordinary write during due admission defers reaction reads until the operation ends", async () => {
+  const flag = defineKeptSource({ name: "flag", shape: { on: "boolean" }, initial: { on: false } });
+  const clock = defineKeptSource({ name: "clock", shape: { at: "date" }, initial: { at: later(1000) }, due: data => ({ at: data.at, perform: () => due() }) });
+  const { due, ordinary } = defineActions({ due: action(() => undefined), ordinary: action(() => undefined) });
+  const recording = recordingWorld();
+  let inside = false;
+  let reentered = false;
+  let sawChange = false;
+  const world: World = { ...recording.world, perform: request => {
+    const execution = recording.world.perform(request);
+    if (request.action === "due") {
+      const earlier = recording.runs.find(run => run.request.action === "ordinary");
+      if (earlier === undefined) throw new Error("Missing ordinary run");
+      inside = true;
+      void earlier.request.context.write(flag, () => ({ on: true }));
+      inside = false;
+    }
+    return execution;
+  } };
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [clock], pages: [page("home", [])], reactions: [reaction({
+    read: view => { if (inside) reentered = true; if (view.data(flag).value?.on === true) sawChange = true; return undefined; },
+    enter: () => [],
+  })] }), { at: MONDAY, world });
+  await deliver(); running.perform(ordinary()); running.advanceTo(later(1000)); await deliver();
+  expect(reentered).toBe(false);
+  expect(sawChange).toBe(true);
+  running.stop();
+});
+
+it("an ordinary write during due-write release defers reaction reads until the due pass ends", async () => {
+  const flag = defineKeptSource({ name: "flag", shape: { on: "boolean" }, initial: { on: false } });
+  const trigger = defineKeptSource({ name: "trigger", shape: { n: "integer" }, initial: { n: 0 } });
+  const { due, ordinary } = defineActions({ due: action(() => undefined), ordinary: action(() => undefined) });
+  const recording = recordingWorld(); let inside = false; let reentered = false; let sawChange = false;
+  const clock = defineKeptSource({ name: "clock", shape: { at: "date" }, initial: { at: later(1000) }, due: data => ({ at: data.at, perform: () => due() }) });
+  // A storage host can synchronously invoke a still-open ordinary run while a due save starts.
+  const world: World = { ...recording.world,
+    perform: request => { const execution = recording.world.perform(request); if (request.action === "due") void request.context.write(trigger, () => ({ n: 1 })); return execution; },
+    keep: (source, data) => {
+      if (source === trigger) {
+        const earlier = recording.runs.find(run => run.request.action === "ordinary");
+        if (earlier === undefined) throw new Error("Missing ordinary run");
+        inside = true; void earlier.request.context.write(flag, () => ({ on: true })); inside = false;
+      }
+      return recording.world.keep(source, data);
+    },
+  };
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [clock], pages: [page("home", [])], reactions: [reaction({
+    read: view => { if (inside) reentered = true; if (view.data(flag).value?.on === true) sawChange = true; return undefined; },
+    enter: () => [],
+  })] }), { at: MONDAY, world });
+  running.read(trigger); await deliver(); running.perform(ordinary()); running.advanceTo(later(1000)); await deliver();
+  expect(reentered).toBe(false); expect(sawChange).toBe(true); running.stop();
+});
+
+it("due writes released in one pass are all applied before reactions read", async () => {
+  const flag = defineKeptSource({ name: "flag", shape: { count: "integer" }, initial: { count: 0 } });
+  const { first, second } = defineActions({ first: action(() => undefined), second: action(() => undefined) });
+  const source = (name: string, perform: () => Effects) => defineKeptSource({ name, shape: { at: "date" }, initial: { at: later(1000) }, due: data => ({ at: data.at, perform }) });
+  const recording = recordingWorld(); const seen: number[] = [];
+  const world: World = { ...recording.world, perform: request => {
+    const execution = recording.world.perform(request);
+    void request.context.write(flag, data => ({ count: data.count + 1 }));
+    return execution;
+  } };
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source("a", () => first()), source("b", () => second())], pages: [page("home", [])], reactions: [reaction({
+    read: view => { const count = view.data(flag).value?.count; if (count !== undefined) seen.push(count); return undefined; },
+    enter: () => [],
+  })] }), { at: MONDAY, world });
+  await deliver(); seen.length = 0; running.advanceTo(later(1000)); await deliver();
+  expect(seen).toContain(2);
+  expect(seen).not.toContain(1);
+  running.stop();
+});
+
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due persistence repetition %i", () => {
   it.each([false, true])("attributes the covering rollback save when coalesced behind an older save (stop: %s)", async stop => {
     const f = fixture(() => finish()); const { finish } = defineActions({ finish: action(() => undefined, { expect: () => f.clock.patch(data => ({ ...data, at: undefined })) }) });

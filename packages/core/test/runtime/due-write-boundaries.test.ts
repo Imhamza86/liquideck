@@ -178,11 +178,11 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
   it("replug reloads a failed source without retrying its refused due write", async () => {
     const { end } = defineActions({ end: action(() => undefined) }); const clock = timer(() => end());
     const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
-    const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); let loads = 0;
+    const world = recordingWorld(); const load = Promise.withResolvers<unknown>(); const logs: string[] = []; let loads = 0;
     const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...world.world, load: source => {
       if (source !== slow) return world.world.load(source);
       loads += 1; return loads === 1 ? load.promise : Promise.resolve({ n: 2 });
-    } }, log: () => undefined });
+    } }, log: line => { logs.push(line); } });
     await deliver(); running.advanceTo(later(1000));
     const writing = contextOf(world, "end").write(slow, () => ({ n: 9 }));
     const refused = expect(writing).rejects.toThrow("slow could not be read: unreadable");
@@ -192,7 +192,9 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due write bo
     // Settlement must not make an already-attempted end eligible again.
     expect(world.runs.map(run => run.request.action)).toEqual(["end"]);
     world.runs[0]?.work(); await deliver();
-    expect(world.runs.map(run => run.request.action)).toEqual(["end"]); expect(world.saves.filter(save => save.source === "slow")).toHaveLength(0); running.stop();
+    expect(world.runs.map(run => run.request.action)).toEqual(["end"]); expect(world.saves.filter(save => save.source === "slow")).toHaveLength(0);
+    expect(logs.filter(line => line === `timer: what was due at ${later(1000).toISOString()} is still due after its actions settled; not repeated in this mount`)).toHaveLength(1);
+    running.stop();
   });
 
   it("retirement comparison emits no new planning-failure diagnostic", async () => {

@@ -208,6 +208,21 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("latency inde
 const FOUR: Schedule = { items: { a: 1000, b: 2000, c: 3000, d: 4000 }, consume: "expect", remind: { a: 200, b: 200, c: 200, d: 200 } };
 const lateItems = (schedule: Schedule, outcome: Outcome): readonly Item[] => momentsOf(schedule).flatMap(([id, moment]) => { const work = outcome.work.get(id); return work !== undefined && work.began > moment ? [id] : []; });
 
+it("continues after an external consumer removes a skipped reminder", async () => {
+  const schedule: Schedule = { ...FOUR, items: { a: 1000, b: 2000, c: 3000, d: 5000 }, consumeSkipped: true };
+  const outcome = await run(schedule, [{ kind: "touch", at: 900, takes: 3500 }]);
+  expect(outcome.decisions).toEqual({ performed: ["a", "b", "d"], lines: [notPerformed(3000, "it elapsed while the work before it was catching up")] });
+});
+
+it.each([
+  ["short", 1500, ["a", "b", "c", "d"], []],
+  ["long", 3500, ["a", "b"], [notPerformed(3000, "it elapsed while the work before it was catching up")]],
+] as const)("a %s hold on a follow-on survives a replug", async (_, takes, performed, lines) => {
+  const schedule: Schedule = { ...FOUR, replugAt: 1500, continuation: { item: "a", kind: "chime", takes: 200 } };
+  const outcome = await run(schedule, [{ kind: "edit", at: 1100, takes }]);
+  expect(outcome.decisions).toEqual({ performed, lines });
+});
+
 describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("holds repetition %i", () => {
   // The first touch holds A until +2.9 s, before C, A's next-but-one moment,
   // and B runs late as the one moment that elapsed during it. The second
