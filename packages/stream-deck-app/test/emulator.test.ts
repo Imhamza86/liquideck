@@ -314,9 +314,9 @@ describe("keys and dials", () => {
 });
 
 describe("images", () => {
-  it("retains only the latest accepted image per visible slot when history is disabled", async () => {
+  it("keeps current images without recording history", async () => {
     const violations: string[] = [];
-    const { app, time } = installed(threePages(), { imageRetention: "visible", violation: (message) => { violations.push(message); } });
+    const { app, time } = installed(threePages(), { recordHistory: false, violation: (message) => { violations.push(message); } });
     const keySlot = app.slotAt({ kind: "key", row: 0, column: 0 });
     const slice = app.slotAt({ kind: "slice", dial: 1 });
     await app.setSliceImage(slice, GOOD_IMAGE);
@@ -324,7 +324,7 @@ describe("images", () => {
       time.advance(10);
       const image = `data:image/png;base64,${Buffer.from(String(frame)).toString("base64")}`;
       await app.setKeyImage(keySlot, image);
-      expect(app.imageCommands.length).toBeLessThanOrEqual(2);
+      expect(app.imageCommands).toEqual([]);
       expect(app.imageAt(keySlot)).toBe(image);
     }
     const latest = app.imageAt(keySlot);
@@ -333,6 +333,11 @@ describe("images", () => {
     app.restartPlugin();
     expect(app.imageAt(keySlot)).toBe(latest);
     expect(app.imageAt(slice)).toBe(GOOD_IMAGE);
+    await app.alertSlot(keySlot);
+    await app.showDevicePage(app.deviceId, 1);
+    expect(app.alerts).toEqual([]);
+    expect(app.pageRequests).toEqual([]);
+    expect(app.pluginOperations).toEqual([]);
     app.swipe("next");
     expect(app.imageAt(keySlot)).toBeUndefined();
     expect(app.imageAt(slice)).toBeUndefined();
@@ -348,9 +353,14 @@ describe("images", () => {
     await app.setKeyImage(slot, GOOD_IMAGE);
     time.advance(10);
     await app.setKeyImage(slot, GOOD_IMAGE);
+    await app.alertSlot(slot);
+    await app.showDevicePage(app.deviceId, 1);
     app.swipe("next");
     expect(app.imageCommands).toHaveLength(2);
-    expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
+    expect(app.alerts).toEqual([{ slot }]);
+    expect(app.pageRequests).toHaveLength(1);
+    expect(app.pluginOperations).toEqual(["install"]);
+    expect(app.imageAt(slot)).toBeUndefined();
   });
 
   it("take each image sent to a visible slot", async () => {

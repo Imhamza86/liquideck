@@ -291,7 +291,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
   const slots = new Map<string, HTMLElement>();
   /** The page name shown between the arrows, by page. */
   const pageLabels = new Map<string, HTMLElement>();
-  /** The messages already logged as something the real app would get wrong. */
+  /** The kinds already logged as something the real app would get wrong. */
   const reported = new Set<string>();
   let violations = 0;
 
@@ -301,18 +301,18 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
   banner.hidden = true;
 
   /** Show what the real app would get wrong, and log it the first time it happens. */
-  function violation(message: string): void {
+  function violation(message: string, kind: string): void {
     violations += 1;
     banner.hidden = false;
     banner.dataset["count"] = String(violations);
     banner.textContent = violations === 1 ? `On the device: ${message}` : `On the device (${String(violations)} times): ${message}`;
-    if (!reported.has(message)) {
-      reported.add(message);
+    if (!reported.has(kind)) {
+      reported.add(kind);
       log(`On the device: ${message}`);
     }
   }
 
-  const app = emulateStreamDeckApp({ profile: layout, now, timer, collapseInstallWait: true, imageRetention: "visible", violation });
+  const app = emulateStreamDeckApp({ profile: layout, now, timer, collapseInstallWait: true, recordHistory: false, violation });
 
   /** Mark the page the device shows. */
   function deviceShows(page: string): void {

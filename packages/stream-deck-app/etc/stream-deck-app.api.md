@@ -31,12 +31,12 @@ export interface AppListeners {
 // @public
 export interface EmulatedAppOptions {
     readonly collapseInstallWait?: boolean;
-    readonly imageRetention?: "all" | "visible";
     readonly now?: () => number;
     readonly profile: ProfileLayout;
+    readonly recordHistory?: boolean;
     readonly switchDelayMs?: number;
     readonly timer?: Timer;
-    readonly violation?: (message: string) => void;
+    readonly violation?: (message: string, kind: string) => void;
 }
 
 // @public

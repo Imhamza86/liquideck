@@ -172,7 +172,8 @@ describe("slots", () => {
     const again = app.slotAt(KEY_0_0);
     // The emulation reports an image for a slot that is not visible, so no image went to a hidden one.
     expect(app.imageCommands.filter((call) => [first, away, again].includes(call.slot)).map((call) => call.slot)).toEqual([first, away, again]);
-    expect(app.imageAt(again)).toBe(app.imageAt(first));
+    // The departed slot has no current image; its last one is in the recorded history.
+    expect(app.imageAt(again)).toBe(app.imageCommands.findLast((call) => call.slot === first)?.image);
   });
 
   it("send every image again when the device is replugged", () => {

@@ -189,11 +189,11 @@ export interface EmulatedAppOptions {
   /** The deck's profile, from {@link profileLayout}: the pages and slots the device shows. */
   readonly profile: ProfileLayout;
   /**
-   * Which image commands to retain: all accepted commands by default, or
-   * only the latest for each visible slot. The latter discards a slot's
-   * image when it disappears, while preserving images across plugin restarts.
+   * Record command, page request, alert and plugin operation sequences for
+   * tests. Defaults to true. A long-running host can set this to false to
+   * retain only current images, bounded by the number of visible slots.
    */
-  readonly imageRetention?: "all" | "visible";
+  readonly recordHistory?: boolean;
   /**
    * The wall clock for {@link PageRequest.at}, in milliseconds since the
    * epoch. Defaults to `Date.now`. Image backlog and delays use `timer`.
@@ -229,8 +229,10 @@ export interface EmulatedAppOptions {
    * image it would not render is not drawn, a backlogged one is, a request
    * it would ignore is ignored, and a slot it would drop never appears.
    * Mistakes of the driver throw regardless.
+   * The second argument identifies the kind of violation independently of
+   * details such as slot ids and timing.
    */
-  readonly violation?: (message: string) => void;
+  readonly violation?: (message: string, kind: string) => void;
 }
 
 /**
@@ -267,11 +269,11 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly deviceId: string;
   /** The installed profile's zero-based physical page indices, in profile order; logical names belong to the running deck. */
   readonly pages: readonly number[];
-  /** Accepted image commands, oldest first, subject to the configured retention. */
+  /** Accepted image commands, oldest first; empty when `recordHistory` is false. */
   readonly imageCommands: readonly ImageCommand[];
-  /** Every page request the app acted on, oldest first. */
+  /** Every page request the app acted on, oldest first; empty when `recordHistory` is false. */
   readonly pageRequests: readonly PageRequest[];
-  /** Alert commands sent over visible keys, oldest first; alerts preserve the cached image. */
+  /** Alert commands sent over visible keys, oldest first; empty when `recordHistory` is false. Alerts preserve the cached image. */
   readonly alerts: readonly {
     /** The visible key's opaque slot id, preserved exactly as it appeared. */
     readonly slot: string;
@@ -281,7 +283,7 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
    * Deck code replacements cannot refresh it; only installing a profile can.
    */
   readonly installedProfile: ProfileLayout | undefined;
-  /** Plugin installs and restarts, oldest first; a deck replacement records neither. */
+  /** Plugin installs and restarts, oldest first; empty when `recordHistory` is false. A deck replacement records neither. */
   readonly pluginOperations: readonly ("install" | "restart")[];
 
   /**
@@ -384,10 +386,10 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   slotAt(control: Control): string;
 
   /**
-   * The last image the app took for a slot, key or slice.
+   * The current image of a slot, key or slice.
    *
    * @param slot - The slot's id.
-   * @returns The image, as the surface sent it, or `undefined` when none was taken.
+   * @returns The image, as sent, or `undefined` when none was taken or the slot has disappeared.
    */
   imageAt(slot: string): string | undefined;
 }
@@ -478,6 +480,9 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   }));
 
   const imageCommands: ImageCommand[] = [];
+  /** The last accepted image for each visible slot, independent of command history. */
+  const currentImages = new Map<string, string>();
+  const recordHistory = options.recordHistory !== false;
   const pageRequests: PageRequest[] = [];
   const alerts: { readonly slot: string }[] = [];
   const pluginOperations: ("install" | "restart")[] = [];
@@ -524,32 +529,29 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     const command = kind === "key" ? "A key image" : "A slice image";
     const slotKind = visible.get(slot);
     if (slotKind === undefined) {
-      violation(`${command} for ${slot}, which is not a visible slot.`);
+      violation(`${command} for ${slot}, which is not a visible slot.`, "image-invisible");
       return Promise.resolve();
     }
     if (kind === "key" && slotKind !== "key") {
-      violation(`A key image for ${slot}, which is a dial; a key image cannot be set on it.`);
+      violation(`A key image for ${slot}, which is a dial; a key image cannot be set on it.`, "key-image-on-dial");
       return Promise.resolve();
     }
     if (kind === "slice" && slotKind !== "dial") {
-      violation(`A slice image for ${slot}, which is a key; only dials have a touch-strip slice to draw on.`);
+      violation(`A slice image for ${slot}, which is a key; only dials have a touch-strip slice to draw on.`, "slice-image-on-key");
       return Promise.resolve();
     }
     if (!BASE64_IMAGE.test(image)) {
-      violation(`${command} for ${slot} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`);
+      violation(`${command} for ${slot} was not a base64 data URL; the Stream Deck app does not render inline SVG: ${image.slice(0, 40)}…`, "image-encoding");
       return Promise.resolve();
     }
     const current = timer.elapsed();
     fifoFreeAt = Math.max(current, fifoFreeAt) + IMAGE_MS;
     const wait = fifoFreeAt - current;
     if (wait > maxBacklogMs) {
-      violation(`Over the frame budget: an image would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
+      violation(`Over the frame budget: an image would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`, "image-backlog");
     }
-    if (options.imageRetention === "visible") {
-      const previous = imageCommands.findIndex((entry) => entry.slot === slot);
-      if (previous !== -1) imageCommands.splice(previous, 1);
-    }
-    imageCommands.push({ kind, slot, image });
+    currentImages.set(slot, image);
+    if (recordHistory) imageCommands.push({ kind, slot, image });
     return Promise.resolve();
   }
 
@@ -557,11 +559,11 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   function appear(slot: PageSlot): void {
     const { row, column } = slot.coordinates;
     if (slot.kind === "key" && !(row >= 0 && row < device.keys.rows && column >= 0 && column < device.keys.columns)) {
-      violation(`The profile places a key at ${String(row)},${String(column)}, outside the ${String(device.keys.columns)}x${String(device.keys.rows)} key grid of the ${device.name}; the app drops it.`);
+      violation(`The profile places a key at ${String(row)},${String(column)}, outside the ${String(device.keys.columns)}x${String(device.keys.rows)} key grid of the ${device.name}; the app drops it.`, "key-outside-grid");
       return;
     }
     if (slot.kind === "dial" && (row !== 0 || column < 0 || column >= device.dials)) {
-      violation(`The profile places dial ${String(column + 1)}, which the ${device.name} does not have; the app drops it.`);
+      violation(`The profile places dial ${String(column + 1)}, which the ${device.name} does not have; the app drops it.`, "dial-outside-grid");
       return;
     }
     const id = newSlot();
@@ -574,10 +576,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   function disappear(name: string, slot: string): void {
     visible.delete(slot);
     onPage.delete(name);
-    if (options.imageRetention === "visible") {
-      const previous = imageCommands.findIndex((entry) => entry.slot === slot);
-      if (previous !== -1) imageCommands.splice(previous, 1);
-    }
+    currentImages.delete(slot);
     requireListeners().slotDisappeared(slot);
   }
 
@@ -612,7 +611,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     if (slot === undefined) throw new Error(`The ${name} is not down.`);
     down.delete(name);
     if (!visible.has(slot)) {
-      violation(`The ${name} was released after its page flipped away; no hardware run has produced that, so the emulation does not guess what the app reports.`);
+      violation(`The ${name} was released after its page flipped away; no hardware run has produced that, so the emulation does not guess what the app reports.`, "release-after-disappear");
       return undefined;
     }
     return slot;
@@ -641,10 +640,10 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
     alertSlot(slot) {
       if (visible.get(slot) !== "key") {
-        violation(`An alert for ${slot}, which is not a visible key.`);
+        violation(`An alert for ${slot}, which is not a visible key.`, "alert-invisible");
         return Promise.resolve();
       }
-      alerts.push({ slot });
+      if (recordHistory) alerts.push({ slot });
       return Promise.resolve();
     },
 
@@ -654,11 +653,11 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
     showDevicePage(id, pageIndex) {
       if (!reported.has(id)) {
-        violation(`No slot has appeared on a device with the id ${id}; the app ignores a page request for a device it never reported.`);
+        violation(`No slot has appeared on a device with the id ${id}; the app ignores a page request for a device it never reported.`, "unknown-device");
         return Promise.resolve();
       }
       if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= pages.length) {
-        violation(`Page index ${String(pageIndex)} is not one of the profile's ${String(pages.length)} pages from 0; the app ignores it.`);
+        violation(`Page index ${String(pageIndex)} is not one of the profile's ${String(pages.length)} pages from 0; the app ignores it.`, "unknown-page");
         return Promise.resolve();
       }
       const request = { deviceId: id, pageIndex, at: now() };
@@ -666,7 +665,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       if (!(delay >= SWITCH_DELAY_MS.shortest && delay <= SWITCH_DELAY_MS.longest)) {
         throw new RangeError(`A switch delay of ${String(delay)} ms is outside the ${String(SWITCH_DELAY_MS.shortest)}–${String(SWITCH_DELAY_MS.longest)} ms seen.`);
       }
-      pageRequests.push(request);
+      if (recordHistory) pageRequests.push(request);
       const cancel = timer.schedule(() => {
         pending.delete(cancel);
         flip(pageIndex);
@@ -683,7 +682,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
       requireListeners();
       if (installed) throw new Error("The plugin is already installed.");
       installed = true;
-      pluginOperations.push("install");
+      if (recordHistory) pluginOperations.push("install");
       const collapse = options.collapseInstallWait === true;
       timer.schedule(() => {
         requireListeners().deviceConnected();
@@ -742,7 +741,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     },
 
     imageAt(slot) {
-      return imageCommands.findLast((command) => command.slot === slot)?.image;
+      return currentImages.get(slot);
     },
   };
 
@@ -752,7 +751,7 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
 
     restartPlugin() {
       if (!installed) throw new Error("The plugin is not installed.");
-      pluginOperations.push("restart");
+      if (recordHistory) pluginOperations.push("restart");
       requireListeners().deviceConnected();
       const page = shown === undefined ? undefined : pages[shown];
       if (page !== undefined) {

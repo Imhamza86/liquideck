@@ -3,6 +3,7 @@
 "@liquideck/stream-deck-app": patch
 ---
 
-Keep only the current images of visible slots in the simulator. The emulated
-app can also retain those images without keeping every image command, while
-its default remains the full command history.
+Keep the simulator's current images and diagnostics bounded as a deck runs.
+The emulated app keeps the latest image of each visible slot separately from
+its optional command, request, alert and plugin operation histories. History
+is recorded by default for tests that inspect those sequences.
