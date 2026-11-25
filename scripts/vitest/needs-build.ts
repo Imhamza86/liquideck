@@ -1,68 +1,83 @@
-/**
- * Whether the workspace's packages have to be built before tests run.
- *
- * A package needs building when its build output is missing, or when anything
- * it is built from is newer than that output. Nothing here runs a build: the
- * decision is separate so it can be proven on a temporary directory.
- */
+/** Input inventories and completion records for workspace test builds. */
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
-
-/** The build output a package's freshness is judged by: its main entry. */
-const OUTPUT_MARKER = join("dist", "index.js");
-
-/** The newest modification time under `path`, in milliseconds; `0` when it holds no file. */
-function newestMtime(path: string): number {
-  if (!existsSync(path)) return 0;
-  const stats = statSync(path);
-  if (!stats.isDirectory()) return stats.mtimeMs;
-  return readdirSync(path).reduce((newest, name) => Math.max(newest, newestMtime(join(path, name))), 0);
-}
-
-/**
- * The paths the build of the package in `dir` reads, as files or directories:
- * `src/`, `package.json`, `tsconfig.build.json`, every `api-extractor*.json`
- * and `sharedInputs`.
- *
- * @param dir - A package's directory.
- * @param sharedInputs - Files outside the package that every package's build reads, such as the base `tsconfig`.
- */
+/** The build inputs shared by full and focused test builds. */
 export function packageInputs(dir: string, sharedInputs: readonly string[] = []): string[] {
   return [
-    join(dir, "src"),
-    join(dir, "package.json"),
-    join(dir, "tsconfig.build.json"),
-    ...sharedInputs,
-    ...readdirSync(dir)
-      .filter((name) => name.startsWith("api-extractor") && name.endsWith(".json"))
-      .map((name) => join(dir, name)),
+    join(dir, "src"), join(dir, "package.json"), join(dir, "tsconfig.build.json"), join(dir, "etc"), ...sharedInputs,
+    ...readdirSync(dir).filter((name) => name.startsWith("api-extractor") && name.endsWith(".json")).sort().map((name) => join(dir, name)),
   ];
 }
 
-/**
- * Whether the build output of the package in `dir` is missing or older than
- * its inputs (see `packageInputs`).
- *
- * @param dir - A package's directory.
- * @param sharedInputs - Files outside the package that every package's build reads, such as the base `tsconfig`.
- */
-export function isPackageStale(dir: string, sharedInputs: readonly string[] = []): boolean {
-  const marker = join(dir, OUTPUT_MARKER);
-  if (!existsSync(marker)) return true;
-  const builtAt = statSync(marker).mtimeMs;
-  return packageInputs(dir, sharedInputs).some((input) => newestMtime(input) > builtAt);
+/** Files under a path in stable order; a missing path contributes no files. */
+function filesUnder(path: string): string[] {
+  if (!existsSync(path)) return [];
+  if (!statSync(path).isDirectory()) return [path];
+  return readdirSync(path).sort().flatMap((name) => filesUnder(join(path, name)));
 }
 
-/**
- * Whether any package under `packagesDir` is stale. One stale package makes
- * its dependents stale too, so the answer is for the workspace as a whole.
- *
- * @param packagesDir - The directory whose child directories are the packages.
- * @param sharedInputs - Files outside the packages that every package's build reads; a change to one rebuilds all.
- */
-export function needsBuild(packagesDir: string, sharedInputs: readonly string[] = []): boolean {
-  return readdirSync(packagesDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .some((entry) => isPackageStale(join(packagesDir, entry.name), sharedInputs));
+/** Hash file names and contents, detecting additions and removals as well as edits. */
+export function digest(base: string, paths: readonly string[]): string {
+  const hash = createHash("sha256");
+  for (const file of paths.flatMap(filesUnder)) {
+    hash.update(relative(base, file)).update("\0").update(readFileSync(file)).update("\0");
+  }
+  return hash.digest("hex");
+}
+
+/** A package's input identity and the paths its manifest promises consumers. */
+interface PackageRecord {
+  readonly dir: string;
+  readonly inputs: string;
+  readonly outputs: readonly string[];
+}
+
+/** Recursively collect local paths in the relevant package manifest fields. */
+function pathsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(pathsIn);
+  if (value !== null && typeof value === "object") return Object.values(value).flatMap(pathsIn);
+  return [];
+}
+
+/** The complete current inventory, ordered independently of filesystem enumeration. */
+export function buildInventory(packagesDir: string, sharedInputs: readonly string[]): PackageRecord[] {
+  return readdirSync(packagesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name)).map((entry) => {
+    const dir = join(packagesDir, entry.name);
+    const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Record<string, unknown>;
+    const declared = [...new Set([manifest["main"], manifest["types"], manifest["bin"], manifest["exports"]].flatMap(pathsIn))];
+    if (declared.some((path) => path.includes("*"))) throw new Error(`${dir} declares a wildcard output that cannot be checked.`);
+    const outputs = declared.map((path) => resolve(dir, path)).sort();
+    return { dir: entry.name, inputs: digest(dir, packageInputs(dir, sharedInputs)), outputs };
+  });
+}
+
+/** Whether the last successful build still matches its inputs and promised outputs. */
+export function needsBuild(packagesDir: string, sharedInputs: readonly string[], record: string): boolean {
+  try {
+    const current = buildInventory(packagesDir, sharedInputs);
+    const saved: unknown = JSON.parse(readFileSync(record, "utf8"));
+    return JSON.stringify(saved) !== JSON.stringify(current) || current.some((pkg) => pkg.outputs.some((path) => !existsSync(path)));
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
+/** Publish a successful build only if its inputs did not change and outputs exist. */
+export function writeBuildRecord(packagesDir: string, sharedInputs: readonly string[], record: string, before: readonly PackageRecord[]): void {
+  const after = buildInventory(packagesDir, sharedInputs);
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error("Build inputs changed during the build; retry the test run.");
+  const missing = after.flatMap((pkg) => pkg.outputs.filter((path) => !existsSync(path)));
+  if (missing.length > 0) throw new Error(`Build did not produce required outputs: ${missing.join(", ")}`);
+  mkdirSync(dirname(record), { recursive: true });
+  const temporary = `${record}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(after));
+    renameSync(temporary, record);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
