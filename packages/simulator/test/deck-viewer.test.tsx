@@ -32,8 +32,28 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import type { EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
+
+/** Observe the app the viewer hosts and, when requested, model a stalled image FIFO. */
+const probe = vi.hoisted(() => ({ app: undefined as EmulatedStreamDeckApp | undefined, stalled: false }));
+
+vi.mock("@liquideck/stream-deck-app", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@liquideck/stream-deck-app")>();
+  return {
+    ...original,
+    emulateStreamDeckApp(options: Parameters<typeof original.emulateStreamDeckApp>[0]) {
+      const timer = options.timer;
+      const elapsed = timer?.elapsed();
+      const app = original.emulateStreamDeckApp(probe.stalled && timer !== undefined && elapsed !== undefined
+        ? { ...options, timer: { ...timer, elapsed: () => elapsed } }
+        : options);
+      probe.app = app;
+      return app;
+    },
+  };
+});
 
 /** A world nothing comes back from: runs resolve to nothing, fetches, connections and kept-data reads stay open, and keeping is accepted. */
 const nowhere: World = {
@@ -314,6 +334,40 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("bounds retained records and repeated reports while an animated deck rotates pages and alerts", () => {
+    probe.stalled = true;
+    try {
+      const deck = defineDeck({
+        device: STREAM_DECK_PLUS_XL,
+        pages: [page("a", [at(0, 0, spinning)]), page("b", [at(0, 0, spinning)])],
+      });
+      const { time, logged, viewer, banner } = installed(deck);
+      const app = probe.app;
+      if (app === undefined) throw new Error("the viewer did not create an app");
+      let rotations = 0;
+      const rotate = (): void => {
+        const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+        void app.alertSlot(slot);
+        rotations += 1;
+        void app.showDevicePage(app.deviceId, rotations % 2);
+        if (rotations < 100) time.timer.schedule(rotate, 250);
+      };
+      time.timer.schedule(rotate, 250);
+      time.advance(25_000);
+      expect(rotations).toBe(100);
+      expect(app.imageAt(app.slotAt({ kind: "key", row: 0, column: 0 }))).toMatch(/^data:image\//);
+      expect(Number(banner().dataset["count"])).toBeGreaterThan(100);
+      expect(logged.filter((line) => line.includes("Over the frame budget"))).toHaveLength(1);
+      expect(app.imageCommands).toHaveLength(0);
+      expect(app.pageRequests).toHaveLength(0);
+      expect(app.alerts).toHaveLength(0);
+      expect(app.pluginOperations).toHaveLength(0);
+      viewer.stop();
+    } finally {
+      probe.stalled = false;
+    }
+  });
+
   it("reacts on entry but takes the same active data as a starting point after reload", async () => {
     const requests: string[] = [];
     let on = false;
