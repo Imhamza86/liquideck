@@ -10,7 +10,7 @@ import { scrubberOf } from "./source-client.js";
 import type { SecretRecorder } from "./secret-recorder.js";
 
 /** The only runtime writer, including its best-effort error fallback. */
-export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder } {
+export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder; protect(text: string): string } {
   const values: Record<string, string> = Object.create(null) as Record<string, string>;
   const record: SecretRecorder = (name, value) => {
     if (value === undefined || value === "") return;
@@ -27,6 +27,7 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
     } catch { /* The error sink is best effort. */ }
   };
   return {
+    protect: text => scrub().text(text),
     write(line) {
       const safe = scrub().text(line);
       try { (options.log ?? console.error)(safe); }

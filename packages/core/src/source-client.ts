@@ -8,7 +8,7 @@
 import { schemaFor, schemaViolations } from "./schema.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
-import { recordSecret } from "./secret-recorder.js";
+import { protectSecretText, recordSecret } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, MissingSecret } from "./types.js";
@@ -397,7 +397,7 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
 
   try {
     const data = await definition.fetch({ secrets, read: deck.read });
-    const violations = schemaViolations(definition.schema, data);
+    const violations = schemaViolations(definition.schema, data, text => scrub.text(protectSecretText(deck, text)));
     if (violations.length > 0) {
       return {
         event: {
