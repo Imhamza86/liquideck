@@ -75,7 +75,7 @@ import { BEAT_MS, IMAGES_PER_SECOND, type Control, type DeviceFacts, type DialNu
 
 import type { AppListeners, SlotCoordinates, SlotKind, StreamDeckApp } from "./app.js";
 import type { ProfileLayout } from "./profile-layout.js";
-import { nativeTimer, type Timer } from "./timer.js";
+import { MAX_TIMER_DELAY_MS, nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How long a page request takes to flip the device, in ms: the shortest and
@@ -747,6 +747,17 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     tap(key, heldMs = 0) {
       app.keyDown(key);
       if (heldMs === 0) app.keyUp(key);
+      else if (heldMs > MAX_TIMER_DELAY_MS && Number.isFinite(heldMs)) {
+        // A long hold uses the elapsed clock, so intermediate wakes cannot
+        // release the key before its requested duration has passed.
+        const due = timer.elapsed() + heldMs;
+        const wait = (): void => {
+          const remaining = due - timer.elapsed();
+          if (remaining <= 0) app.keyUp(key);
+          else timer.schedule(wait, Math.min(MAX_TIMER_DELAY_MS, Math.ceil(remaining)));
+        };
+        wait();
+      }
       else timer.schedule(() => { app.keyUp(key); }, heldMs);
     },
 

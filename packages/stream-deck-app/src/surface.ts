@@ -19,7 +19,9 @@
  * device's answer, the asked-for page's slots appearing, is not taken for a
  * flip of its own. Until that answer comes, slots that appear for a page the
  * device was moving away from are late news and do not move the deck back
- * (`findings/08-device-checks.md`).
+ * (`findings/08-device-checks.md`). If the current request fails while the
+ * deck still wants that page, it returns to the device's last observed page,
+ * including a page whose slots appeared during the request.
  *
  * Frames are drawn when something changed and on a timer otherwise: on the
  * frame tick while a tree moves, else when the deck says something next
@@ -39,7 +41,7 @@
 import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type KeptReceipt, type RetirementReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
-import { nativeTimer, type Timer } from "./timer.js";
+import { MAX_TIMER_DELAY_MS, nativeTimer, type Timer } from "./timer.js";
 
 /**
  * How a deck is hosted.
@@ -312,7 +314,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     // successive small frames cannot transmit faster than the shared rate.
     // Retain the requested frame line independently of the wall clock a
     // timeout observes: native callbacks can arrive just before that line.
-    cancel = timer.schedule(() => { draw(armedLine); }, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed())));
+    // Long deadlines need intermediate wake-ups: the timer contract only
+    // supports signed 32-bit delays. Drawing rechecks the deck's wall time
+    // and schedules whatever remains, including after a clock adjustment.
+    cancel = timer.schedule(() => { draw(armedLine); }, Math.min(MAX_TIMER_DELAY_MS, Math.max(ms, Math.ceil(nextDrawAt - timer.elapsed()))));
   }
 
   /** Move the deck clock to the wall clock. */
@@ -379,7 +384,10 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
         devices.set(deviceId, { shows: page, asked: undefined });
         return;
       }
-      if (known.asked.movingFrom.has(page)) return;
+      if (known.asked.movingFrom.has(page)) {
+        devices.set(deviceId, { shows: page, asked: known.asked });
+        return;
+      }
     }
     devices.set(deviceId, { shows: pages.includes(page) ? page : undefined, asked: undefined });
     if (page !== running.page) running.pageShown(page);
@@ -394,9 +402,21 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
       const movingFrom = new Set(known.asked?.movingFrom);
       movingFrom.add(showing);
       movingFrom.delete(page);
-      devices.set(deviceId, { shows: known.shows, asked: { page, movingFrom } });
+      const asked = { page, movingFrom };
+      devices.set(deviceId, { shows: known.shows, asked });
       app.showDevicePage(deviceId, pages.indexOf(page)).catch((error: unknown) => {
         options.log(`Failed to ask the device ${deviceId} to show the page ${JSON.stringify(page)}`, error);
+        const current = devices.get(deviceId);
+        // Only this request can revoke its pending state; an appearance or a
+        // newer request may already have established a different page.
+        if (stopped || current?.asked !== asked) return;
+        devices.set(deviceId, { shows: current.shows, asked: undefined });
+        const shown = current.shows;
+        if (shown !== undefined && running.page === page) {
+          input(`Showing the page ${JSON.stringify(shown)}`, () => { running.pageShown(shown); });
+        } else {
+          schedule(0);
+        }
       });
     }
   }
