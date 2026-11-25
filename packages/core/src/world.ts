@@ -25,7 +25,7 @@
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
-import { recordLogSecret } from "./log-sink.js";
+import { recordSecret } from "./secret-recorder.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -261,10 +261,11 @@ const NO_SECRETS: SecretStore = {
  * Read every secret a group or feed declares, or fail with a
  * {@link MissingSecretError} naming the first one that is not stored.
  */
-async function secretsFor(store: SecretStore, names: readonly string[], who: string): Promise<Readonly<Record<string, string>>> {
+async function secretsFor(store: SecretStore, names: readonly string[], who: string, request: object): Promise<Readonly<Record<string, string>>> {
   const secrets: Record<string, string> = {};
   for (const name of names) {
     const value = await store.read(name);
+    recordSecret(request, name, value);
     if (value === undefined || value === "") {
       throw new MissingSecretError(who, { name, howToStore: store.howToStore(name) });
     }
@@ -289,15 +290,7 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
-  const backing = options.secrets ?? NO_SECRETS;
-  const store: SecretStore = {
-    async read(name) {
-      const value = await backing.read(name);
-      recordLogSecret(world, name, value);
-      return value;
-    },
-    howToStore: name => backing.howToStore(name),
-  };
+  const store = options.secrets ?? NO_SECRETS;
   const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
@@ -307,10 +300,11 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const world: World = {
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
-      const secrets = await secretsFor(store, request.secrets, request.action);
+      const secrets = await secretsFor(store, request.secrets, request.action, request.context);
       request.context.signal.throwIfAborted();
       const scrub = scrubberOf(secrets);
-      const context = { ...request.context, secrets };
+      const { now, signal, after, read, write } = request.context;
+      const context = { now, signal, after, read, write, secrets };
       try {
         const next = await request.run(request.payload, context);
         return next ?? undefined;
@@ -341,7 +335,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     async connect(source, connection) {
       const internals = sourceInternals(source);
       if (internals.kind !== "feed") throw new TypeError(`${source.name} is a polled source; only a feed connects.`);
-      const secrets = await secretsFor(store, internals.secrets, source.name);
+      const secrets = await secretsFor(store, internals.secrets, source.name, connection);
       connection.signal.throwIfAborted();
       try {
         await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });

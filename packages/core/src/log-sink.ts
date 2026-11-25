@@ -3,31 +3,22 @@
  * JSON-escaped form. Unread declared values and other encodings are outside
  * this boundary. Each sink retains the mount's observed values while late
  * work can still report, even after the mount stops.
+ * Worlds must pass request contexts through or shallow-copy them; worlds
+ * that rebuild them do not preserve this protection (tracked in #463).
  */
 import { scrubberOf } from "./source-client.js";
-import type { World } from "./world.js";
-
-/** Active mounts observe reads from their live world without retaining stopped mounts. */
-const observers = new WeakMap<World, Set<(name: string, value: string) => void>>();
-
-/** Tell active mounts about a value read by their world. Empty values are not secrets. */
-export function recordLogSecret(world: World, name: string, value: string | undefined): void {
-  if (value === undefined || value === "") return;
-  for (const observe of observers.get(world) ?? []) observe(name, value);
-}
+import type { SecretRecorder } from "./secret-recorder.js";
 
 /** The only runtime writer, including its best-effort error fallback. */
-export function logSink(world: World, options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; close(): void } {
+export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder } {
   const values: Record<string, string> = Object.create(null) as Record<string, string>;
-  const listeners = observers.get(world) ?? new Set<(name: string, value: string) => void>();
-  observers.set(world, listeners);
-  const observe = (name: string, value: string) => {
+  const record: SecretRecorder = (name, value) => {
+    if (value === undefined || value === "") return;
     if (Object.values(values).includes(value)) return;
     let label = name;
     while (Object.hasOwn(values, label)) label += "_";
     values[label] = value;
   };
-  listeners.add(observe);
   const scrub = () => scrubberOf(values);
   const report = (error: unknown) => {
     try {
@@ -46,8 +37,6 @@ export function logSink(world: World, options: { readonly log?: (line: string) =
       }
     },
     report,
-    close() {
-      listeners.delete(observe);
-    },
+    record,
   };
 }

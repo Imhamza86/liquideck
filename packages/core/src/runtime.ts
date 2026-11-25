@@ -91,6 +91,7 @@ import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage,
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
+import { withSecretRecorder, type SecretRecorder } from "./secret-recorder.js";
 
 /**
  * How a deck is mounted.
@@ -1496,8 +1497,8 @@ class Running {
   private readonly log: (line: string) => void;
   /** Reports callback failures through the same protected output boundary. */
   private readonly reportLogFailure: (error: unknown) => void;
-  /** Stops observing new secret values when the mount ends. */
-  private readonly closeLog: () => void;
+  /** The sink's recorder follows each request that can read secrets. */
+  private readonly recordSecret: SecretRecorder;
   private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
@@ -1612,10 +1613,10 @@ class Running {
     this.page = startPage;
     this.checkDueSources();
     this.checkPresses();
-    const sink = logSink(options.world, options);
+    const sink = logSink(options);
     this.log = line => { sink.write(line); };
     this.reportLogFailure = error => { sink.report(error); };
-    this.closeLog = () => { sink.close(); };
+    this.recordSecret = sink.record;
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
@@ -2718,7 +2719,7 @@ class Running {
       this.bumpSource(state);
       this.logFailure(state, why);
     };
-    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
+    this.world.fetch(state.source, withSecretRecorder({ read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }, this.recordSecret)).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
@@ -2781,7 +2782,7 @@ class Running {
       this.settleStep(() => { this.notify(); });
     };
     this.world
-      .connect(state.source as Feed<unknown>, {
+      .connect(state.source as Feed<unknown>, withSecretRecorder({
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
@@ -2791,7 +2792,7 @@ class Running {
           }
         },
         signal: controller.signal,
-      })
+      }, this.recordSecret))
       .then(
         () => { again(false); },
         (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
@@ -4108,13 +4109,13 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const context: Omit<RunContext<string>, "secrets"> = {
+    const context: Omit<RunContext<string>, "secrets"> = withSecretRecorder({
       now: this.now(),
       signal,
       after,
       read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
-    };
+    }, this.recordSecret);
     let execution: Promise<Effects | undefined>;
     try {
       execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,
@@ -4671,7 +4672,6 @@ class Running {
       }
     }
     this.timers.clear();
-    this.closeLog();
   }
 
   private face(): MountedDeck {
