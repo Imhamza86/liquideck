@@ -31,6 +31,7 @@ export interface AppListeners {
 // @public
 export interface EmulatedAppOptions {
     readonly collapseInstallWait?: boolean;
+    readonly imageRetention?: "all" | "visible";
     readonly now?: () => number;
     readonly profile: ProfileLayout;
     readonly switchDelayMs?: number;

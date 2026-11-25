@@ -312,7 +312,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     }
   }
 
-  const app = emulateStreamDeckApp({ profile: layout, now, timer, collapseInstallWait: true, violation });
+  const app = emulateStreamDeckApp({ profile: layout, now, timer, collapseInstallWait: true, imageRetention: "visible", violation });
 
   /** Mark the page the device shows. */
   function deviceShows(page: string): void {

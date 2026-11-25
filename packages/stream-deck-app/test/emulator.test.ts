@@ -314,6 +314,45 @@ describe("keys and dials", () => {
 });
 
 describe("images", () => {
+  it("retains only the latest accepted image per visible slot when history is disabled", async () => {
+    const violations: string[] = [];
+    const { app, time } = installed(threePages(), { imageRetention: "visible", violation: (message) => { violations.push(message); } });
+    const keySlot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    const slice = app.slotAt({ kind: "slice", dial: 1 });
+    await app.setSliceImage(slice, GOOD_IMAGE);
+    for (let frame = 0; frame < 2_000; frame += 1) {
+      time.advance(10);
+      const image = `data:image/png;base64,${Buffer.from(String(frame)).toString("base64")}`;
+      await app.setKeyImage(keySlot, image);
+      expect(app.imageCommands.length).toBeLessThanOrEqual(2);
+      expect(app.imageAt(keySlot)).toBe(image);
+    }
+    const latest = app.imageAt(keySlot);
+    await app.setKeyImage(keySlot, "invalid");
+    expect(app.imageAt(keySlot)).toBe(latest);
+    app.restartPlugin();
+    expect(app.imageAt(keySlot)).toBe(latest);
+    expect(app.imageAt(slice)).toBe(GOOD_IMAGE);
+    app.swipe("next");
+    expect(app.imageAt(keySlot)).toBeUndefined();
+    expect(app.imageAt(slice)).toBeUndefined();
+    expect(app.imageCommands).toEqual([]);
+    await app.setKeyImage(keySlot, GOOD_IMAGE);
+    expect(app.imageCommands).toEqual([]);
+    expect(violations).toHaveLength(2);
+  });
+
+  it("keeps the complete image history by default, including departed slots", async () => {
+    const { app, time } = installed();
+    const slot = app.slotAt({ kind: "key", row: 0, column: 0 });
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    time.advance(10);
+    await app.setKeyImage(slot, GOOD_IMAGE);
+    app.swipe("next");
+    expect(app.imageCommands).toHaveLength(2);
+    expect(app.imageAt(slot)).toBe(GOOD_IMAGE);
+  });
+
   it("take each image sent to a visible slot", async () => {
     const { app } = installed();
     const slot = app.slotAt({ kind: "key", row: 1, column: 2 });

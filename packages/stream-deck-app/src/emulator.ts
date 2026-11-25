@@ -189,6 +189,12 @@ export interface EmulatedAppOptions {
   /** The deck's profile, from {@link profileLayout}: the pages and slots the device shows. */
   readonly profile: ProfileLayout;
   /**
+   * Which image commands to retain: all accepted commands by default, or
+   * only the latest for each visible slot. The latter discards a slot's
+   * image when it disappears, while preserving images across plugin restarts.
+   */
+  readonly imageRetention?: "all" | "visible";
+  /**
    * The wall clock for {@link PageRequest.at}, in milliseconds since the
    * epoch. Defaults to `Date.now`. Image backlog and delays use `timer`.
    */
@@ -261,7 +267,7 @@ export interface EmulatedStreamDeckApp extends StreamDeckApp {
   readonly deviceId: string;
   /** The installed profile's zero-based physical page indices, in profile order; logical names belong to the running deck. */
   readonly pages: readonly number[];
-  /** Every image command the surface has sent that the app took, oldest first. */
+  /** Accepted image commands, oldest first, subject to the configured retention. */
   readonly imageCommands: readonly ImageCommand[];
   /** Every page request the app acted on, oldest first. */
   readonly pageRequests: readonly PageRequest[];
@@ -539,6 +545,10 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
     if (wait > maxBacklogMs) {
       violation(`Over the frame budget: an image would wait ${wait.toFixed(2)} ms in the app's FIFO (limit ${String(maxBacklogMs)} ms).`);
     }
+    if (options.imageRetention === "visible") {
+      const previous = imageCommands.findIndex((entry) => entry.slot === slot);
+      if (previous !== -1) imageCommands.splice(previous, 1);
+    }
     imageCommands.push({ kind, slot, image });
     return Promise.resolve();
   }
@@ -564,6 +574,10 @@ function emulate(options: EmulatedAppSettings): { readonly app: EmulatedStreamDe
   function disappear(name: string, slot: string): void {
     visible.delete(slot);
     onPage.delete(name);
+    if (options.imageRetention === "visible") {
+      const previous = imageCommands.findIndex((entry) => entry.slot === slot);
+      if (previous !== -1) imageCommands.splice(previous, 1);
+    }
     requireListeners().slotDisappeared(slot);
   }
 
