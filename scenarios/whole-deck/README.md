@@ -690,9 +690,14 @@ The due-work research note now records a tested route that keeps a result with a
 
 This corrects the research note; it does not change the model instrument or earlier study evidence.
 
-
 ### Instrument change: 2026-11-24 — result-dependent changes
 
 The model now teaches the saved owed-moment route for a result-dependent change to another listed source. It distinguishes a waiting follow-on's loss at a boundary, a possible repeat of an admitted owed action, and the possibility that separately saved changes leave the other change lost.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+### Instrument change: 2026-11-24 — result delivery and saves
+
+The model now names the stored result's path through the owed piece's action payload and expected changes. It describes the stale source and warning after a failed save, and the effect of a later successful save on recovery.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
