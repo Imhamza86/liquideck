@@ -283,14 +283,24 @@ function describeKind(kind: ScalarKind): string {
  * values JSON cannot carry (`undefined`, `NaN`, infinities) by their own
  * names, since those are exactly the ones worth seeing in a message; and a
  * `Date` as `Date(...)` around its ISO string, or `Date(invalid)`, so it
- * never reads as the string JSON would make of it.
+ * never reads as the string JSON would make of it. Values that cannot be
+ * serialized or converted to text still have a readable fallback.
  */
 function show(value: unknown): string {
-  if (value instanceof Date) {
-    return `Date(${isMoment(value) ? value.toISOString() : "invalid"})`;
+  try {
+    if (value instanceof Date) {
+      return `Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`;
+    }
+    if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
+      return String(value);
+    }
+    const json: unknown = JSON.stringify(value);
+    return typeof json === "string" ? json : "<unprintable value>";
+  } catch {
+    try {
+      return String(value) || "<unprintable value>";
+    } catch {
+      return "<unprintable value>";
+    }
   }
-  if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
-    return String(value);
-  }
-  return JSON.stringify(value);
 }

@@ -392,23 +392,22 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
   }
   const scrub = scrubberOf(secrets);
 
-  let data: Data;
   try {
-    data = await definition.fetch({ secrets, read: deck.read });
+    const data = await definition.fetch({ secrets, read: deck.read });
+    const violations = schemaViolations(definition.schema, data);
+    if (violations.length > 0) {
+      return {
+        event: {
+          type: "failure",
+          message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+        },
+        cause: scrub.cause(violations),
+      };
+    }
+    return { event: { type: "data", data } };
   } catch (error: unknown) {
     return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }
-  const violations = schemaViolations(definition.schema, data);
-  if (violations.length > 0) {
-    return {
-      event: {
-        type: "failure",
-        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
-      },
-      cause: scrub.cause(violations),
-    };
-  }
-  return { event: { type: "data", data } };
 }
 
 /**

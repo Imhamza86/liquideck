@@ -2724,11 +2724,15 @@ class Running {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
-        const violations = schemaViolations(schemaFor(state.source.shape), data);
-        if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
-        else {
-          this.logRecovery(state);
-          this.takeReport(state, data, startedAt);
+        try {
+          const violations = schemaViolations(schemaFor(state.source.shape), data);
+          if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+          else {
+            this.logRecovery(state);
+            this.takeReport(state, data, startedAt);
+          }
+        } catch (error: unknown) {
+          failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         }
         this.settleStep(() => { this.notify(); });
       },
