@@ -669,3 +669,10 @@ The model’s [“One current moment”](../../deck-kit/skills/the-model/SKILL.m
 The “due timing and author guidance” entry does not name three things the model already taught when it was made: the begin falls back to the clock at derivation when an external change moved or removed the moment, a hold includes a wait for a later clock step, and the tick example of a moment due at 18:30 with a mount at 18:50.
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
+
+
+### Instrument change: 2026-11-24 — readiness and hold effects
+
+The model now distinguishes readiness on the clock from settlement on a piece's own timeline, and makes the piece's moment a lower bound even when readiness uses the derivation clock. It lists the hold's effects alongside the settlement cases and calls the tick following a body that outlasts its period a catching-up tick. The earlier count changed from “at most one additional moment” to “at most one moment” elapsed during a hold.
+
+These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
