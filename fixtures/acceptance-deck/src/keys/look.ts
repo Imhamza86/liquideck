@@ -42,7 +42,7 @@ export function kelvinColor(kelvin: number): Color {
 }
 
 /** A light's current colour: its hex, else its temperature, else white. */
-export function lightColor(light: { readonly hex: string | undefined; readonly kelvin: number | undefined }): Color {
+export function lightColor(light: { readonly hex?: string | undefined; readonly kelvin?: number | undefined }): Color {
   if (light.hex !== undefined) return light.hex as Color;
   return light.kelvin === undefined ? "#ffffff" : kelvinColor(light.kelvin);
 }

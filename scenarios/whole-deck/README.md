@@ -670,6 +670,14 @@ The “due timing and author guidance” entry does not name three things the mo
 
 These teaching changes apply to later runs; earlier instrument entries and study evidence remain unchanged.
 
+### Instrument change: 2026-11-24 — optional fields may be absent
+
+`deck-kit/agents/curator.md` and `deck-kit/skills/build-a-key/SKILL.md` now
+explain that a fetch may omit a `?` field or set it to `undefined`; either
+form reads as `undefined`. A `null` value is still refused.
+
+This teaching change applies to later runs. Earlier instrument entries and
+study evidence remain unchanged.
 
 ### Instrument change: 2026-11-24 — readiness and hold effects
 
