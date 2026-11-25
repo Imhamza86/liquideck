@@ -1,4 +1,5 @@
 /** Storage invalidation must survive the worker's asynchronous module load. */
+import { noSecrets } from "@liquideck/core";
 import type { EventEmitter } from "node:events";
 import { STREAM_DECK_PLUS_XL, defineDeck, liveWorld, mountDeck, page, type Deck } from "@liquideck/core";
 import { expect, it, vi } from "vitest";
@@ -47,7 +48,7 @@ it("applies an invalidation received before mount before delivering the later st
   expect(control.sent).not.toContainEqual(expect.objectContaining({ type: "failed" }));
   expect(control.order).toEqual(["invalidated", "mounted"]);
   expect(control.invalidate).toHaveBeenCalledTimes(1);
-  const receipt = mountDeck(deck, { at: new Date(0), world: liveWorld() }).retirement.receipt;
+  const receipt = mountDeck(deck, { secrets: noSecrets, at: new Date(0), world: liveWorld() }).retirement.receipt;
   port.emit("message", { type: "hold", receipt, inherited: true, confirmed: false } satisfies ToWorker);
   expect(control.receive).toHaveBeenCalledWith(receipt);
 });

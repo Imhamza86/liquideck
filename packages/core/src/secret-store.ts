@@ -43,6 +43,16 @@ export interface SecretStore {
 }
 
 /**
+ * The store for a host with no secrets. Every name reads as missing.
+ *
+ * @public
+ */
+export const noSecrets: SecretStore = {
+  read: () => Promise.resolve(undefined),
+  howToStore: () => "This host has no secret store, as when the simulator is started with --no-secrets.",
+};
+
+/**
  * Why a world could not fetch a source, connect a feed or perform a run: a
  * secret it declares is not stored, or is stored empty.
  *

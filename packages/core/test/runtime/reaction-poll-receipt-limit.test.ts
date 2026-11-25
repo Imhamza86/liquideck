@@ -1,4 +1,5 @@
 /** A poll's receipt time can outlive the data sampled during a push. */
+import { noSecrets } from "../../src/index.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineSource, mountDeck, page, reaction, type View, type World } from "../../src/index.js";
 import { MONDAY, recordingWorld } from "./helpers.js";
@@ -18,14 +19,14 @@ it.each([false, true])("limit: a poll received after the old entry can repeat it
     const read = (view: View) => (!clock || view.now.getTime() >= 0) && view.data(source).value?.on ? "on" : undefined;
     const definition = (who: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "switch", read, enter: item => mark(`${who}:${item}`) })] });
     const aw = recordingWorld();
-    const old = mountDeck(definition("old"), { at: MONDAY, world: aw.world, now: () => now });
+    const old = mountDeck(definition("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now });
     aw.answer(source, { on: false }); await settle();
     now += 25_000;
     const bw = recordingWorld();
     const pending: { value: boolean; resolve: (value: { on: boolean }) => void }[] = [];
     const world: World = { ...bw.world, fetch: () => new Promise(resolve => { pending.push({ value: sampled, resolve }); }) };
     const logs: string[] = [];
-    const candidate = mountDeck(definition("new"), { at: new Date(now), committed: false, world, now: () => now, log: line => { logs.push(line); } });
+    const candidate = mountDeck(definition("new"), { secrets: noSecrets, at: new Date(now), committed: false, world, now: () => now, log: line => { logs.push(line); } });
     expect(pending.map(poll => poll.value)).toEqual([false]);
     if (!late) { pending[0]?.resolve({ on: pending[0].value }); await settle(); }
     now = MONDAY.getTime() + 30_000; sampled = true;

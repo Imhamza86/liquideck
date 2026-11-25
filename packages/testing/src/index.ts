@@ -74,6 +74,7 @@ import {
   assertDueSourceRegistration,
   defineActions,
   mountDeck,
+  noSecrets,
   type Action,
   type Connection,
   type Deck,
@@ -845,6 +846,7 @@ export async function startDeck(deck: Deck, options: StartDeckOptions): Promise<
   const running = mountDeck(deck, {
     at: localTime(options.at),
     world,
+    secrets: noSecrets,
     log: (line) => {
       if (!line.includes(standInFailed)) logged.push(line);
     },

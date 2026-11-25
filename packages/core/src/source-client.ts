@@ -6,6 +6,7 @@
  */
 
 import { schemaFor, schemaViolations } from "./schema.js";
+import { declareSecretNames } from "./secret-names.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { recordSecret } from "./secret-recorder.js";
@@ -147,9 +148,11 @@ export function compileSource<const Shape extends DataShape, const Secret extend
   }
   const secrets: readonly string[] = spec.secrets ?? [];
   checkSecretNames(`Source ${JSON.stringify(spec.name)}`, secrets);
+  const schema = schemaFor(spec.shape);
+  declareSecretNames(secrets);
   return {
     name: spec.name,
-    schema: schemaFor(spec.shape),
+    schema,
     cadenceMs,
     secrets,
     fetch: (context) => spec.fetch(context),

@@ -1,4 +1,5 @@
 /** A connection with no events cannot replace a predecessor's event-derived point. */
+import { noSecrets } from "../../src/index.js";
 import {expect,it} from "vitest";
 import {STREAM_DECK_PLUS_XL,action,defineActions,defineDeck,defineFeed,mountDeck,page,reaction,state,type Connection,type View,type World} from "../../src/index.js";
 import {MONDAY,flush,recordingWorld} from "./helpers.js";
@@ -13,10 +14,10 @@ it("waits for an event before evaluating an empty-feed fallback on replacement",
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => view.data(presence).value?.at(-1)?.where ?? "unknown";
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ where: "home" }); await flush();
   now = T0 + 5_000; const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 6_000; candidate.commit(old.retire()); await flush();
   expect(marks(b)).toEqual([]);
   now = T0 + 20_000; b.conns[0]?.emit({ where: "home" }); await flush();
@@ -32,10 +33,10 @@ it("retains the inherited item while the new connection has no events", async ()
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => view.data(presence).value?.at(-1)?.where;
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ where: "home" }); await flush();
   now = T0 + 5_000; const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 6_000; candidate.commit(old.retire()); await flush();
   expect(marks(b)).toEqual([]);
   now = T0 + 20_000; b.conns[0]?.emit({ where: "home" }); await flush();
@@ -51,8 +52,8 @@ it("continues a UI-derived reading when both connections are empty",async()=>{
   const {mark}=defineActions({mark:action<number>(()=>undefined)});
   const read=(view:View)=>{view.data(feed);return view.state(mode);};
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"empty pair",read,enter:mark})]});
-  const aw=feedWorld();const a=mountDeck(definition,{at:MONDAY,world:aw.world,now:()=>now});await flush();
-  now+=5_000;const bw=feedWorld();const b=mountDeck(definition,{at:new Date(now),committed:false,world:bw.world,now:()=>now});await flush();
+  const aw=feedWorld();const a=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:aw.world,now:()=>now});await flush();
+  now+=5_000;const bw=feedWorld();const b=mountDeck(definition,{ secrets: noSecrets,at:new Date(now),committed:false,world:bw.world,now:()=>now});await flush();
   now+=1_000;b.commit(a.retire());now+=1_000;b.perform(mode.next());await flush();
   expect(marks(bw)).toEqual([1]);a.stop();b.stop();
 });

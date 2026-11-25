@@ -1,16 +1,15 @@
 /**
- * Protect runtime output from values read during the mount, in raw and
- * JSON-escaped form. Unread declared values and other encodings are outside
- * this boundary. Each sink retains the mount's observed values while late
- * work can still report, even after the mount stops.
- * Worlds must pass request contexts through or shallow-copy them; worlds
- * that rebuild them do not preserve this protection (tracked in #463).
+ * Protect runtime output from declared secret values read from the store,
+ * in raw and JSON-escaped form. Each sink retains values seen during the
+ * mount while late work can still report, even after the mount stops.
+ * Values never obtained from the store and other encodings are outside this
+ * boundary.
  */
 import { scrubberOf } from "./source-client.js";
 import type { SecretRecorder } from "./secret-recorder.js";
 
 /** The only runtime writer, including its best-effort error fallback. */
-export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder } {
+export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder; hold(): () => void } {
   const values: Record<string, string> = Object.create(null) as Record<string, string>;
   const record: SecretRecorder = (name, value) => {
     if (value === undefined || value === "") return;
@@ -26,17 +25,44 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
       console.error(scrub().text(`Deck callback failed: ${detail}`));
     } catch { /* The error sink is best effort. */ }
   };
+  /** Pending reads hold every later message, including fallback reports, in order. */
+  let holds = 0;
+  let draining = false;
+  const queue: (() => void)[] = [];
+  const drain = () => {
+    if (draining) return;
+    draining = true;
+    try {
+      while (holds === 0 && queue.length > 0) queue.shift()?.();
+    } finally { draining = false; }
+  };
   return {
     write(line) {
-      const safe = scrub().text(line);
-      try { (options.log ?? console.error)(safe); }
-      catch (error) {
-        if (safe.includes(": what was due at ") || safe.includes(": what is due could not be worked out: ")) {
-          try { console.error(scrub().text(`${safe.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`)); } catch { /* The error sink is best effort. */ }
-        } else report(error);
-      }
+      queue.push(() => {
+        const safe = scrub().text(line);
+        try { (options.log ?? console.error)(safe); }
+        catch (error) {
+          if (safe.includes(": what was due at ") || safe.includes(": what is due could not be worked out: ")) {
+            try { console.error(scrub().text(`${safe.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`)); } catch { /* The error sink is best effort. */ }
+          } else report(error);
+        }
+      });
+      drain();
     },
-    report,
+    report(error) {
+      queue.push(() => { report(error); });
+      drain();
+    },
+    hold() {
+      holds += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds -= 1;
+        drain();
+      };
+    },
     record,
   };
 }

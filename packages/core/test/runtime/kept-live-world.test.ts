@@ -5,6 +5,7 @@
  * optional field omitted), §6 (data that no longer fits is set aside at the
  * first write) and §9 (`LiveWorldOptions.kept`, `KeptStore`).
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { action, defineActions, defineKeptSource, defineSource, liveWorld, mountDeck, type KeptStore } from "../../src/index.js";
@@ -51,7 +52,7 @@ function storage(initial: Readonly<Record<string, string>> = {}) {
 
 /** Mount an empty deck on a world, start a kept source and let the run of `effects` reach it. */
 async function mounted(world: ReturnType<typeof liveWorld>, lines: string[] = []) {
-  const running = mountDeck(onePage(), { at: MONDAY, world, log: (line) => lines.push(line) });
+  const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
   running.read(focus);
   await flush();
   return running;
@@ -123,7 +124,7 @@ describe("a live world with a KeptStore", () => {
   it("gives a polled source's fetch the deck's read of a kept source", async () => {
     const kept = storage({ focus: '{"pausedLeftMs":1000}' });
     const left = defineSource({ name: "left", shape: { ms: "integer" }, fetch: async ({ read }) => ({ ms: (await read(focus)).pausedLeftMs ?? 0 }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: liveWorld({ kept: kept.kept }) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: liveWorld({ kept: kept.kept }) });
     running.read(left);
     await flush();
     await flush();

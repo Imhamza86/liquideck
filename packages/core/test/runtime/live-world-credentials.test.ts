@@ -12,7 +12,8 @@ describe("live world credential-bearing callbacks", () => {
       fail: action((_: undefined, { secrets }) => { throw new Error(`action rejected ${secrets.first} and ${secrets.second}`); }),
     });
     const feed = defineFeed({ name: "updates", keep: 1, shape: {}, secrets: ["first", "second"], connect: ({ secrets }) => { throw new Error(`feed rejected ${secrets.first} and ${secrets.second}`); } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: fail() })), { at: MONDAY, world: liveWorld({ secrets: storeWith(values) }), log: line => lines.push(line) });
+    const mountStore1 = storeWith(values);
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null, tap: fail() })), { secrets: mountStore1, at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: line => lines.push(line) });
     tap(deck, 0, 0);
     await flush();
     expect(lines.some(line => line.includes("action rejected"))).toBe(true);
@@ -26,7 +27,8 @@ describe("live world credential-bearing callbacks", () => {
     const { fail } = defineActions({ secrets: ["first", "second"] }, {
       fail: action((_: undefined, { secrets }) => { throw new Error(`rejected ${secrets.second}`); }),
     });
-    const deck = mountDeck(oneKey(key({ show: () => null, tap: fail() })), { at: MONDAY, world: liveWorld({ secrets: storeWith({ first: "secret second", second: "dummy-value" }) }), log: line => lines.push(line) });
+    const mountStore2 = storeWith({ first: "secret second", second: "dummy-value" });
+    const deck = mountDeck(oneKey(key({ show: () => null, tap: fail() })), { secrets: mountStore2, at: MONDAY, world: liveWorld({ secrets: mountStore2 }), log: line => lines.push(line) });
     tap(deck, 0, 0);
     await flush();
     expect(lines.join("\n")).toContain("rejected");
@@ -40,8 +42,9 @@ describe("live world credential-bearing callbacks", () => {
     let reads = 0;
     const calls: string[] = [];
     const { run } = defineActions({ exclusive: true, secrets: ["token"] }, { run: action((value: string) => { calls.push(value); }) });
-    const deck = mountDeck(onePage(across(0, 0, [key({ show: () => null, tap: run("old") }), key({ show: () => null, tap: run("new") })])), {
-      at: MONDAY, world: liveWorld({ secrets: { read: () => ++reads === 1 ? first.promise : Promise.resolve("dummy"), howToStore: () => "store token" } }), log: () => undefined,
+    const mountStore3 = { read: () => ++reads === 1 ? first.promise : Promise.resolve("dummy"), howToStore: () => "store token" };
+    const deck = mountDeck(onePage(across(0, 0, [key({ show: () => null, tap: run("old") }), key({ show: () => null, tap: run("new") })])), { secrets: mountStore3,
+      at: MONDAY, world: liveWorld({ secrets: mountStore3 }), log: () => undefined,
     });
     tap(deck, 0, 0);
     tap(deck, 0, 1);
@@ -56,7 +59,8 @@ describe("live world credential-bearing callbacks", () => {
     const secret = Promise.withResolvers<string | undefined>();
     let calls = 0;
     const feed = defineFeed({ name: "updates", keep: 1, shape: {}, secrets: ["token"], connect: () => { calls += 1; return Promise.resolve(); } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world: liveWorld({ secrets: { read: () => secret.promise, howToStore: () => "store token" } }), log: () => undefined });
+    const mountStore4 = { read: () => secret.promise, howToStore: () => "store token" };
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { secrets: mountStore4, at: MONDAY, world: liveWorld({ secrets: mountStore4 }), log: () => undefined });
     deck.stop();
     secret.resolve("dummy");
     await flush();

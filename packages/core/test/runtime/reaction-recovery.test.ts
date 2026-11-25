@@ -2,6 +2,7 @@
  * Failed reads retain inherited points; retry permission belongs to the observing reaction.
  * Withheld permission models an unconfirmed writer, whose later confirmation can allow a retry.
  */
+import { noSecrets } from "../../src/index.js";
 import { olderEvidence } from "./reaction-history-fixtures.js";
 import { snapshotOf } from "../../src/reaction-history.js";
 import { expect, it } from "vitest";
@@ -23,7 +24,7 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   };
   const visible = key({ read: view => view.data(dnd), show: () => null });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, visible)])], reactions: [reaction({ name: "focusMode", read, enter: mark })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world }); await flush();
+  const aWorld = recordingWorld(); const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aWorld.world }); await flush();
   a.perform(quiet()); a.perform(quiet()); a.perform(quiet()); await flush();
   a.perform(start()); a.perform(start()); a.perform(start()); a.perform(start()); await flush();
   const history = a.retire();
@@ -31,7 +32,7 @@ it.each([true, false])("keeps a deep point through a transient focus failure (in
   expect(snapshotOf(history).kept.find(report => report.name === focus.name)?.saved?.revision).toBe(4);
   expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.saved?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; let attempts = 0;
-  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
+  const b = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
     if (source.name !== focus.name) return Promise.resolve({ on: true, n: 3 });
     attempts += 1;
     return attempts === 1 ? Promise.reject(new Error("focus temporarily unavailable")) : Promise.resolve({ running: true, n: 4 });
@@ -56,14 +57,14 @@ it("waits for a calendar value after a failed first poll before comparing quiet"
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => view.data(calendar).value?.meeting === true ? view.data(dnd).value?.on === true ? "quiet" : "meeting" : "idle";
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "meetingLights", read, enter: mark })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world });
+  const aWorld = recordingWorld(); const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aWorld.world });
   aWorld.answer(calendar, { meeting: false }); await flush();
   // Load DND independently so the meeting is a real transition, not its first report.
   a.read(dnd); await flush();
   a.advanceTo(later(1_000)); aWorld.answer(calendar, { meeting: true }); await flush();
   const history = a.retire(); expect(snapshotOf(history).readings[0]?.item).toBe("quiet");
   const bWorld = recordingWorld(); const logs: string[] = []; let polls = 0;
-  const b = mountDeck(definition, { at: later(2_000), committed: false, world: { ...bWorld.world,
+  const b = mountDeck(definition, { secrets: noSecrets, at: later(2_000), committed: false, world: { ...bWorld.world,
     fetch: () => { polls += 1; return polls === 1 ? Promise.reject(new Error("calendar unavailable")) : Promise.resolve({ meeting: true }); },
     load: () => Promise.resolve({ on: true }),
   }, log: line => { logs.push(line); } });
@@ -94,7 +95,7 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
     return view.data(focus).value?.running === false ? "idle" : "focusing";
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "failed walk", read, enter: mark })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, log: () => undefined }); await flush();
+  const aWorld = recordingWorld(); const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aWorld.world, log: () => undefined }); await flush();
   a.perform(quiet()); a.perform(quiet()); await flush();
   aWorld.failing.save = "disk full"; a.perform(quiet()); a.perform(end()); await flush();
   const history = a.retire();
@@ -105,7 +106,7 @@ it.each([true, false])("does not baseline disk-full recovery after a failed focu
   expect(snapshotOf(history).kept.find(report => report.name === dnd.name)?.held?.revision).toBe(3);
   const bWorld = recordingWorld(); const logs: string[] = []; const during: string[][] = [];
   const focusLoad = Promise.withResolvers<unknown>(); let attempts = 0; let replayed = false;
-  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
+  const b = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...bWorld.world, canRetryLoad: () => retryAllowed, load: source => {
     if (source.name === dnd.name) return Promise.resolve({ n: 2 });
     attempts += 1;
     return attempts === 1 ? Promise.reject(new Error("focus load failed")) : focusLoad.promise;
@@ -133,9 +134,9 @@ it("does not grant retries from successful reports outside the reaction's reads"
   const input = state({ initial: 0, on: { pulse: (n: number) => n + 1 } });
   const visible = key({ read: view => view.data(reports), show: () => null });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, visible)])], reactions: [reaction({ name: "scoped", read: view => view.data(kept).value?.n, enter: [] })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world }); aWorld.answer(reports, { n: 0 }); await flush();
+  const aWorld = recordingWorld(); const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aWorld.world }); aWorld.answer(reports, { n: 0 }); await flush();
   const bWorld = recordingWorld(); let attempts = 0;
-  const b = mountDeck(definition, { at: later(1_000), committed: false, world: { ...bWorld.world, load: () => {
+  const b = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...bWorld.world, load: () => {
     attempts += 1; return Promise.reject(new Error("kept unavailable"));
   } }, log: () => undefined });
   b.commit(a.retire()); await flush(); expect(attempts).toBe(1);

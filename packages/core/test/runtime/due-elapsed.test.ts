@@ -7,6 +7,7 @@
  *
  * @see ../../../../docs/research/due-work.md (§4 "A moment that elapses behind an open piece", §6 "C3 cases")
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, showPage, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordingWorld } from "./helpers.js";
@@ -70,7 +71,7 @@ const deckOf = (sources: readonly KeptSource<unknown>[]) => defineDeck({ device:
 interface Mounted { readonly running: MountedDeck; readonly recording: RecordingWorld; readonly logs: string[] }
 function mount(sources: readonly KeptSource<unknown>[], moment: Date, recording: RecordingWorld = recordingWorld(), world: World = recording.world): Mounted {
   const logs: string[] = [];
-  const running = mountDeck(deckOf(sources), { at: moment, world, log: line => { logs.push(line); } });
+  const running = mountDeck(deckOf(sources), { secrets: noSecrets, at: moment, world, log: line => { logs.push(line); } });
   return { running, recording, logs };
 }
 
@@ -413,7 +414,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
     } };
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [q, r], pages: [page("home", []), page("p2", [])],
       reactions: [reaction({ name: "pager", read: view => view.page, enter: shown => shown === "p2" ? ping() : [] })] });
-    const running = mountDeck(deck, { at: MONDAY, world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world, log: line => { logs.push(line); } }); await deliver();
     running.advanceTo(s(0.5)); await runOf(recording, "endQ").request.context.write(q, data => ({ ...data, note: 1 }));
     running.advanceTo(s(1.5));
     if (when === "after perform returns") refused = writeQ(contextOf(recording, "hit"));
@@ -684,7 +685,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("touched sour
       read: view => { if (view.page === "other" && !advanced) { advanced = true; running.advanceTo(s(3)); } return undefined; },
       enter: () => [],
     })] });
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world }); await deliver();
     running.advanceTo(s(1)); await contextOf(recording, "remind", "a").write(r.source, data => without(data, "a"));
     running.advanceTo(s(1.5)); runOf(recording, "remind", "a").work(showPage("other")); await deliver();
     expect(advanced).toBe(true); expect(reminded(recording)).toEqual(["a", "b"]);

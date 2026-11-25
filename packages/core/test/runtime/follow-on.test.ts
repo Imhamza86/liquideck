@@ -10,6 +10,7 @@
  * @see ../../src/types.ts `ActionDo.whenWorked`
  * @see ../../src/runtime.ts `MountedDeck`, `MountOptions.log`
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { action, at, container, defineActions, key, mountDeck, showPage, state, type Do, type Effects, type Press } from "../../src/index.js";
@@ -22,7 +23,7 @@ const { launch } = defineActions({ launch: action<string>(() => undefined) });
 function deckWith(tapEffects: Effects | (() => Effects)) {
   const recording = recordingWorld();
   const logged: string[] = [];
-  const running = mountDeck(oneKey(key({ show: () => label("x"), tap: tapEffects })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+  const running = mountDeck(oneKey(key({ show: () => label("x"), tap: tapEffects })), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
   const started = () => recording.runs.map(({ request }) => `${request.action} ${String(request.payload)}`);
   return { recording, logged, running, started };
 }
@@ -146,7 +147,7 @@ describe("a run's follow-on", () => {
     const otherChime = defineActions({ chime: action<string>(() => undefined) }).chime;
     const recording = recordingWorld();
     const logged: string[] = [];
-    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: () => openApp("a").whenWorked(chime("follow-on")) })), at(0, 1, key({ show: () => label("y"), tap: () => otherChime("press") }))), {
+    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: () => openApp("a").whenWorked(chime("follow-on")) })), at(0, 1, key({ show: () => label("y"), tap: () => otherChime("press") }))), { secrets: noSecrets,
       at: MONDAY,
       world: recording.world,
       log: (line) => logged.push(line),
@@ -229,7 +230,7 @@ describe("a follow-on, checked when its press is admitted", () => {
   /** A deck whose keys at row 0 have these taps, in order, on a recording world. */
   function deckOf(...taps: readonly Press<unknown>[]) {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(...taps.map((each, column) => at(0, column, key({ show: () => label("x"), tap: each })))), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(...taps.map((each, column) => at(0, column, key({ show: () => label("x"), tap: each })))), { secrets: noSecrets, at: MONDAY, world: recording.world });
     const started = () => recording.runs.map(({ request }) => request.action);
     return { recording, running, started };
   }
@@ -243,7 +244,7 @@ describe("a follow-on, checked when its press is admitted", () => {
   it("refuses a press written as a value, in a container's content that mount cannot read, whose follow-on shows a page no page has", () => {
     const recording = recordingWorld();
     const row = container({ area: { rows: 1, columns: 1 }, shows: () => "open", content: () => [key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })] });
-    const running = mountDeck(onePage(at(0, 0, row)), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, row)), { secrets: noSecrets, at: MONDAY, world: recording.world });
     expect(() => { tap(running, 0, 0); }).toThrow('A follow-on in the key at p 0,0 shows the page "nowhere"');
     expect(recording.runs).toEqual([]);
   });
@@ -280,7 +281,7 @@ describe("a follow-on in a press that is a value, read at mount", () => {
   it("refuses a key placed twice whose press's follow-on sends a message", () => {
     const mode = state({ initial: 0, on: { end: () => 1 } });
     const leave = key({ show: () => label("x"), tap: openApp("a").whenWorked(mode.end()) });
-    expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { at: MONDAY, world: recordingWorld().world })).toThrow(
+    expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world })).toThrow(
       "The key at p 0,0 is also at p 0,1, and its presses change UI state",
     );
   });
@@ -288,20 +289,20 @@ describe("a follow-on in a press that is a value, read at mount", () => {
   it("refuses a key placed twice whose message is two follow-ons deep", () => {
     const mode = state({ initial: 0, on: { end: () => 1 } });
     const leave = key({ show: () => label("x"), tap: openApp("a").whenWorked(launch("b").whenWorked(mode.end())) });
-    expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { at: MONDAY, world: recordingWorld().world })).toThrow(
+    expect(() => mountDeck(onePage(at(0, 0, leave), at(0, 1, leave)), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world })).toThrow(
       "The key at p 0,0 is also at p 0,1, and its presses change UI state",
     );
   });
 
   it("refuses a follow-on that shows a page no page has, naming the follow-on", () => {
-    expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })), { at: MONDAY, world: recordingWorld().world })).toThrow(
+    expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(showPage("nowhere")) })), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world })).toThrow(
       'A follow-on in the key at p 0,0 shows the page "nowhere"',
     );
   });
 
   it("refuses a follow-on that fires a different action under a name the press already fires", () => {
     const other = defineActions({ openApp: action<string>(() => undefined) }).openApp;
-    expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(other("b")) })), { at: MONDAY, world: recordingWorld().world })).toThrow(
+    expect(() => mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a").whenWorked(other("b")) })), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world })).toThrow(
       'The key at p 0,0 fires an action named "openApp", and a follow-on in the key at p 0,0 fires a different action with that name.',
     );
   });
@@ -310,7 +311,7 @@ describe("a follow-on in a press that is a value, read at mount", () => {
     const chimeA = defineActions({ chime: action(() => undefined) }).chime;
     const chimeB = defineActions({ chime: action(() => undefined) }).chime;
     const mount = (first: Do, second: Do) =>
-      mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: first })), at(0, 1, key({ show: () => label("y"), tap: second }))), { at: MONDAY, world: recordingWorld().world });
+      mountDeck(onePage(at(0, 0, key({ show: () => label("x"), tap: first })), at(0, 1, key({ show: () => label("y"), tap: second }))), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
     expect(() => mount(openApp("a").whenWorked(chimeA()), openApp("b").whenWorked(chimeB()))).toThrow('fires an action named "chime"');
     expect(() => mount(openApp("a").whenWorked(chimeA()), chimeB())).toThrow('fires an action named "chime"');
     expect(() => mount(chimeB(), openApp("a").whenWorked(chimeA()))).toThrow('fires an action named "chime"');
@@ -318,6 +319,6 @@ describe("a follow-on in a press that is a value, read at mount", () => {
 
   it("accepts a key placed twice whose follow-on only fires actions and shows pages", () => {
     const go = key({ show: () => label("x"), tap: openApp("a").whenWorked([launch("b"), showPage("p")]) });
-    expect(() => mountDeck(onePage(at(0, 0, go), at(0, 1, go)), { at: MONDAY, world: recordingWorld().world })).not.toThrow();
+    expect(() => mountDeck(onePage(at(0, 0, go), at(0, 1, go)), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world })).not.toThrow();
   });
 });

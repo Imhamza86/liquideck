@@ -1,5 +1,6 @@
 /** Values read during a mount must not reach its runtime log lines. */
-import { readFileSync } from "node:fs";
+import { noSecrets } from "../../src/index.js";
+import { readFileSync, readdirSync } from "node:fs";
 import { format } from "node:util";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -7,16 +8,19 @@ import { describe, expect, it, vi } from "vitest";
 import { action, defineActions, defineFeed, defineKeptSource, defineSource, key, liveWorld, mountDeck } from "../../src/index.js";
 import { scrubberOf } from "../../src/source-client.js";
 import { logSink } from "../../src/log-sink.js";
+import { logSecretReads } from "../../src/log-secret-reads.js";
+import { declareSecretNames } from "../../src/secret-names.js";
 import { MONDAY, flush, later, oneKey, onePage, storeWith, tap } from "./helpers.js";
 
 describe("runtime log protection", () => {
   it.each(["forwarded", "copied"] as const)("protects a feed violation through a world with %s context", async mode => {
     const token = 'dummy-tok"en';
     const lines: string[] = [];
-    const inner = liveWorld({ secrets: storeWith({ token }) });
+    const store = storeWith({ token });
+    const inner = liveWorld({ secrets: store });
     const world = { ...inner, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, mode === "copied" ? { ...connection } : connection) };
     const feed = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets, emit }) => { emit({ n: secrets.token as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => view.data(feed), show: () => null })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("event outside its shape was dropped");
     expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
@@ -26,13 +30,14 @@ describe("runtime log protection", () => {
   it.each(["forwarded", "copied"] as const)("protects a write failure through a world with %s context", async mode => {
     const token = 'dummy-tok"en';
     const lines: string[] = [];
-    const inner = liveWorld({ secrets: storeWith({ token }) });
+    const store = storeWith({ token });
+    const inner = liveWorld({ secrets: store });
     const world = { ...inner, perform: (request: Parameters<typeof inner.perform>[0]) => inner.perform(mode === "copied" ? { ...request, context: { ...request.context } } : request) };
     const counter = defineKeptSource({ name: "counter", shape: { n: "integer" }, initial: { n: 0 } });
     const { change } = defineActions({ secrets: ["token"] }, { change: action(async (_: undefined, { secrets, write }) => {
       await write(counter, () => { throw new Error(`write refused ${secrets.token}`); });
     }) });
-    const deck = mountDeck(oneKey(key({ show: () => null, tap: change() })), { at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ show: () => null, tap: change() })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
     tap(deck, 0, 0);
     await flush();
     expect(lines.some(line => line.includes("write") && line.includes("refused"))).toBe(true);
@@ -44,13 +49,15 @@ describe("runtime log protection", () => {
     const token = 'fixture-tok"en';
     const lines: string[] = [];
     let emit: ((event: { n: number }) => void) | undefined;
-    const inner = liveWorld({ secrets: storeWith({ token }) });
+    const store = storeWith({ token });
+    const inner = liveWorld({ secrets: store });
     const world = { ...inner, fetch: (source: Parameters<typeof inner.fetch>[0], reads: Parameters<typeof inner.fetch>[1]) => inner.fetch(source, mode === "copied" ? { ...reads } : reads) };
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: () => Promise.resolve({ n: 1 }) });
     const feed = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), { at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(feed); }, show: () => null })), { secrets: store, at: MONDAY, world, log: line => lines.push(line) });
     await flush();
     emit?.({ n: token as unknown as number });
+    await flush();
     expect(lines.join("\n")).toContain("dropped");
     expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
     deck.stop();
@@ -59,14 +66,15 @@ describe("runtime log protection", () => {
   it("keeps concurrent mounts' secret reads with their own requests", async () => {
     const a = Promise.withResolvers<string | undefined>();
     const b = Promise.withResolvers<string | undefined>();
-    const inner = liveWorld({ secrets: { read: name => name === "a" ? a.promise : b.promise, howToStore: () => "Store it." } });
+    const store = { read: (name: string) => name === "a" ? a.promise : name === "b" ? b.promise : Promise.resolve(undefined), howToStore: () => "Store it." };
+    const inner = liveWorld({ secrets: store });
     const world = { ...inner, connect: (source: Parameters<typeof inner.connect>[0], connection: Parameters<typeof inner.connect>[1]) => inner.connect(source, connection) };
     const firstLines: string[] = [];
     const secondLines: string[] = [];
     const first = defineFeed({ name: "first", keep: 1, shape: { n: "integer" }, secrets: ["a"], connect: ({ secrets, emit }) => { emit({ n: secrets.a as unknown as number }); return new Promise<void>(() => undefined); } });
     const second = defineFeed({ name: "second", keep: 1, shape: { n: "integer" }, secrets: ["b"], connect: ({ secrets, emit }) => { emit({ n: secrets.b as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deckA = mountDeck(oneKey(key({ read: view => view.data(first), show: () => null })), { at: MONDAY, world, log: line => firstLines.push(line) });
-    const deckB = mountDeck(oneKey(key({ read: view => view.data(second), show: () => null })), { at: MONDAY, world, log: line => secondLines.push(line) });
+    const deckA = mountDeck(oneKey(key({ read: view => view.data(first), show: () => null })), { secrets: store, at: MONDAY, world, log: line => firstLines.push(line) });
+    const deckB = mountDeck(oneKey(key({ read: view => view.data(second), show: () => null })), { secrets: store, at: MONDAY, world, log: line => secondLines.push(line) });
     b.resolve("fixture-second-token");
     await flush();
     a.resolve("fixture-first-token");
@@ -80,6 +88,61 @@ describe("runtime log protection", () => {
   });
   it("ignores empty values when matching", () => {
     expect(scrubberOf({ empty: "" }).text("ordinary text")).toBe("ordinary text");
+  });
+
+  it("holds runtime lines until pending secret reads finish, in order", () => {
+    const lines: string[] = [];
+    const sink = logSink({ log: line => lines.push(line) });
+    const release = sink.hold();
+    sink.write("first fixture-pending");
+    sink.write("second fixture-pending");
+    expect(lines).toEqual([]);
+    sink.record("token", "fixture-pending");
+    release();
+    expect(lines).toEqual(["first [secret token]", "second [secret token]"]);
+  });
+
+  it("waits for every outstanding hold before writing", () => {
+    const lines: string[] = [];
+    const sink = logSink({ log: line => lines.push(line) });
+    const first = sink.hold();
+    const second = sink.hold();
+    sink.write("a line");
+    first();
+    first();
+    expect(lines).toEqual([]);
+    second();
+    expect(lines).toEqual(["a line"]);
+  });
+
+  it("waits for the empty store's declared-name reads", async () => {
+    const lines: string[] = [];
+    const sink = logSink({ log: line => lines.push(line) });
+    declareSecretNames(["emptyStoreToken"]);
+    const reads = logSecretReads(noSecrets, sink);
+    sink.write("a line");
+    expect(lines).toEqual([]);
+    await flush();
+    expect(lines).toEqual(["a line"]);
+    reads.close();
+  });
+
+  it("releases an older failed read when a newer read already succeeded", async () => {
+    const first = Promise.withResolvers<string | undefined>();
+    let count = 0;
+    const store = { read: (name: string) => name === "raceToken" ? ++count === 1 ? first.promise : Promise.resolve("fixture-race-token") : Promise.resolve(undefined), howToStore: () => "Store it." };
+    const lines: string[] = [];
+    const sink = logSink({ log: line => lines.push(line) });
+    declareSecretNames(["raceToken"]);
+    const reads = logSecretReads(store, sink);
+    await flush();
+    reads.refresh();
+    await flush();
+    sink.write("failed fixture-race-token");
+    first.reject(new Error("unavailable"));
+    await flush();
+    expect(lines).toEqual(["failed [secret raceToken]"]);
+    reads.close();
   });
 
   it("scrubs the text rendered when the log callback throws", () => {
@@ -125,7 +188,7 @@ describe("runtime log protection", () => {
       read: () => Promise.resolve(undefined),
       write: (name) => { writes.push(name); return save.promise; },
     } });
-    const deck = mountDeck(onePage(), { at: MONDAY, world, log: line => lines.push(line) });
+    const deck = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: line => lines.push(line) });
     deck.read(poll);
     deck.read(counter);
     await flush();
@@ -149,13 +212,15 @@ describe("runtime log protection", () => {
     let emit: ((event: { n: number }) => void) | undefined;
     const poll = defineSource({ name: "poll", cadenceMs: 1_000, shape: { n: "integer" }, secrets: ["token"], fetch: () => Promise.resolve({ n: 1 }) });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, connect: connection => { emit = connection.emit; return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(push); }, show: () => null })), { at: MONDAY, world: liveWorld({ secrets: storeWith(values) }), log: line => lines.push(line) });
+    const mountStore1 = storeWith(values);
+    const deck = mountDeck(oneKey(key({ read: view => { view.data(poll); return view.data(push); }, show: () => null })), { secrets: mountStore1, at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: line => lines.push(line) });
     await flush();
     values["token"] = current;
     deck.advanceTo(later(1_000));
     await flush();
     emit?.({ n: current as unknown as number });
     if (change === "rotated") emit?.({ n: old as unknown as number });
+    await flush();
     expect(lines.filter(line => line.includes("dropped"))).toHaveLength(change === "rotated" ? 2 : 1);
     expect(lines.join("\n")).not.toContain(current);
     expect(lines.join("\n")).not.toContain(old);
@@ -167,7 +232,8 @@ describe("runtime log protection", () => {
     const lines: string[] = [];
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: ({ secrets }) => { throw new Error(`failure ${secrets.token}`); } });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets }) => { throw new Error(`failure ${secrets.token}`); } });
-    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { at: MONDAY, world: liveWorld({ secrets: storeWith({ token }) }), log: line => lines.push(line) });
+    const mountStore2 = storeWith({ token });
+    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { secrets: mountStore2, at: MONDAY, world: liveWorld({ secrets: mountStore2 }), log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("failure");
     expect(lines.join("\n")).not.toContain(token);
@@ -179,7 +245,8 @@ describe("runtime log protection", () => {
     const lines: string[] = [];
     const poll = defineSource({ name: "poll", shape: { n: "integer" }, secrets: ["token"], fetch: ({ secrets }) => Promise.resolve({ n: secrets.token as unknown as number }) });
     const push = defineFeed({ name: "push", keep: 1, shape: { n: "integer" }, secrets: ["token"], connect: ({ secrets, emit }) => { emit({ n: secrets.token as unknown as number }); return new Promise<void>(() => undefined); } });
-    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { at: MONDAY, world: liveWorld({ secrets: storeWith({ token }) }), log: line => lines.push(line) });
+    const mountStore3 = storeWith({ token });
+    const deck = mountDeck(oneKey(key({ read: view => kind === "polled" ? view.data(poll) : view.data(push), show: () => null })), { secrets: mountStore3, at: MONDAY, world: liveWorld({ secrets: mountStore3 }), log: line => lines.push(line) });
     await flush();
     expect(lines.join("\n")).toContain("expected an integer");
     expect(lines.join("\n")).not.toContain(token);
@@ -200,19 +267,25 @@ describe("runtime log protection", () => {
     }
     visit(file);
     expect(directWriters).toEqual([]);
-    expect(logAssignments).toEqual(["line => { sink.write(line); }"]);
+    expect(logAssignments).toEqual(["line => { secretReads.refresh(); sink.write(line); }"]);
   });
 
-  it.each(["world.ts", "source-client.ts"])("keeps direct console writers out of %s", name => {
-    const source = readFileSync(new URL(`../../src/${name}`, import.meta.url), "utf8");
-    const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+  it("keeps console access confined to the sink and standalone source logger", () => {
+    const root = new URL("../../src/", import.meta.url);
     const accesses: string[] = [];
-    function visit(node: ts.Node): void {
-      if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && ts.isIdentifier(node.expression) && (node.expression.text === "console" || node.expression.text === "process")) accesses.push(node.getText(file));
-      ts.forEachChild(node, visit);
+    const standaloneReferences: string[] = [];
+    for (const name of readdirSync(root, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".ts") && name !== "log-sink.ts")) {
+      const source = readFileSync(new URL(name, root), "utf8");
+      const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+      function visit(node: ts.Node): void {
+        if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && ts.isIdentifier(node.expression) && (node.expression.text === "console" || node.expression.text === "process" || (node.expression.text === "options" && node.getText(file) === "options.log"))) accesses.push(`${name}: ${node.getText(file)}`);
+        if (ts.isIdentifier(node) && node.text === "logSourceToConsole") standaloneReferences.push(name);
+        ts.forEachChild(node, visit);
+      }
+      visit(file);
     }
-    visit(file);
-    expect(accesses).toEqual([]);
+    expect(accesses).toEqual(["source-client.ts: options.log", "source-console.ts: console.error", "source-console.ts: console.debug"]);
+    expect(standaloneReferences).toEqual(["source-client.ts", "source-client.ts", "source-console.ts"]);
   });
 
   it("keeps standalone source logging disconnected from the live world", () => {

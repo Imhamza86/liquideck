@@ -3,6 +3,7 @@
  * report must follow actual settlement, including after abort, without counting
  * retained expectations, source work or user resources left behind by a run.
  */
+import { noSecrets } from "../../src/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { action, across, defineActions, defineFeed, defineSource, key, liveWorld, mountDeck, type Do, type Effects, type MountedDeck } from "../../src/index.js";
@@ -23,7 +24,7 @@ afterEach(() => {
 
 /** Mount real actions on an empty secret store; tests supply all their work. */
 function mount(...effects: readonly Do[]): MountedDeck {
-  const deck = mountDeck(onePage(across(0, 0, effects.map((effect) => key({ show: () => null, tap: effect })))), {
+  const deck = mountDeck(onePage(across(0, 0, effects.map((effect) => key({ show: () => null, tap: effect })))), { secrets: noSecrets,
     at: MONDAY,
     world: liveWorld(),
     log: () => undefined,
@@ -74,7 +75,7 @@ describe("a mounted deck's open runs", () => {
     const { next } = defineActions({ next: action(() => second.promise) });
     const { start } = defineActions({ start: action(() => first.promise) });
     const observed: number[] = [];
-    const deck = mountDeck(oneKey(key({ show: () => null, tap: start() })), {
+    const deck = mountDeck(oneKey(key({ show: () => null, tap: start() })), { secrets: noSecrets,
       at: MONDAY,
       world: liveWorld(),
       changed: () => { observed.push(deck.openRuns); },
@@ -197,7 +198,7 @@ describe("a mounted deck's open runs", () => {
     const report = deferred<{ on: boolean }>();
     const light = defineSource({ name: "light", shape: { on: "boolean" }, fetch: () => report.promise });
     const { turnOn } = defineActions({ turnOn: action(() => work.promise, { expect: () => light.patch(() => ({ on: true })) }) });
-    const deck = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: turnOn() })), { at: MONDAY, world: liveWorld() });
+    const deck = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: turnOn() })), { secrets: noSecrets, at: MONDAY, world: liveWorld() });
     decks.push(deck);
     report.resolve({ on: false });
     await flush();
@@ -219,7 +220,7 @@ describe("a mounted deck's open runs", () => {
     let ticks = 0;
     let timer: ReturnType<typeof setInterval> | undefined;
     const { leaveTimer } = defineActions({ leaveTimer: action(() => { timer = setInterval(() => { ticks += 1; }, 10); }) });
-    const deck = mountDeck(oneKey(key({ read: (view) => [view.data(source), view.data(feed)], show: () => null, tap: leaveTimer() })), { at: MONDAY, world: liveWorld() });
+    const deck = mountDeck(oneKey(key({ read: (view) => [view.data(source), view.data(feed)], show: () => null, tap: leaveTimer() })), { secrets: noSecrets, at: MONDAY, world: liveWorld() });
     decks.push(deck);
     try {
       await vi.advanceTimersByTimeAsync(0);

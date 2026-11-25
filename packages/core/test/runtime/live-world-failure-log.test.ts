@@ -6,6 +6,7 @@
  * the live world mounted, a source failing repeatedly for one reason is one
  * line, and its recovery is one more.
  */
+import { noSecrets } from "../../src/index.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineSource, key, liveWorld, mountDeck, type View } from "../../src/index.js";
@@ -34,7 +35,7 @@ describe("a live-world polled source failing repeatedly for one reason (841 syst
       },
     });
     const logged: string[] = [];
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(systemStats), show: () => label("x") })), {
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(systemStats), show: () => label("x") })), { secrets: noSecrets,
       at: MONDAY,
       world: liveWorld(),
       log: (line) => logged.push(line),

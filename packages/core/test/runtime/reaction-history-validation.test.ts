@@ -1,4 +1,5 @@
 /** Clone validation protects commitment from malformed transfer records. */
+import { noSecrets } from "../../src/index.js";
 import { expect, it } from "vitest";
 import { defineDeck, STREAM_DECK_PLUS_XL, page, reaction, mountDeck, type ReactionHistory } from "../../src/index.js";
 import { decodeHistory, historyOf, type ReactionSnapshot } from "../../src/reaction-history.js";
@@ -23,14 +24,14 @@ it.each(["reports","digest","report time","point time","source time","reading di
   const invalid={version:kind==="version" ? 2 : 1,opaque:body};
   expect(decodeHistory(invalid)).toBeUndefined();
   const logs:string[]=[];
-  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"boundary",read:()=>"active",enter:[]})]}),{at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
+  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"boundary",read:()=>"active",enter:[]})]}),{ secrets: noSecrets,at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
   expect(()=>{deck.commit(invalid as unknown as ReactionHistory);}).not.toThrow();
   expect(logs).toEqual(["Reaction history was not recognised; successor reactions are starting fresh.","the reaction boundary: starting fresh on push: the predecessor failed"]);
   deck.stop();
 });
 it.each(["failed","timeout","Timeout",undefined,3])("validates a separate unavailable cause: %j", cause => {
   const logs:string[]=[];
-  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"boundary",read:()=>1,enter:[]})]}),{at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
+  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"boundary",read:()=>1,enter:[]})]}),{ secrets: noSecrets,at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
   deck.commitWithoutHistory(cause as "failed"|"timeout");
   const valid=cause==="failed"||cause==="timeout";
   expect(logs).toEqual([
@@ -42,7 +43,7 @@ it.each(["failed","timeout","Timeout",undefined,3])("validates a separate unavai
 
 it.each(["committed","retired","stopped"] as const)("ignores unavailable-history calls after %s", terminal=>{
   const logs:string[]=[];
-  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"terminal",read:()=>1,enter:[]})]}),{at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
+  const deck=mountDeck(defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"terminal",read:()=>1,enter:[]})]}),{ secrets: noSecrets,at:MONDAY,committed:false,world:recordingWorld().world,log:line=>{logs.push(line);}});
   if(terminal==="committed")deck.commit();else if(terminal==="retired")deck.retire();else deck.stop();
   deck.commitWithoutHistory("bad" as "failed");expect(logs).toEqual([]);deck.stop();
 });

@@ -1,4 +1,5 @@
 /** Admission, recovery and lifecycle proofs for obligations that wait on ordinary work. */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, reaction, showPage, STREAM_DECK_PLUS_XL, type DueWork, type Effects, type KeptSource, type View, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld } from "./helpers.js";
@@ -36,7 +37,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const focus = timer("focus", later(1000), () => stage === "initial" ? [showPage("other"), finish()] : stage === "declared" ? begin().whenWorked([showPage("other"), finish()]) : begin());
     const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action(() => undefined, { expect: () => lights.patch(() => ({ at: undefined })) }), restore: action(() => undefined) });
     const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([focus, lights]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000));
+    const running = mountDeck(deckOf([focus, lights]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000));
     if (stage !== "initial") { recording.runs[0]?.work(stage === "returned" ? [showPage("other"), finish()] : undefined); await deliver(); }
     expect(recording.runs.map(run => run.request.action)).toEqual(stage === "initial" ? ["finish"] : ["begin", "finish"]);
     expect(running.page).toBe("other"); expect(running.read(lights).value).toEqual({}); expect(recording.saves.map(save => save.source)).toEqual(["lights"]);
@@ -53,7 +54,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const focus = defineKeptSource({ name: "focus", shape: { "at?": "date", "result?": "date" }, initial: { at: later(1000) }, due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: () => begin() } });
     const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action<Date>(() => undefined, { expect: at => lights.patch(() => ({ at })) }), restore: action(() => undefined, { expect: () => lights.patch(data => data) }) });
     const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([focus, lights]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deckOf([focus, lights]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     running.advanceTo(later(1000)); await deliver();
     const result = later(12000);
     await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, result }));
@@ -79,7 +80,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const { begin, finish, restore } = defineActions({ begin: action(() => undefined), finish: action<Date>(() => undefined, { expect: at => lights.patch(() => ({ at })) }), restore: action(() => undefined, { expect: () => lights.patch(data => data) }) });
     const recording = recordingWorld(); const logs: string[] = [];
     const deck = deckOf([focus, lights]);
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     running.advanceTo(later(1000)); await deliver();
     const result = later(12000);
     await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, result }));
@@ -95,7 +96,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     running.stop();
     recording.runs[1]?.work(); await deliver();
     const successorLogs: string[] = [];
-    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
+    const successor = mountDeck(deck, { secrets: noSecrets, at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
     expect(successorLogs).toContain(`lights: what was due at ${later(2000).toISOString()}: restore began late, at ${later(3000).toISOString()}`);
     expect(successor.read(focus).value).toEqual({ result });
     expect(successor.read(lights).value).toEqual({ at: later(2000) });
@@ -110,7 +111,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
 
   it("delivers a saved result through an owed moment in the same mount", async () => {
     const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     running.advanceTo(later(1000)); await deliver();
     running.advanceTo(later(2000)); await deliver();
     const result = later(12000);
@@ -132,7 +133,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
 
   it.each(["push", "stop-then-remount"] as const)("delivers a saved result through an owed moment after %s", async boundary => {
     const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     running.advanceTo(later(1000)); await deliver();
     running.advanceTo(later(2000)); await deliver();
     const result = later(12000);
@@ -146,7 +147,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     if (boundary === "push") running.retire();
     running.stop(); recording.runs[1]?.work(); await deliver();
     const successorLogs: string[] = [];
-    const successor = mountDeck(deck, { at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
+    const successor = mountDeck(deck, { secrets: noSecrets, at: later(3000), world: recording.world, log: line => { successorLogs.push(line); } }); await deliver();
     expect(successorLogs).toContain(`focus: what was due at ${later(2000).toISOString()}: deliverResult began late, at ${later(3000).toISOString()}`);
     expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(1);
     expect(successor.read(focus).value).toEqual({ result });
@@ -161,7 +162,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
   it.each(["focus", "lights"] as const)("independent save failure of %s after owed admission determines what a successor sees", async failedSource => {
     const { focus, lights, deck } = owedResultDeck(); const recording = recordingWorld(); let failing = false;
     const world: World = { ...recording.world, keep: (source, data) => failing && source.name === failedSource ? Promise.reject(new Error("disk full")) : recording.world.keep(source, data) };
-    const running = mountDeck(deck, { at: MONDAY, world, log: () => undefined }); await deliver();
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world, log: () => undefined }); await deliver();
     running.advanceTo(later(1000)); running.advanceTo(later(2000)); await deliver();
     const result = later(12000);
     await recording.runs[0]?.request.context.write(focus, () => ({ at: undefined, owedAt: later(2000), result }));
@@ -173,7 +174,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     expect(recording.stored.get("focus")).toEqual(failedSource === "focus" ? { owedAt: later(2000).toISOString(), result: later(12000).toISOString() } : { result: later(12000).toISOString() });
     expect(recording.stored.get("lights")).toEqual({ at: (failedSource === "focus" ? result : later(2000)).toISOString() });
     running.stop(); failing = false;
-    const successor = mountDeck(deck, { at: later(3000), world, log: () => undefined }); await deliver();
+    const successor = mountDeck(deck, { secrets: noSecrets, at: later(3000), world, log: () => undefined }); await deliver();
     expect(recording.runs.filter(run => run.request.action === "deliverResult")).toHaveLength(failedSource === "focus" ? 2 : 1);
     expect(successor.read(focus).value).toEqual({ result });
     expect(successor.read(lights).value).toEqual({ at: failedSource === "focus" ? result : later(2000) });
@@ -186,7 +187,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const { finish } = defineActions({ finish: action(() => undefined, { expect: () => history.patch(() => ({ n: 1 })) }) });
     const recording = recordingWorld(); const logs: string[] = []; let denied = true;
     const world: World = { ...recording.world, load: source => source === history && denied ? Promise.reject(new Error("denied")) : recording.world.load(source) };
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000)); await deliver();
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000)); await deliver();
     expect(recording.runs).toHaveLength(0); expect(running.read(history).stale).toBe(true); running.advanceTo(later(2000));
     denied = false; running.replugged(); await deliver();
     expect(recording.runs.map(run => run.request.action)).toEqual(["finish"]); expect(recording.runs[0]?.request.context.now).toEqual(later(2000));
@@ -202,10 +203,10 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const read = (view: View) => { const data = view.data(focus).value; return data === undefined ? undefined : data.done ? "idle" : "focusing"; };
     const definition = (name: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [focus], pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: item => mark(`${name}:${item}`) })] });
     const oldWorld = recordingWorld(); oldWorld.stored.set("focus", { at: later(1000).toISOString(), done: false });
-    const old = mountDeck(definition("old"), { at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full"; old.perform(finish());
+    const old = mountDeck(definition("old"), { secrets: noSecrets, at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full"; old.perform(finish());
     for (const run of oldWorld.runs) run.work(); await deliver(); const history = old.retire(); const receipt = old.retirement.receipt;
     const nextWorld = recordingWorld(); nextWorld.stored.set("focus", oldWorld.stored.get("focus")); const logs: string[] = [];
-    const candidate = mountDeck(definition("new"), { at: later(2000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } }); await deliver();
+    const candidate = mountDeck(definition("new"), { secrets: noSecrets, at: later(2000), committed: false, world: nextWorld.world, log: line => { logs.push(line); } }); await deliver();
     expect(candidate.read(focus).value?.done).toBe(false); expect(nextWorld.runs).toHaveLength(0);
     candidate.receiveKeptReceipt(receipt); candidate.commit(history); await deliver();
     expect(nextWorld.runs.map(run => run.request.action)).toEqual(["finish"]);
@@ -216,7 +217,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const clock = timer("clock", later(1000), () => end()); const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
     const { end, independent } = defineActions({ end: action(() => undefined), independent: action(() => undefined) });
     const { snooze, block } = defineActions({ exclusive: true }, { snooze: action(() => undefined), block: action(() => undefined, { expect: () => slow.patch(() => ({ n: 1 })) }) });
-    const recording = recordingWorld(); const loading = Promise.withResolvers<unknown>(); const running = mountDeck(deckOf([clock]), { at: MONDAY, world: { ...recording.world, load: source => source === slow ? loading.promise : recording.world.load(source) }, log: () => undefined }); await deliver();
+    const recording = recordingWorld(); const loading = Promise.withResolvers<unknown>(); const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world: { ...recording.world, load: source => source === slow ? loading.promise : recording.world.load(source) }, log: () => undefined }); await deliver();
     running.perform(snooze()); const context = recording.runs[0]?.request.context; if (context === undefined) throw new Error("missing snooze");
     running.perform(block()); const written = context.write(clock, () => ({ at: later(9000) })); void written.catch(() => undefined); recording.runs[0]?.work(); await deliver(); running.advanceTo(later(1000));
     expect(recording.runs.map(run => run.request.action)).toEqual(["snooze"]); running.perform(independent()); expect(recording.runs.map(run => run.request.action)).toEqual(["snooze", "independent"]);
@@ -226,14 +227,14 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
   it("orders ready pieces by their moments and uses registration order only for ties", async () => {
     const late = timer("late", later(2000), () => last()); const early = timer("early", later(1000), () => first()); const tie = timer("tie", later(1000), () => second());
     const { first, second, last } = defineActions({ first: action(() => undefined), second: action(() => undefined), last: action(() => undefined) }); const recording = recordingWorld();
-    const running = mountDeck(deckOf([late, early, tie]), { at: MONDAY, world: recording.world, log: () => undefined }); await deliver(); running.advanceTo(later(5000));
+    const running = mountDeck(deckOf([late, early, tie]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined }); await deliver(); running.advanceTo(later(5000));
     expect(recording.runs.map(run => run.request.action)).toEqual(["first", "second", "last"]); expect(recording.runs.map(run => run.request.context.now)).toEqual([later(5000), later(5000), later(5000)]); running.stop();
   });
 
   it.each(["detach", "stop"] as const)("names and drops an already-waiting continuation at its lifecycle boundary (%s)", async cause => {
     const clock = timer("clock", later(1000), () => end().whenWorked(chime())); const { end } = defineActions({ end: action(() => undefined) });
     const { chime, other } = defineActions({ exclusive: true }, { chime: action(() => undefined), other: action(() => undefined) }); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.perform(other()); running.advanceTo(later(1000)); recording.runs[1]?.work(); await deliver();
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.perform(other()); running.advanceTo(later(1000)); recording.runs[1]?.work(); await deliver();
     expect(recording.runs.map(run => run.request.action)).toEqual(["other", "end"]); expect(logs.some(line => line.includes("chime is waiting"))).toBe(true);
     if (cause === "detach") running.retire(); else running.stop();
     const reason = cause === "detach" ? "this build detached before the continuation began" : "the remaining work was cancelled after end's stop";
@@ -243,23 +244,23 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
 
   it.each(["detach", "stop"] as const)("hands a future obligation to a successor without reporting it missed (%s)", async cause => {
     const clock = timer("clock", later(60_000), () => finish()); const { finish } = defineActions({ finish: action(() => undefined) }); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     if (cause === "detach") running.retire(); else running.stop(); running.stop(); expect(logs).toEqual([]); expect(recording.runs).toHaveLength(0);
-    const successor = mountDeck(deckOf([clock]), { at: later(1000), world: recording.world, log: () => undefined }); await deliver(); expect(successor.nextDue()).toEqual(later(60_000)); successor.advanceTo(later(60_000)); expect(recording.runs.map(run => run.request.action)).toEqual(["finish"]); successor.stop();
+    const successor = mountDeck(deckOf([clock]), { secrets: noSecrets, at: later(1000), world: recording.world, log: () => undefined }); await deliver(); expect(successor.nextDue()).toEqual(later(60_000)); successor.advanceTo(later(60_000)); expect(recording.runs.map(run => run.request.action)).toEqual(["finish"]); successor.stop();
   });
 
   it("keeps moments beyond retirement outside this build's missed-work report during grace", async () => {
     const clock = timer("clock", later(60_000), () => finish()); const { finish } = defineActions({ finish: action(() => undefined) }); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
     const history = running.retire(); running.advanceTo(later(61_000)); expect(running.retire()).toBe(history); running.stop();
     expect(recording.runs).toHaveLength(0); expect(logs.filter(line => line.includes("was not performed"))).toEqual([]);
-    const successor = mountDeck(deckOf([clock]), { at: later(61_000), world: recording.world, log: () => undefined }); await deliver();
+    const successor = mountDeck(deckOf([clock]), { secrets: noSecrets, at: later(61_000), world: recording.world, log: () => undefined }); await deliver();
     expect(recording.runs.map(run => run.request.action)).toEqual(["finish"]); expect(recording.runs[0]?.request.context.now).toEqual(later(61_000)); successor.stop();
   });
 
   it.each(["works", "fails"] as const)("reports the declared follow-on of an interrupted due body once before late settlement (%s)", async outcome => {
     const clock = timer("clock", later(1000), () => end().whenWorked(chime())); const { end, chime, unknown } = defineActions({ end: action(() => undefined), chime: action(() => undefined), unknown: action(() => undefined) }); const recording = recordingWorld(); const logs: string[] = [];
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000));
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver(); running.advanceTo(later(1000));
     expect(recording.runs.map(run => run.request.action)).toEqual(["end"]); running.stop(); running.stop();
     expect(logs.filter(line => line.includes("chime was not performed"))).toEqual([`clock: what was due at ${later(1000).toISOString()}: chime was not performed: the remaining work was cancelled after end's stop`]);
     const stopped = [...logs];
@@ -271,7 +272,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due review r
     const history = defineKeptSource({ name: "history", shape: { n: "integer" }, initial: { n: 0 } }); const clock = timer("clock", later(1000), () => end().whenWorked(finish()));
     const { end, finish, input } = defineActions({ end: action(() => undefined), finish: action(() => undefined, { expect: () => history.patch(() => ({ n: 1 })) }), input: action(() => undefined) }); const recording = recordingWorld(); const logs: string[] = []; let denied = true;
     const world: World = { ...recording.world, load: source => source === history && denied ? Promise.reject(new Error("denied")) : recording.world.load(source) };
-    const running = mountDeck(deckOf([clock]), { at: MONDAY, world, log: line => { logs.push(line); } }); await deliver(); running.read(history); await deliver();
+    const running = mountDeck(deckOf([clock]), { secrets: noSecrets, at: MONDAY, world, log: line => { logs.push(line); } }); await deliver(); running.read(history); await deliver();
     running.advanceTo(later(1000)); recording.runs[0]?.work(); await deliver(); expect(recording.runs.map(run => run.request.action)).toEqual(["end"]);
     running.perform(input()); expect(recording.runs.map(run => run.request.action)).toEqual(["end", "input"]); running.advanceTo(later(2000)); running.advanceTo(later(3000));
     expect(logs.filter(line => line === `clock: what was due at ${later(1000).toISOString()}: finish was not performed: history could not be read: denied`)).toHaveLength(1);

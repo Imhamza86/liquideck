@@ -25,6 +25,7 @@ function writableStore(): { readonly store: SecretStore; readonly values: Record
 /** Mount a deck of one key that keeps the last reading of a source it reads. */
 function mountReading(source: Source<unknown>, store: SecretStore): { readonly running: MountedDeck; readonly reading: () => Reading<unknown> } {
   let last: Reading<unknown> | undefined;
+  const mountStore1 = store;
   const running = mountDeck(
     oneKey(
       key({
@@ -35,7 +36,7 @@ function mountReading(source: Source<unknown>, store: SecretStore): { readonly r
         },
       }),
     ),
-    { at: MONDAY, world: liveWorld({ secrets: store }), log: () => undefined },
+    { secrets: mountStore1, at: MONDAY, world: liveWorld({ secrets: mountStore1 }), log: () => undefined },
   );
   return {
     running,

@@ -1,4 +1,5 @@
 /** Push continuity preserves entries observed after retirement, on the host's observation clock. */
+import { noSecrets } from "../../src/index.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineSource, mountDeck, page, reaction, type View } from "../../src/index.js";
 import { snapshotOf } from "../../src/reaction-history.js";
@@ -13,10 +14,10 @@ it.each([true, false])("observes the entry lost by taking the first post-commit 
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View): "meeting" | undefined => view.data(calendar).value?.on === true ? "meeting" : undefined;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "gap lights", read, enter: mark })] });
-  const aw = recordingWorld(); const old = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now });
+  const aw = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now });
   aw.answer(calendar, { on: false }); await flush();
   now += 20_000; const history = old.retire();
-  const bw = recordingWorld(); const candidate = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined });
+  const bw = recordingWorld(); const candidate = mountDeck(definition, { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined });
   now += 1_000; candidate.commit(carry ? history : undefined);
   now += 1_000; bw.answer(calendar, { on: true }); await flush();
   try { expect(marks(aw)).toEqual([]); expect(marks(bw)).toEqual(carry ? ["meeting"] : []); }
@@ -29,9 +30,9 @@ it("orders two asynchronous reports while both deck clocks remain at mount time"
   const { mark } = defineActions({ mark: action<number>(() => undefined) });
   const read = (view: View) => view.data(source).value?.n;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "between frames", read, enter: mark })] });
-  const aw = recordingWorld(); const old = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => observedAt });
+  const aw = recordingWorld(); const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => observedAt });
   aw.answer(source, { n: 0 }); await flush(); const history = old.retire();
-  observedAt += 1; const bw = recordingWorld(); const candidate = mountDeck(definition, { at: MONDAY, committed: false, world: bw.world, now: () => observedAt });
+  observedAt += 1; const bw = recordingWorld(); const candidate = mountDeck(definition, { secrets: noSecrets, at: MONDAY, committed: false, world: bw.world, now: () => observedAt });
   bw.answer(source, { n: 1 }); await flush(); candidate.commit(history);
   try {
     expect(old.clock).toEqual(MONDAY); expect(candidate.clock).toEqual(MONDAY);

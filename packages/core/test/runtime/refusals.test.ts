@@ -12,12 +12,13 @@
  *
  * @see docs/research/paradigm-simplification.md, section 2, decision 3
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_PLUS_XL, action, across, at, container, defineActions, defineDeck, defineRoles, defineStyle, defineFeed, defineSource, dial, key, mountDeck, openUrl, page, showPage, state, type Do, type View } from "../../src/index.js";
 import { MONDAY, label, onePage, oneKey, openApp, recordingWorld, tap } from "./helpers.js";
 
-const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
+const mount = (deck: Parameters<typeof mountDeck>[0]) => mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
 
 const fixWhereToMake = "Make it in the key's factory, a container's content, or at module scope.";
 
@@ -157,7 +158,7 @@ describe("one key that changes UI state, placed at two places", () => {
   it("is fine when its presses only fire actions", () => {
     const recording = recordingWorld();
     const launcher = key({ show: () => label("app"), tap: openApp("com.example") });
-    const running = mountDeck(onePage(at(0, 0, launcher), at(0, 1, launcher)), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, launcher), at(0, 1, launcher)), { secrets: noSecrets, at: MONDAY, world: recording.world });
     tap(running, 0, 1);
     expect(recording.runs.map((run) => run.request.action)).toEqual(["openApp"]);
   });
@@ -243,7 +244,7 @@ describe("two different actions with one name", () => {
     const recording = recordingWorld();
     const running = mountDeck(
       onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: (): Do[] => [openApp("x"), own("y")] }))),
-      { at: MONDAY, world: recording.world },
+      { secrets: noSecrets, at: MONDAY, world: recording.world },
     );
     tap(running, 0, 0);
     expect(() => { tap(running, 0, 1); }).toThrow("different action with that name");
@@ -254,7 +255,7 @@ describe("two different actions with one name", () => {
     const recording = recordingWorld();
     const running = mountDeck(
       onePage(at(0, 0, key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })), at(0, 1, key({ show: () => label("b"), tap: (): Do => openUrl("omnifocus:///inbox") }))),
-      { at: MONDAY, world: recording.world },
+      { secrets: noSecrets, at: MONDAY, world: recording.world },
     );
     tap(running, 0, 0);
     tap(running, 0, 1);
@@ -264,7 +265,7 @@ describe("two different actions with one name", () => {
   it("allow a deck's own openUrl when the built-in is not used", () => {
     const own = ownOpenUrl();
     const recording = recordingWorld();
-    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("a"), tap: own("x") }))), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(at(0, 0, key({ show: () => label("a"), tap: own("x") }))), { secrets: noSecrets, at: MONDAY, world: recording.world });
     tap(running, 0, 0);
     expect(recording.runs.map((run) => run.request.action)).toEqual(["openUrl"]);
   });

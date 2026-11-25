@@ -3,6 +3,7 @@
  * equal what it wrote. Expected data follows the kept-source contract;
  * nested values are indivisible and every kept record must be plain data.
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { action, defineActions, defineKeptSource, key, mountDeck } from "../../src/index.js";
@@ -39,7 +40,7 @@ describe("a failed press's top-level take-back", () => {
     const { zero } = defineActions({ zero: action(() => undefined, how === "press" ? { expect: () => work.patch((data) => ({ ...data, extra: -data.extra })) } : {}) });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const first = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const first = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     first.read(work);
     await flush();
     first.perform(zero());
@@ -52,7 +53,7 @@ describe("a failed press's top-level take-back", () => {
     expect(first.read(work).value?.extra).toBe(0);
     expect(recording.stored.get("work")).toStrictEqual({ ended: false, extra: 0 });
     first.stop();
-    const second = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const second = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     second.read(work);
     await flush();
     expect(second.read(work).value?.extra).toBe(0);
@@ -67,7 +68,7 @@ describe("a failed press's top-level take-back", () => {
       confirm: action(() => undefined),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(count);
     await flush();
     running.perform(zero());
@@ -91,7 +92,7 @@ describe("a failed press's top-level take-back", () => {
     Object.setPrototypeOf(data.nested, null);
     const count = defineKeptSource({ name: "count", shape: { n: "integer", nested: { n: "number" }, rows: [{ n: "integer" }] }, initial: data });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(count);
     await flush();
     expect(running.read(count).value?.n).toBe(0);
@@ -116,7 +117,7 @@ describe("a failed press's top-level take-back", () => {
     const { update } = defineActions({ update: action(() => undefined, { expect: () => dated.patch(() => ({ at: makeDate() })) }) });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(dated);
     await flush();
     running.perform(update());
@@ -143,7 +144,7 @@ describe("a failed press's top-level take-back", () => {
     });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(dated);
     await flush();
     running.perform(replace());
@@ -168,7 +169,7 @@ describe("a failed press's top-level take-back", () => {
     const dated = defineKeptSource({ name: "dated", shape: { at: "date" }, initial: { at: new Date(MONDAY) } });
     const { update } = defineActions({ update: action(() => undefined) });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(dated);
     await flush();
     running.perform(update());
@@ -182,7 +183,7 @@ describe("a failed press's top-level take-back", () => {
 
   it("restores ended while preserving a later annotation, including after restart", async () => {
     const recording = recordingWorld();
-    const first = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const first = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     first.read(work);
     await flush();
     first.perform(end());
@@ -194,7 +195,7 @@ describe("a failed press's top-level take-back", () => {
     const beforeRestart = first.read(work).value;
     // Stop and reload before asserting so persisted take-back is proved independently.
     first.stop();
-    const restarted = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const restarted = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     restarted.read(work);
     await flush();
     expect(restarted.read(work)).toMatchObject({ value: { ended: false, extra: 7 }, expected: false, stale: false });
@@ -206,7 +207,7 @@ describe("a failed press's top-level take-back", () => {
   it("preserves a later change to the same field while restoring another changed field", async () => {
     const recording = recordingWorld();
     const { finish } = defineActions({ finish: action(() => undefined, { expect: () => work.patch(() => ({ ended: true, extra: 1 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(finish());
@@ -219,7 +220,7 @@ describe("a failed press's top-level take-back", () => {
 
   it.each([false, true])("documents the equal-value limit with an intervening reopen %s: an earlier failure undoes a later end that worked", async (reopenBetween) => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     expect(running.read(work)).toMatchObject({ value: { ended: false, extra: 0 }, expected: false });
@@ -245,7 +246,7 @@ describe("a failed press's top-level take-back", () => {
       end: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     expect(running.read(work)).toMatchObject({ value: { ended: false, extra: 0 }, expected: false });
@@ -267,7 +268,7 @@ describe("a failed press's top-level take-back", () => {
       finish: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, ended: true })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(groupEnd());
@@ -291,7 +292,7 @@ describe("a failed press's top-level take-back", () => {
       annotate: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: 7 })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(work);
     await flush();
     running.perform(groupEnd());
@@ -304,7 +305,7 @@ describe("a failed press's top-level take-back", () => {
 
   it("keeps the take-back across a replug before the failure", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(end());
@@ -322,7 +323,7 @@ describe("a failed press's top-level take-back", () => {
 
   it("takes back an earlier failure while a later annotation remains open", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(end());
@@ -338,7 +339,7 @@ describe("a failed press's top-level take-back", () => {
 
   it.each([false, true])("takes back two independent failed fields with reverse failure order %s", async (reverse) => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(end());
@@ -357,7 +358,7 @@ describe("a failed press's top-level take-back", () => {
     const count = defineKeptSource({ name: "count", shape: { count: "integer" }, initial: { count: 0 } });
     const { add } = defineActions({ add: action(() => undefined, { expect: () => count.patch((data) => ({ count: data.count + 1 })) }) });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(count);
     await flush();
     running.perform(add());
@@ -380,7 +381,7 @@ describe("a failed press's top-level take-back", () => {
       update: action(() => undefined, { expect: () => nested.patch(() => ({ detail: { ended: true, note: changedLater ? 9 : 1 }, extra: 7 })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(nested);
     await flush();
     running.perform(finish());
@@ -399,7 +400,7 @@ describe("a failed press's top-level take-back", () => {
     });
     const recording = recordingWorld();
     recording.stored.set("dated", { tags: [], extra: 0 });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(dated);
     await flush();
     running.perform(finish());
@@ -418,7 +419,7 @@ describe("a failed press's top-level take-back", () => {
     });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(work);
     await flush();
     running.perform(finish());
@@ -436,7 +437,7 @@ describe("a failed press's top-level take-back", () => {
     const later = new Entry(true, 7);
     const { replace } = defineActions({ replace: action(() => undefined, { expect: () => work.patch(() => later) }) });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(end());
@@ -465,7 +466,7 @@ describe("a failed press's top-level take-back", () => {
   it("refuses class data from a run's write, keeping the original reading and saved file", async () => {
     const { update } = defineActions({ update: action(() => undefined) });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(work);
     await flush();
     running.perform(update());
@@ -483,7 +484,7 @@ describe("a failed press's top-level take-back", () => {
     const deck = oneKey(key({ read: (view) => view.data(nested).value?.entry, show: (value) => label(value instanceof Entry ? "instance" : "plain") }));
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     await flush();
     running.perform(replace());
     await flush();
@@ -498,7 +499,7 @@ describe("a failed press's top-level take-back", () => {
     const { add } = defineActions({ add: action(() => undefined, { expect: () => listed.patch(() => ({ rows: [new Entry(true, 5)] })) }) });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(listed);
     await flush();
     running.perform(add());
@@ -513,7 +514,7 @@ describe("a failed press's top-level take-back", () => {
     const combined = defineKeptSource({ name: "combined", shape: { entry: { ended: "boolean", extra: "integer" }, rows: [{ ended: "boolean", extra: "integer" }] }, initial: { entry: { ended: false, extra: 0 }, rows: [] } });
     const { update } = defineActions({ update: action(() => undefined) });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(combined);
     await flush();
     running.perform(update());
@@ -529,7 +530,7 @@ describe("a failed press's top-level take-back", () => {
     const { invalidDate } = defineActions({ invalidDate: action(() => undefined, { expect: () => dated.patch(() => ({ at: new Date("nope") })) }) });
     const recording = recordingWorld();
     const logs: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(dated);
     await flush();
     running.perform(invalidDate());
@@ -544,7 +545,7 @@ describe("a failed press's top-level take-back", () => {
     const { seed } = defineActions({ seed: action(() => undefined, { expect: () => work.patch(() => new Entry(true, 5)) }) });
     const recording = recordingWorld();
     const logs: string[] = [];
-    let running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
+    let running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => logs.push(line) });
     running.read(work);
     await flush();
     running.perform(seed());
@@ -554,7 +555,7 @@ describe("a failed press's top-level take-back", () => {
     expect(logs).toEqual([`seed was not performed: work: a write outside its shape was refused: $: ${PLAIN_DATA_REFUSAL}`]);
     if (restart) {
       running.stop();
-      running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+      running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
       running.read(work);
       await flush();
     }
@@ -588,7 +589,7 @@ describe("a failed press's top-level take-back", () => {
       }) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(entry);
     await flush();
     running.perform(finish());
@@ -614,7 +615,7 @@ describe("a failed press's top-level take-back", () => {
     }) }) });
     const recording = recordingWorld();
     recording.stored.set("reserved", { extra: 0 });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(reserved);
     await flush();
     running.perform(add());
@@ -640,7 +641,7 @@ describe("a failed press's top-level take-back", () => {
       }) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(reserved);
     await flush();
     running.perform(remove());
@@ -666,7 +667,7 @@ describe("a failed press's top-level take-back", () => {
       update: action(() => undefined, { expect: () => reserved.patch((data) => ({ ...data, extra: 7 })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(reserved);
     await flush();
     running.perform(remove());
@@ -684,7 +685,7 @@ describe("a failed press's top-level take-back", () => {
       next: action(() => undefined, { expect: () => work.patch((data) => ({ ...data, extra: data.extra + (data.ended ? 100 : 1) })) }),
     });
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(work);
     await flush();
     running.perform(finish());
@@ -723,7 +724,7 @@ describe("kept end markers across later writes and restart", () => {
     const recording = recordingWorld();
     recording.stored.set("focus", { endsAt: END.toISOString(), extra: 0 });
     const logs: string[] = [];
-    const first = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    const first = mountDeck(onePage(), { secrets: noSecrets, at: AT, world: recording.world, log: (line) => logs.push(line) });
     first.read(focus);
     await flush();
     first.perform(endFocus({ late: true }));
@@ -740,7 +741,7 @@ describe("kept end markers across later writes and restart", () => {
     const expected = later === "annotation" ? { endsAt: END, extra: 7 } : { endsAt: END, ended: false, extra: 0 };
     if (restart) {
       first.stop();
-      const second = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+      const second = mountDeck(onePage(), { secrets: noSecrets, at: AT, world: recording.world, log: (line) => logs.push(line) });
       second.read(focus);
       await flush();
       expect(second.read(focus)).toMatchObject({ value: expected, expected: false, stale: false });
@@ -757,7 +758,7 @@ describe("kept end markers across later writes and restart", () => {
   it("restarts with an open end still kept and ignores its later failure", async () => {
     const recording = recordingWorld();
     const logs: string[] = [];
-    const first = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    const first = mountDeck(onePage(), { secrets: noSecrets, at: AT, world: recording.world, log: (line) => logs.push(line) });
     first.read(work);
     await flush();
     first.perform(end());
@@ -768,7 +769,7 @@ describe("kept end markers across later writes and restart", () => {
     expect(first.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: true });
     const savesBeforeStop = [...recording.saves];
     first.stop();
-    const second = mountDeck(onePage(), { at: AT, world: recording.world, log: (line) => logs.push(line) });
+    const second = mountDeck(onePage(), { secrets: noSecrets, at: AT, world: recording.world, log: (line) => logs.push(line) });
     second.read(work);
     await flush();
     expect(second.read(work)).toMatchObject({ value: { ended: true, extra: 7 }, expected: false, stale: false });

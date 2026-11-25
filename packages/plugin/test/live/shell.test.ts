@@ -14,6 +14,7 @@ import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
 import { useTemporaryHome } from "../temporary-home.js";
+import { storeSecret } from "../store-secret.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
@@ -73,6 +74,28 @@ async function project(beforeShell?: (path: string) => Promise<void>, setup: {
 function image(app: EmulatedStreamDeckApp, slot: string): string {
   return Buffer.from((app.imageAt(slot) ?? "").split(",")[1] ?? "", "base64").toString("utf8");
 }
+
+it("protects a never-read secret in the worker's deck log", async () => {
+  const token = 'fixture-worker-"token';
+  const lines: string[] = [];
+  await project(undefined, {
+    log: line => { lines.push(line); },
+    liveData: true,
+    prepare: async root => {
+      await storeSecret(join(root, "home"), "workerToken", token);
+      await writeFile(join(root, "src/deck.ts"), `
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, key, page } from "@liquideck/core";
+defineActions({ secrets: ["workerToken"] }, { use: action(() => undefined) });
+const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: ${JSON.stringify(token)} }); return new Promise(() => undefined); } });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+`);
+    },
+  });
+  await until(() => { expect(lines.join("\n")).toContain("dropped"); });
+  expect(lines.join("\n")).toContain("[secret workerToken]");
+  expect(lines.join("\n")).not.toContain(token);
+  expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
+}, 30_000);
 
 it("pushes a changed sample label without an install, restart, page request or slot replacement", async () => {
   const p = await project();

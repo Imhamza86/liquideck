@@ -16,9 +16,9 @@
 
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { noSecrets } from "@liquideck/core";
 import { userSecrets } from "@liquideck/secrets";
 
-import { noSecrets } from "./dev-secrets.js";
 import { startDevServer } from "./dev-server.js";
 
 /** What `--help` prints, and what a usage mistake is followed by. */

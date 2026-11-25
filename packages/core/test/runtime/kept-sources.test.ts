@@ -4,6 +4,7 @@
  * section: §2 what it is, §4 writes, §5 staleness and failure, §6 shape
  * changes, §9 the public API.
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { action, defineActions, defineFeed, defineKeptSource, defineSource, key, mountDeck, liveWorld, type KeptSource, type Reading, type RunContext, type View, type World } from "../../src/index.js";
@@ -57,7 +58,7 @@ describe("what a key reads (§2, §5)", () => {
   it("reads initial, not stale and not expected, when nothing was kept, and writes nothing", async () => {
     const recording = recordingWorld();
     const { deck, seen } = reading(focus);
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     running.frame();
     expect(seen.last).toEqual({ value: { endsAt: undefined, pausedLeftMs: undefined }, stale: false, expected: false, missingSecret: undefined });
@@ -67,14 +68,14 @@ describe("what a key reads (§2, §5)", () => {
   it("reads undefined and not stale while what is kept loads", () => {
     const pending: World = { ...recordingWorld().world, load: () => new Promise(() => undefined) };
     const { deck, seen } = reading(focus);
-    mountDeck(deck, { at: MONDAY, world: pending });
+    mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: pending });
     expect(seen.last).toEqual({ value: undefined, stale: false, expected: false, missingSecret: undefined });
   });
 
   it("reads what was kept, its dates from ISO strings and an omitted optional field as undefined", async () => {
     const recording = recordingWorld();
     recording.stored.set("focus", { endsAt: "2026-11-02T11:05:00.000Z" });
-    const running = mountDeck(reading(focus).deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(reading(focus).deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     expect(running.read(focus)).toEqual({ value: { endsAt: ENDS }, stale: false, expected: false, missingSecret: undefined });
     expect(running.read(focus).value?.endsAt).toBeInstanceOf(Date);
@@ -82,7 +83,7 @@ describe("what a key reads (§2, §5)", () => {
 
   it("asks the world once, at the first read, and not again at a replug", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(reading(focus).deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(reading(focus).deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     running.replugged();
     await flush();
@@ -96,7 +97,7 @@ describe("what a key reads (§2, §5)", () => {
     recording.stored.set("taps", { count: 10 });
     recording.stored.set("Taps", { count: 20 });
     const deck = oneKey(key({ read: (view: View) => [view.data(taps), view.data(Taps)], show: () => label("x") }));
-    const running = mountDeck(deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     expect(running.read(taps).value).toEqual({ count: 10 });
     expect(running.read(Taps).value).toEqual({ count: 20 });
@@ -110,7 +111,7 @@ describe("what a key reads (§2, §5)", () => {
     const cpu = defineFeed({ name: "cpu", shape: { load: "number" }, keep: 1, connect: () => Promise.resolve() });
     const recording = recordingWorld();
     const deck = oneKey(key({ read: (view: View) => [view.data(CPU), view.data(cpu)], show: () => label("x") }));
-    mountDeck(deck, { at: MONDAY, world: recording.world });
+    mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     expect(recording.fetched.map((source) => source.name)).toEqual(["CPU"]);
     expect(recording.connected.map((source) => source.name)).toEqual(["cpu"]);
@@ -119,7 +120,7 @@ describe("what a key reads (§2, §5)", () => {
   it("is refused alongside a polled source of the same name", () => {
     const polled = defineSource({ name: "focus", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
     const deck = onePage();
-    const running = mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(deck, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
     running.read(polled);
     expect(() => running.read(focus)).toThrow(/Two sources or feeds are named "focus"/);
   });
@@ -141,7 +142,7 @@ describe("the expected change is the write (§4)", () => {
 
   it("writes and keeps the change at the press, before the run settles, with the reading expected", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(reading(focus, startFocus({ endsAt: ENDS })).deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(reading(focus, startFocus({ endsAt: ENDS })).deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     tap(running, 0, 0);
     expect(running.read(focus)).toMatchObject({ value: { endsAt: ENDS, pausedLeftMs: undefined }, expected: true });
@@ -152,7 +153,7 @@ describe("the expected change is the write (§4)", () => {
   it("keeps the change, and ends expected, when the run works", async () => {
     const recording = recordingWorld();
     const { start } = defineActions({ start: action(() => undefined, { expect: () => focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })) }) });
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world });
     await flush();
     tap(running, 0, 0);
     recording.runs[0]?.work();
@@ -166,7 +167,7 @@ describe("the expected change is the write (§4)", () => {
     recording.stored.set("focus", { pausedLeftMs: 60_000 });
     const lines: string[] = [];
     const { start } = defineActions({ start: action(() => undefined, { expect: () => focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })) }) });
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     tap(running, 0, 0);
     recording.runs[0]?.fail("Do Not Disturb would not turn on");
@@ -179,7 +180,7 @@ describe("the expected change is the write (§4)", () => {
 
   it("aborts a superseded run, and saves its take-back and the next press's change as one save", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(focus);
     await flush();
     running.perform(startFocus({ endsAt: ENDS }));
@@ -195,7 +196,7 @@ describe("the expected change is the write (§4)", () => {
   it("leaves a failed run's change in place when something else wrote the kept source since its press", async () => {
     const recording = recordingWorld();
     const { add } = defineActions({ add: action<number>(() => undefined, { expect: (n) => taps.patch(({ count }) => ({ count: count + n })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(taps);
     await flush();
     running.perform(add(1));
@@ -212,7 +213,7 @@ describe("the expected change is the write (§4)", () => {
 
   it("takes nothing back once the deck has stopped", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(focus);
     await flush();
     running.perform(resetFocus());
@@ -231,7 +232,7 @@ describe("a run's read and write (§4)", () => {
   it("reads what is kept, including its own press's change", async () => {
     const recording = recordingWorld();
     const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(bump());
@@ -242,7 +243,7 @@ describe("a run's read and write (§4)", () => {
   it("writes mid-run, against what is kept at that moment, and ends its own take-back", async () => {
     const recording = recordingWorld();
     const { tick } = defineActions({ tick: action(() => undefined, { expect: () => taps.patch(() => ({ count: 5 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(taps);
     await flush();
     running.perform(tick());
@@ -258,7 +259,7 @@ describe("a run's read and write (§4)", () => {
   it("rejects a write whose change throws or whose result is outside the shape, and writes nothing", async () => {
     const recording = recordingWorld();
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -273,7 +274,7 @@ describe("a run's read and write (§4)", () => {
     const recording = recordingWorld();
     const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.perform(go());
     const { read, write } = recording.runs[0]?.request.context as RunContext<never>;
     await expect(read(polled as unknown as KeptSource<{ n: number }>)).rejects.toThrow(TypeError);
@@ -285,7 +286,7 @@ describe("a run's read and write (§4)", () => {
     let release = (): void => undefined;
     const slow: World = { ...recording.world, keep: () => new Promise((resolve) => { release = resolve; }) };
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: slow });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: slow });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -306,7 +307,7 @@ describe("a run's read and write (§4)", () => {
     const releases: (() => void)[] = [];
     const slow: World = { ...recording.world, keep: (_, data) => { saved.push(data); return new Promise((resolve) => { releases.push(resolve); }); } };
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: slow });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: slow });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -327,7 +328,7 @@ describe("a run's read and write (§4)", () => {
     recording.stored.set("taps", { count: 4 });
     const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
     const reaching: World = { ...recording.world, fetch: (_source, reads) => { read = reads.read; return new Promise(() => undefined); } };
-    const running = mountDeck(onePage(), { at: MONDAY, world: reaching });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: reaching });
     running.read(polled);
     await flush();
     await expect(read?.(taps)).resolves.toEqual({ count: 4 });
@@ -341,7 +342,7 @@ describe("staleness and failure (§5)", () => {
     const recording = recordingWorld();
     recording.failing.read = "permission denied";
     const lines: string[] = [];
-    const running = mountDeck(reading(focus).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     expect(running.read(focus)).toEqual({ value: undefined, stale: true, expected: false, missingSecret: undefined });
     expect(lines).toEqual(["focus: could not be read: permission denied"]);
@@ -351,7 +352,7 @@ describe("staleness and failure (§5)", () => {
     const recording = recordingWorld();
     recording.failing.read = "permission denied";
     const lines: string[] = [];
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     tap(running, 0, 0);
     await flush();
@@ -365,7 +366,7 @@ describe("staleness and failure (§5)", () => {
     const recording = recordingWorld();
     recording.failing.read = "permission denied";
     const lines: string[] = [];
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     recording.failing.read = undefined;
     tap(running, 0, 0);
@@ -379,7 +380,7 @@ describe("staleness and failure (§5)", () => {
     const recording = recordingWorld();
     recording.failing.save = "disk full";
     const lines: string[] = [];
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     tap(running, 0, 0);
     await flush();
@@ -398,7 +399,7 @@ describe("staleness and failure (§5)", () => {
   it("does not fail the action when a save fails", async () => {
     const recording = recordingWorld();
     recording.failing.save = "disk full";
-    const running = mountDeck(reading(focus, start()).deck, { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(reading(focus, start()).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     await flush();
     tap(running, 0, 0);
     recording.runs[0]?.work();
@@ -412,7 +413,7 @@ describe("shape changes between deck versions (§6)", () => {
     const recording = recordingWorld();
     recording.stored.set("focus", { endsAt: "2026-11-02T11:05:00.000Z", running: true });
     const lines: string[] = [];
-    const running = mountDeck(reading(focus).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     expect(running.read(focus)).toEqual({ value: { endsAt: undefined, pausedLeftMs: undefined }, stale: false, expected: false, missingSecret: undefined });
     expect(lines).toEqual(["focus: what was kept does not fit its shape ($.running: not in the schema); starting from its initial value"]);
@@ -422,7 +423,7 @@ describe("shape changes between deck versions (§6)", () => {
     const recording = recordingWorld();
     recording.stored.set("focus", { endsAt: "half past ten" });
     const lines: string[] = [];
-    const running = mountDeck(reading(focus).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(focus).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     expect(running.read(focus).value).toEqual({ endsAt: undefined, pausedLeftMs: undefined });
     expect(lines).toEqual(['focus: what was kept does not fit its shape ($.endsAt: expected a date, got "half past ten"); starting from its initial value']);
@@ -447,7 +448,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
     const { recording, world, release } = heldReads();
     recording.stored.set("taps", { count: 4 });
     const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(bump());
     await flush();
@@ -463,7 +464,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
   it("starts a press that changes two kept sources once, after both have loaded", async () => {
     const { recording, world, release } = heldReads();
     const { both } = defineActions({ both: action(() => undefined, { expect: () => [taps.patch(({ count }) => ({ count: count + 1 })), focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined }))] }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.read(focus);
     running.perform(both());
@@ -483,7 +484,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
         b: action(() => new Promise<undefined>(() => undefined)),
       },
     );
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(a());
     running.perform(b());
@@ -509,7 +510,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
       first: action(() => undefined, { expect: () => [taps.patch(() => ({ count: 1 })), focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined }))] }),
       second: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count * 10 })) }),
     });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -527,7 +528,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
     const { recording, world, release } = heldReads();
     const { waits } = defineActions({ waits: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
     const { other } = defineActions({ other: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(waits());
     running.perform(other());
@@ -542,7 +543,7 @@ describe("presses while what is kept loads (§4, Order)", () => {
     const { recording, world, release } = heldReads();
     recording.stored.set("taps", { count: 4 });
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(go());
     const { read, write } = recording.runs[0]?.request.context as RunContext<never>;
@@ -571,7 +572,7 @@ describe("a press whose change is refused (§4, §9 MountOptions.log)", () => {
   ] as const)("is not performed when its change %s: no run, nothing written, and its group's open run left alone", async (_, press, line) => {
     const recording = recordingWorld();
     const lines: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
     running.read(taps);
     await flush();
     running.perform(start());
@@ -589,7 +590,7 @@ describe("a press whose change is refused (§4, §9 MountOptions.log)", () => {
     const recording = recordingWorld();
     const lines: string[] = [];
     const { half } = defineActions({ half: action(() => undefined, { expect: () => [focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })), taps.patch(() => ({ count: 1.5 }))] }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (each) => lines.push(each) });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -607,7 +608,7 @@ describe("take-backs (§4)", () => {
 
   it("takes a superseded run's change back before the superseding press applies its own", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(add(1));
@@ -624,7 +625,7 @@ describe("take-backs (§4)", () => {
       { exclusive: true },
       { add: action(() => new Promise<undefined>(() => undefined), { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }), other: action(() => undefined) },
     );
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(addOne());
@@ -638,7 +639,7 @@ describe("take-backs (§4)", () => {
   it("chains two changes to one kept source in one press, and a failed run takes both back", async () => {
     const recording = recordingWorld();
     const { twice } = defineActions({ twice: action(() => undefined, { expect: () => [taps.patch(({ count }) => ({ count: count + 1 })), taps.patch(({ count }) => ({ count: count + 10 }))] }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(taps);
     await flush();
     running.perform(twice());
@@ -654,7 +655,7 @@ describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
   it("drops a superseded run's write, rejecting with the abort reason, so it never overwrites the newer press", async () => {
     const recording = recordingWorld();
     const { set } = defineActions({ exclusive: true }, { set: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => taps.patch(() => ({ count: n })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(set(1));
@@ -670,7 +671,7 @@ describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
   it("drops a write made after the deck stopped", async () => {
     const recording = recordingWorld();
     const { go } = defineActions({ go: action(() => new Promise<undefined>(() => undefined)) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -685,7 +686,7 @@ describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
     const recording = recordingWorld();
     recording.failing.read = "permission denied";
     const { go } = defineActions({ go: action(() => new Promise<undefined>(() => undefined)) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -700,7 +701,7 @@ describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
   it("drops a write made after its run has worked", async () => {
     const recording = recordingWorld();
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -715,7 +716,7 @@ describe("a write after its run has ended (§4, §9 RunContext.write)", () => {
   it("drops a write that waits for the load when its run is superseded meanwhile", async () => {
     const { recording, world, release } = heldReads();
     const { set } = defineActions({ exclusive: true }, { set: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => focus.patch(() => ({ endsAt: undefined, pausedLeftMs: n })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(focus);
     release();
     await flush();
@@ -744,7 +745,7 @@ describe("a run's write while a later press of its group waits for kept data (§
   it("drops what the open run writes after the press arrived, once the press is performed", async () => {
     const { recording, world, release } = heldReads();
     const lines: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
     running.read(taps);
     running.perform(r());
     running.perform(a());
@@ -772,7 +773,7 @@ describe("a run's write while a later press of its group waits for kept data (§
         start: action(() => new Promise<undefined>(() => undefined), { expect: () => focus.patch(() => ({ endsAt: ENDS, pausedLeftMs: undefined })) }),
       },
     );
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -792,7 +793,7 @@ describe("a run's write while a later press of its group waits for kept data (§
   it("applies the open run's write, and leaves the run alone, when the press is refused once its data has loaded", async () => {
     const { recording, world, release } = heldReads();
     const lines: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
     running.read(taps);
     running.perform(r());
     running.perform(refused());
@@ -810,7 +811,7 @@ describe("a run's write while a later press of its group waits for kept data (§
   it("applies a write made between a refused press and a later performed press before the later press supersedes the run", async () => {
     const { recording, world, release } = heldReads();
     const lines: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
     running.read(taps);
     running.perform(r());
     running.perform(refused());
@@ -848,7 +849,7 @@ describe("a run's write while a later press of its group waits for kept data (§
       },
     );
     const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -873,7 +874,7 @@ describe("a run's write while a later press of its group waits for kept data (§
   it("applies writes from runs of two groups in the order they were made when the first is held", async () => {
     const { recording, world, release } = heldReads();
     const { other } = defineActions({ other: action(() => new Promise<undefined>(() => undefined)) });
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.perform(r());
     running.perform(other());
@@ -892,7 +893,7 @@ describe("a run's write while a later press of its group waits for kept data (§
   it("applies another group's write made after a waiting press after that press's change", async () => {
     const { recording, world, release } = heldReads();
     const { other } = defineActions({ other: action(() => new Promise<undefined>(() => undefined)) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(other());
     running.perform(a());
@@ -908,7 +909,7 @@ describe("a run's write while a later press of its group waits for kept data (§
 
   it("keeps a write the open run made before the press arrived, applying the press's change after it", async () => {
     const { recording, world, release } = heldReads();
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(r());
     const { write } = recording.runs[0]?.request.context as RunContext<never>;
@@ -940,7 +941,7 @@ describe("a held write whose run settles, or whose deck stops, before the press 
       },
     );
     const lines: string[] = [];
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: (line) => lines.push(line) });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -1037,7 +1038,7 @@ describe("writes and presses held behind a press that waits (§4, Order)", () =>
       ...recording.world,
       load: (source) => source.name === "focus" ? new Promise((resolve) => { releaseFocus = () => { resolve(undefined); }; }) : recording.world.load(source),
     };
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -1101,7 +1102,7 @@ describe("writes and presses held behind a press that waits (§4, Order)", () =>
         return recording.world.perform(request);
       },
     };
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.read(focus);
     await flush();
@@ -1127,7 +1128,7 @@ describe("writes and presses held behind a press that waits (§4, Order)", () =>
         refusedTaps: action(() => undefined, { expect: () => taps.patch(() => ({ count: 1.5 })) }),
       },
     );
-    const running = mountDeck(onePage(), { at: MONDAY, world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, log: () => undefined });
     running.read(taps);
     running.perform(r());
     running.perform(refusedTaps());
@@ -1160,7 +1161,7 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
     const recording = recordingWorld();
     const lines: string[] = [];
     const { set } = defineActions({ exclusive: true }, { set: action<number>(() => new Promise<undefined>(() => undefined), { expect: (n) => taps.patch(() => ({ count: n })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     running.read(taps);
     await flush();
     const unhandled = await unhandledDuring(async () => {
@@ -1180,7 +1181,7 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
     const recording = recordingWorld();
     const lines: string[] = [];
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     running.read(taps);
     await flush();
     const unhandled = await unhandledDuring(async () => {
@@ -1200,7 +1201,7 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
   async function unawaitedWrite(recording: ReturnType<typeof recordingWorld>, write: (context: RunContext<never>) => Promise<void>) {
     const lines: string[] = [];
     const { go } = defineActions({ go: action(() => new Promise<undefined>(() => undefined)) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     running.read(taps);
     await flush();
     lines.length = 0;
@@ -1264,7 +1265,7 @@ describe("a write that nothing awaits (§9 RunContext.write)", () => {
         await write(taps, () => ({ count: 99 }));
       }, { expect: (n) => taps.patch(() => ({ count: n })) }),
     });
-    const running = mountDeck(onePage(), { at: MONDAY, world: watched.world, log: (line) => lines.push(line) });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: watched.world, log: (line) => lines.push(line) });
     running.read(taps);
     await flush();
     running.perform(set(1));
@@ -1282,7 +1283,7 @@ describe("a press still waiting for its kept data when the deck stops (§4)", ()
   it("never starts, and saves nothing, once the load settles", async () => {
     const { recording, world, release } = heldReads();
     const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-    const running = mountDeck(onePage(), { at: MONDAY, world });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world });
     running.read(taps);
     running.perform(bump());
     running.stop();
@@ -1299,7 +1300,7 @@ describe("unreadable kept data (§5)", () => {
     recording.failing.read = "permission denied";
     recording.stored.set("taps", { count: 3 });
     const lines: string[] = [];
-    const running = mountDeck(reading(taps).deck, { at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
+    const running = mountDeck(reading(taps).deck, { secrets: noSecrets, at: MONDAY, world: recording.world, log: (line) => lines.push(line) });
     await flush();
     recording.failing.read = undefined;
     running.replugged();
@@ -1313,7 +1314,7 @@ describe("unreadable kept data (§5)", () => {
     const recording = recordingWorld();
     recording.failing.read = "permission denied";
     const { go } = defineActions({ go: action(() => undefined) });
-    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => undefined });
+    const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => undefined });
     running.read(taps);
     await flush();
     running.perform(go());
@@ -1358,7 +1359,7 @@ describe("kept settlement when reporting throws", () => {
         ? Promise.resolve({ count: "wrong" })
         : new Promise((resolve) => { finishOther = resolve; }) };
       const { bump } = defineActions({ bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-      const running = mountDeck(onePage(), { at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
       running.read(taps);
       running.read(other);
       running.perform(bump());
@@ -1383,7 +1384,7 @@ describe("kept settlement when reporting throws", () => {
         return saved.length === 1 ? new Promise((_resolve, reject) => { rejectFirst = reject; }) : Promise.resolve();
       } };
       const { work } = defineActions({ work: action(() => undefined) });
-      const running = mountDeck(onePage(), { at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, ...(reporter === "logger" ? { log: () => { throw new Error("report failed"); } } : {}) });
       running.read(taps);
       await flush();
       running.perform(work());
@@ -1413,7 +1414,7 @@ describe("settlement when the host callback throws", () => {
       const world: World = { ...recording.world, load: (source) => source.name === "taps" ? new Promise((resolve) => { release = () => { resolve({ count: 0 }); }; }) : recording.world.load(source) };
       const { work, bump } = defineActions({ work: action(() => undefined), bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
       let throws = false;
-      const running = mountDeck(onePage(), { at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
       running.perform(work());
       const context = recording.runs[0]?.request.context;
       if (context === undefined) throw new Error("run did not start");
@@ -1443,7 +1444,7 @@ describe("settlement when the host callback throws", () => {
       const world: World = { ...recording.world, keep: (_source, data) => { saves.push(data); return saves.length === 1 ? new Promise((resolve) => { release = resolve; }) : Promise.resolve(); } };
       const { work } = defineActions({ work: action(() => undefined) });
       let throws = false;
-      const running = mountDeck(onePage(), { at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
       running.read(taps);
       await flush();
       running.perform(work());
@@ -1469,7 +1470,7 @@ describe("settlement when the host callback throws", () => {
     try {
       const recording = recordingWorld();
       const { bump } = defineActions({ exclusive: true }, { bump: action(() => undefined, { expect: () => taps.patch(({ count }) => ({ count: count + 1 })) }) });
-      const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: () => { throw new Error("logger failed"); } });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, log: () => { throw new Error("logger failed"); } });
       running.read(taps);
       await flush();
       running.perform(bump());
@@ -1489,7 +1490,7 @@ describe("settlement when the host callback throws", () => {
       const recording = recordingWorld();
       const { work } = defineActions({ work: action(() => undefined) });
       let throws = false;
-      const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
+      const running = mountDeck(onePage(), { secrets: noSecrets, at: MONDAY, world: recording.world, changed: () => { if (throws) { throws = false; throw new Error("host failed"); } } });
       running.perform(work());
       throws = true;
       recording.runs[0]?.work();

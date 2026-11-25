@@ -46,7 +46,7 @@
  */
 
 import { controlId, describeDeck } from "@liquideck/core";
-import type { Control, Deck, DialNumber, World } from "@liquideck/core";
+import type { Control, Deck, DialNumber, SecretStore, World } from "@liquideck/core";
 import { emulateStreamDeckApp, hostDeck, profileLayout } from "@liquideck/stream-deck-app";
 import { nativeTimer, type AppListeners, type SlotAppearance, type StreamDeckApp, type SwipeDirection, type Timer, type ViolationKind } from "@liquideck/stream-deck-app";
 
@@ -223,6 +223,8 @@ const STYLE = `
 export interface DeckViewerOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
+  /** The same store the world reads, used to protect the deck's log. */
+  readonly secrets: SecretStore;
   /**
    * Where a refusal at a press, a failed run or a failed refresh is logged,
    * one line each, and each different thing the real app would get wrong,
@@ -374,7 +376,7 @@ export function mountDeckViewer(root: HTMLElement, deck: Deck, options: DeckView
     },
   };
 
-  const hosted = hostDeck(watched, deck, { world: options.world, log, now, timer });
+  const hosted = hostDeck(watched, deck, { world: options.world, secrets: options.secrets, log, now, timer });
 
   /**
    * Do something to the device as the user, once the device shows the deck:

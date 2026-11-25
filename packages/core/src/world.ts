@@ -22,7 +22,7 @@
  * change laid over the data while it is open. The world only carries the
  * run to reality and reports how it went.
  */
-import { MissingSecretError, type SecretStore } from "./secret-store.js";
+import { MissingSecretError, noSecrets, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
 import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
 import { recordSecret } from "./secret-recorder.js";
@@ -251,12 +251,6 @@ function keptInternals(source: Source<unknown>): KeptInternals {
   return internals;
 }
 
-/** The store a world made without one reads: nothing is ever stored in it. */
-const NO_SECRETS: SecretStore = {
-  read: () => Promise.resolve(undefined),
-  howToStore: () => "This deck was mounted with no secret store, so nothing can hand it one.",
-};
-
 /**
  * Read every secret a group or feed declares, or fail with a
  * {@link MissingSecretError} naming the first one that is not stored.
@@ -290,7 +284,7 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  * @public
  */
 export function liveWorld(options: LiveWorldOptions = {}): World {
-  const store = options.secrets ?? NO_SECRETS;
+  const store = options.secrets ?? noSecrets;
   const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();

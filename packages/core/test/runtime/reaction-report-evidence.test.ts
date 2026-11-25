@@ -1,4 +1,5 @@
 /** Each replacement observation must justify the data it actually used. */
+import { noSecrets } from "../../src/index.js";
 import { expect, it, vi } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, mountDeck, page, reaction, state, type Connection, type View, type World } from "../../src/index.js";
 import * as digests from "../../src/report-digest.js";
@@ -17,10 +18,10 @@ it("retains a skipped dependency floor after comparing an unchanged selector", a
   const read = (view: View) => { const f = view.data(focus).value; if (f === undefined) return undefined; if (!f.running) return "idle"; const d = view.data(dnd).value; return d === undefined ? undefined : d.on ? "quiet" : "focus"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: item => mark(`${label}:${item}`) })] });
   const aw = recordingWorld(); const logs: string[] = [];
-  const a = mountDeck(deck("old"), { at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const a = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(focus, { running: true }); await flush(); aw.answer(dnd, { on: false }); await flush();
   now = T0 + 5_000; const bw = recordingWorld();
-  const b = mountDeck(deck("new"), { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   bw.answer(focus, { running: true }); await flush(); bw.answer(dnd, { on: false }); await flush();
   now = T0 + 60_000; a.advanceTo(new Date(now));
   aw.answer(dnd, { on: true }); await flush();
@@ -45,11 +46,11 @@ it.each([1, 2, 3])("accepts a shared event with different retained history (capa
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const last = view.data(presence).value?.at(-1); if (last === undefined) return undefined; return (view.state(dim) ? "dim-" : "") + last.where; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "presence", read, enter: item => mark(`${label}:${item}`) })] });
-  const a = feedWorld(); const old = mountDeck(deck("old"), { at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
+  const a = feedWorld(); const old = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: a.world, now: () => now, log: () => undefined }); await flush();
   now = T0 + 1_000; a.conns[0]?.emit({ where: "home" }); await flush();
   now = T0 + 2_000; a.conns[0]?.emit({ where: "car" }); await flush();
   now = T0 + 5_000; const b = feedWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
+  const candidate = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: b.world, now: () => now, log: line => { logs.push(line); } }); await flush();
   now = T0 + 10_000; b.conns[0]?.emit({ where: "office" }); await flush();
   now = T0 + 10_001; a.conns[0]?.emit({ where: "office" }); await flush();
   now = T0 + 12_000; candidate.commit(old.retire()); await flush();
@@ -70,8 +71,8 @@ it("preserves report waits and diagnostics through three replacements", async ()
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => `${view.state(dim) ? "dim-" : ""}${view.data(source).value?.busy === true ? "busy" : "free"}`;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "lights", read, enter: mark })] });
-  const mk = (offset: number, logs: string[]) => { const w = recordingWorld(); const d = mountDeck(definition, { at: new Date(T0 + offset), committed: false, world: w.world, now: () => now, log: line => { logs.push(line); } }); return { w, d }; };
-  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now }); aw.answer(source, { busy: false }); await flush();
+  const mk = (offset: number, logs: string[]) => { const w = recordingWorld(); const d = mountDeck(definition, { secrets: noSecrets, at: new Date(T0 + offset), committed: false, world: w.world, now: () => now, log: line => { logs.push(line); } }); return { w, d }; };
+  const aw = recordingWorld(); const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now }); aw.answer(source, { busy: false }); await flush();
   const bl: string[] = [], cl: string[] = [], dl: string[] = [];
   now = T0 + 5_000; const b = mk(5_000, bl); b.w.answer(source, { busy: false }); await flush();
   now = T0 + 6_000; const c = mk(6_000, cl); c.w.answer(source, { busy: false }); await flush();
@@ -99,10 +100,10 @@ it("retains a skipped dependency floor when the selector matched before commit",
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const f = view.data(focus).value; if (f === undefined) return undefined; if (!f.running) return "idle"; const d = view.data(dnd).value; if (d === undefined) return undefined; return d.on ? "quiet" : "focus"; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus branch", read, enter: item => mark(`${label}:${item}`) })] });
-  const aw = recordingWorld(); const a = mountDeck(deck("old"), { at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const aw = recordingWorld(); const a = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(focus, { running: true }); await flush(); aw.answer(dnd, { on: false }); await flush();
   now = T0 + 5_000; const bw = recordingWorld(); const logs: string[] = [];
-  const b = mountDeck(deck("new"), { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   bw.answer(focus, { running: true }); await flush(); bw.answer(dnd, { on: false }); await flush();
   now = T0 + 60_000; a.advanceTo(new Date(now)); aw.answer(dnd, { on: true }); await flush(); aw.answer(focus, { running: false }); await flush();
   now = T0 + 62_000; b.advanceTo(new Date(now)); bw.answer(focus, { running: false }); await flush();
@@ -121,10 +122,10 @@ it("rejects a completed item whose report differs from a later cached report", a
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const sv = view.data(s).value; const tv = view.data(t).value; if (sv === undefined || tv === undefined) return undefined; return sv.v; };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "combined reports", read, enter: item => mark(`${label}:${item}`) })] });
-  const aw = recordingWorld(); const a = mountDeck(deck("old"), { at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const aw = recordingWorld(); const a = mountDeck(deck("old"), { secrets: noSecrets, at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(s, { v: "X" }); await flush(); aw.answer(t, { ok: true }); await flush();
   now = T0 + 5_000; const bw = recordingWorld(); const logs: string[] = []; let tFail = false;
-  const b = mountDeck(deck("new"), { at: new Date(now), committed: false, now: () => now, log: line => { logs.push(line); },
+  const b = mountDeck(deck("new"), { secrets: noSecrets, at: new Date(now), committed: false, now: () => now, log: line => { logs.push(line); },
     world: { ...bw.world, fetch: (src, r) => src === t && tFail ? Promise.reject(new Error("t offline")) : bw.world.fetch(src, r) } });
   bw.answer(s, { v: "X" }); await flush(); bw.answer(t, { ok: true }); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(s, { v: "V" }); await flush();
@@ -143,10 +144,10 @@ it("clears independently met reports while another dependency still waits", asyn
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const a=view.data(first).value?.n; const b=view.data(second).value?.n; return a===undefined || b===undefined ? undefined : `${String(a)}:${String(b)}`; };
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"two floors",read,enter:mark})]});
-  const aw=recordingWorld(); const a=mountDeck(definition,{at:MONDAY,world:aw.world,now:()=>now});
+  const aw=recordingWorld(); const a=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:aw.world,now:()=>now});
   aw.answer(first,{n:0}); aw.answer(second,{n:0}); await flush();
   now=T0+5_000; const bw=recordingWorld(); const logs:string[]=[];
-  const b=mountDeck(definition,{at:new Date(now),committed:false,world:bw.world,now:()=>now,log:line=>{logs.push(line);}});
+  const b=mountDeck(definition,{ secrets: noSecrets,at:new Date(now),committed:false,world:bw.world,now:()=>now,log:line=>{logs.push(line);}});
   bw.answer(first,{n:0}); bw.answer(second,{n:0}); await flush();
   now=T0+30_000; a.advanceTo(new Date(now)); aw.answer(first,{n:1}); aw.answer(second,{n:1}); await flush();
   now+=2_000; b.commit(a.retire()); b.frame(); b.frame();
@@ -164,8 +165,8 @@ it("reports a loaded own root even while a different required read withholds its
   const read=(view:View)=>{const n=view.data(held).value?.n; return view.data(polled).value?.ok===true ? n : undefined;};
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"root waiting",read,enter:mark})]});
   const aw=recordingWorld(); aw.failing.save="sentinel save failure";
-  const a=mountDeck(definition,{at:MONDAY,world:aw.world,log:()=>undefined}); aw.answer(polled,{ok:true}); await flush(); a.perform(update()); await flush();
-  const bw=recordingWorld(); const b=mountDeck(definition,{at:new Date(T0+1_000),committed:false,world:bw.world,log:()=>undefined}); await flush(); b.commit(a.retire()); await flush();
+  const a=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:aw.world,log:()=>undefined}); aw.answer(polled,{ok:true}); await flush(); a.perform(update()); await flush();
+  const bw=recordingWorld(); const b=mountDeck(definition,{ secrets: noSecrets,at:new Date(T0+1_000),committed:false,world:bw.world,log:()=>undefined}); await flush(); b.commit(a.retire()); await flush();
   const history=snapshotOf(b.retire()); const report=history.kept.find(value=>value.name===held.name);
   expect(report?.held?.revision).toBe(0); expect(report?.saved).toEqual(report?.held); expect(history.readings[0]?.item).toBe(1);
   expect(marks(bw)).toEqual([]); a.stop(); b.stop();
@@ -179,7 +180,7 @@ it("defers report fingerprints until replacement and reuses each report's result
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"lazy",read,enter:[]})]});
   const world=recordingWorld(); const connections:Connection[]=[];
   const port:World={...world.world,connect:(_source,connection)=>{connections.push(connection);return new Promise(()=>undefined);}};
-  const deck=mountDeck(definition,{at:MONDAY,world:port});
+  const deck=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:port});
   try {
     world.answer(source,{n:0}); await flush(); deck.advanceTo(new Date(T0+1_000)); world.answer(source,{n:1}); await flush();
     connections[0]?.emit({n:1}); connections[0]?.emit({n:2}); await flush();
@@ -196,13 +197,13 @@ it("preserves one saved transition when a host drains the old writer before the 
   const read=(view:View)=>view.data(source).value?.n;
   const definition=(label:string)=>defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"saved transition",read,enter:n=>mark(`${label}:${String(n)}`)})]});
   const aw=recordingWorld();
-  const a=mountDeck(definition("old"),{at:MONDAY,world:{...aw.world,load:()=>Promise.resolve(file),keep:(_source,value)=>new Promise<void>(resolve=>{finish=()=>{file=value;resolve();};})}});
+  const a=mountDeck(definition("old"),{ secrets: noSecrets,at:MONDAY,world:{...aw.world,load:()=>Promise.resolve(file),keep:(_source,value)=>new Promise<void>(resolve=>{finish=()=>{file=value;resolve();};})}});
   await flush(); a.perform(bump()); await flush();
   const bw=recordingWorld(); let loaded=false;
-  const b=mountDeck(definition("middle"),{at:new Date(T0+1_000),committed:false,world:{...bw.world,load:async()=>{await drain.promise;loaded=true;return file;}},log:()=>undefined});
+  const b=mountDeck(definition("middle"),{ secrets: noSecrets,at:new Date(T0+1_000),committed:false,world:{...bw.world,load:async()=>{await drain.promise;loaded=true;return file;}},log:()=>undefined});
   b.commit(a.retire()); await flush(); expect(loaded).toBe(false);
   finish(); await flush(); drain.resolve(undefined); await flush(); expect(loaded).toBe(true);
-  const cw=recordingWorld(); const c=mountDeck(definition("last"),{at:new Date(T0+2_000),committed:false,world:{...cw.world,load:()=>Promise.resolve(file)}});
+  const cw=recordingWorld(); const c=mountDeck(definition("last"),{ secrets: noSecrets,at:new Date(T0+2_000),committed:false,world:{...cw.world,load:()=>Promise.resolve(file)}});
   await flush(); c.commit(b.retire()); await flush();
   expect(marks(aw,bw,cw)).toEqual(["old:1"]); a.stop(); b.stop(); c.stop();
 });
@@ -215,8 +216,8 @@ it("accepts an inherited feed event anywhere in the candidate's retained window"
   const read=(view:View)=>{view.state(wake);return view.data(source).value?.at(-1)?.where;};
   const definition=defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"window",read,enter:mark})]});
   const world=()=>{const w=recordingWorld();const connections:Connection[]=[];return {...w,connections,world:{...w.world,connect:(_source:unknown,connection:Connection)=>{connections.push(connection);return new Promise<void>(()=>undefined);}}};};
-  const aw=world();const a=mountDeck(definition,{at:MONDAY,world:aw.world,now:()=>now});await flush();
-  now=T0+5_000;const bw=world();const b=mountDeck(definition,{at:new Date(now),committed:false,world:bw.world,now:()=>now});await flush();
+  const aw=world();const a=mountDeck(definition,{ secrets: noSecrets,at:MONDAY,world:aw.world,now:()=>now});await flush();
+  now=T0+5_000;const bw=world();const b=mountDeck(definition,{ secrets: noSecrets,at:new Date(now),committed:false,world:bw.world,now:()=>now});await flush();
   now=T0+10_000;bw.connections[0]?.emit({where:"office"});await flush();
   now=T0+20_000;bw.connections[0]?.emit({where:"car"});await flush();
   now=T0+30_000;aw.connections[0]?.emit({where:"office"});await flush();

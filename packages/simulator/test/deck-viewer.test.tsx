@@ -29,9 +29,10 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events — the pointer events the viewer listens for
  * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
  */
+import { noSecrets } from "@liquideck/core";
 import { describe, expect, it, vi } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type SecretStore, type World } from "@liquideck/core";
 import type { EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
@@ -278,14 +279,15 @@ const twoPages = () =>
   });
 
 /** Mount a deck into a stand-in page, with the clock and timers in the test's hands. */
-function shown(deck: Deck, width = 1600, world: World = nowhere) {
+function shown(deck: Deck, width = 1600, world: World = nowhere, secrets?: SecretStore) {
   const doc = new FakeDocument();
   doc.documentElement.clientWidth = width;
   const root = doc.createElement("main");
   const time = fakeTime();
   const logged: string[] = [];
-  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {
+  const viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { secrets: noSecrets,
     world,
+    ...(secrets === undefined ? {} : { secrets }),
     now: time.now,
     timer: time.timer,
     log: (line) => { logged.push(line); },
@@ -334,6 +336,22 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("protects a never-read secret with a rebuilt feed context", async () => {
+    const token = 'fixture-viewer-"token';
+    const secrets: SecretStore = { read: name => Promise.resolve(name === "viewerToken" ? token : undefined), howToStore: () => "Store it." };
+    const inner = liveWorld({ secrets });
+    const world: World = { ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
+    defineActions({ secrets: ["viewerToken"] }, { use: action(() => undefined) });
+    const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+    const { viewer, logged } = shown(deck, 1600, world, secrets);
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    expect(logged.join("\n")).toContain("dropped");
+    expect(logged.join("\n")).toContain("[secret viewerToken]");
+    expect(logged.join("\n")).not.toContain(token);
+    expect(logged.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
+    viewer.stop();
+  });
   it("bounds retained records and repeated reports while an animated deck rotates pages and alerts", () => {
     probe.stalled = true;
     try {
@@ -717,7 +735,7 @@ it("paces the viewer's production default in monotonic milliseconds through a wa
     doc.documentElement.clientWidth = 1600;
     const root = doc.createElement("main");
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counterKey())])] });
-    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { world: nowhere });
+    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { secrets: noSecrets, world: nowhere });
     const control = root.all().find(e => e.dataset["row"] === "0" && e.dataset["column"] === "0");
     if (control === undefined) throw new Error("The counter key must exist before installation");
     let firstFrameAt: number | undefined;

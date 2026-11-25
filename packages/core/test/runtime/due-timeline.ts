@@ -6,6 +6,7 @@
  * Every body takes a fixed time from the moment it starts, so activity can
  * delay work but never shortens it.
  */
+import { noSecrets } from "../../src/index.js";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DataOf, type Do, type DueWork, type KeptSource, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordedRun } from "./helpers.js";
 
@@ -96,7 +97,7 @@ export async function run(schedule: Schedule, activities: readonly Activity[]): 
   } };
   const activityEnded = new Map<Activity, number>();
   const logs: string[] = [];
-  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source], pages: [page("home", [])] }), { at: MONDAY, world, log: line => { logs.push(line); } });
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source], pages: [page("home", [])] }), { secrets: noSecrets, at: MONDAY, world, log: line => { logs.push(line); } });
   const started = new Map<RecordedRun, number>();
   const settled = new Set<RecordedRun>();
   // Activities' runs start in the order they were performed.

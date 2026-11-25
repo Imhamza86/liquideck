@@ -4,6 +4,7 @@
  * same reason is one line, a new reason is a new line, and a source that
  * works again is logged once as recovered, so a later failure is news again.
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { defineFeed, defineSource, key, mountDeck, type View, type World } from "../../src/index.js";
@@ -18,7 +19,7 @@ describe("a polled source that fails", () => {
       ...recordingWorld().world,
       fetch: () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }),
     };
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(counter), show: () => label("x") })), {
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(counter), show: () => label("x") })), { secrets: noSecrets,
       at: MONDAY,
       world,
       log: (line) => logged.push(line),
@@ -88,7 +89,7 @@ describe("a feed that fails to connect", () => {
           connections.push({ emit: connection.emit, end: (error) => { if (error === undefined) resolve(); else reject(error); } });
         }),
     };
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(pushed), show: () => label("x") })), {
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(pushed), show: () => label("x") })), { secrets: noSecrets,
       at: MONDAY,
       world,
       log: (line) => logged.push(line),

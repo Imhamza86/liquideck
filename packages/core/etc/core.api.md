@@ -575,11 +575,15 @@ export interface MountOptions {
     readonly committed?: boolean;
     readonly log?: (line: string) => void;
     readonly now?: () => number;
+    readonly secrets: SecretStore;
     readonly world: World;
 }
 
 // @public
 export type Node = ElementNode | AnimateNode;
+
+// @public
+export const noSecrets: SecretStore;
 
 // @public
 export interface OneOf<Value extends string> {

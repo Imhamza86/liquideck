@@ -84,7 +84,8 @@ import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.j
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
 import { schemaFor, schemaViolations } from "./schema.js";
-import { MissingSecretError } from "./secret-store.js";
+import { MissingSecretError, type SecretStore } from "./secret-store.js";
+import { logSecretReads } from "./log-secret-reads.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
@@ -118,6 +119,13 @@ export interface MountOptions {
   readonly at: Date;
   /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
   readonly world: World;
+  /**
+   * The store the deck's declared secrets are read from. The runtime reads
+   * every declared name to protect log lines. This must be the same store
+   * that the world reads for its work. Log lines wait for those reads to
+   * settle and remove the values successfully read.
+   */
+  readonly secrets: SecretStore;
   /**
    * Whether reactions and due work may enter from mount. Defaults to true. Set false
    * while preparing a replacement, then call {@link MountedDeck.commit}.
@@ -1495,6 +1503,10 @@ class Running {
   private readonly spec: DeckSpec;
   private readonly world: World;
   private readonly log: (line: string) => void;
+  /** Refreshes the values protecting this mount's output. */
+  private readonly refreshLogSecrets: () => void;
+  /** Stops listening for new declarations when the mount ends. */
+  private readonly closeLogSecrets: () => void;
   /** Reports callback failures through the same protected output boundary. */
   private readonly reportLogFailure: (error: unknown) => void;
   /** The sink's recorder follows each request that can read secrets. */
@@ -1614,8 +1626,11 @@ class Running {
     this.checkDueSources();
     this.checkPresses();
     const sink = logSink(options);
-    this.log = line => { sink.write(line); };
-    this.reportLogFailure = error => { sink.report(error); };
+    const secretReads = logSecretReads(options.secrets, sink);
+    this.refreshLogSecrets = () => { secretReads.refresh(); };
+    this.closeLogSecrets = () => { secretReads.close(); };
+    this.log = line => { secretReads.refresh(); sink.write(line); };
+    this.reportLogFailure = error => { secretReads.refresh(); sink.report(error); };
     this.recordSecret = sink.record;
     this.mounted = this.face();
     try {
@@ -2708,6 +2723,7 @@ class Running {
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
     if (internals.kind !== "polled") return;
+    this.refreshLogSecrets();
     state.nextPollAt = undefined;
     const thisFetch = {};
     state.openFetch = thisFetch;
@@ -2766,6 +2782,7 @@ class Running {
    * that secret on the feed's reading.
    */
   private connect(state: SourceState): void {
+    this.refreshLogSecrets();
     state.nextConnectAt = undefined;
     const controller = new AbortController();
     state.connection = controller;
@@ -4647,6 +4664,7 @@ class Running {
   // ------------------------------------------------------------ the face
 
   private stop(): void {
+    this.closeLogSecrets();
     if (this.stopped) return;
     this.cancelDueAdmissions("stop");
     for (const run of this.held) if (run.status === "open" && run.operation.due !== undefined) {

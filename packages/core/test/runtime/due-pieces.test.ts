@@ -8,6 +8,7 @@
  *
  * @see ../../../../docs/research/due-work.md (§4 "When two due pieces meet on one source", §6 "C3 cases")
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DataOf, type DueWork, type Effects, type KeptSource, type MountedDeck, type RunContext, type World } from "../../src/index.js";
 import { MONDAY, later, recordingWorld, type RecordingWorld } from "./helpers.js";
@@ -44,7 +45,7 @@ function deferring(recording: RecordingWorld, deferred: ReadonlyMap<KeptSource<u
 interface Mounted { readonly running: MountedDeck; readonly logs: string[] }
 function mount(sources: readonly KeptSource<unknown>[], moment: Date, world: World): Mounted {
   const logs: string[] = [];
-  return { running: mountDeck(deckOf(sources), { at: moment, world, log: line => { logs.push(line); } }), logs };
+  return { running: mountDeck(deckOf(sources), { secrets: noSecrets, at: moment, world, log: line => { logs.push(line); } }), logs };
 }
 /** Lines that would show one piece refusing or cancelling another on ordinary data. */
 const crossPiece = (logs: readonly string[]) => logs.filter(line => line.includes("is changing") || line.includes("cross-piece") || line.includes("was refused"));

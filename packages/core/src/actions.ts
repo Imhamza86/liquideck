@@ -13,6 +13,7 @@
  * {@link doTarget}, and a `Do`'s follow-on through {@link doFollowOn},
  * neither of which is part of the authoring API.
  */
+import { declareSecretNames } from "./secret-names.js";
 import type { ActionDo, Do, Effects, ExpectedChange, KeptSource } from "./types.js";
 
 /**
@@ -490,6 +491,7 @@ export function defineActions(first: object, second?: object): Readonly<Record<s
     }
     if (secrets.indexOf(name) !== index) throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)} twice.`);
   }
+  declareSecretNames(secrets);
   const group: GroupInternals = Object.freeze({ secrets: [...secrets], exclusive: options.exclusive === true });
   const out: Record<string, unknown> = {};
   for (const [name, spec] of Object.entries(named)) {

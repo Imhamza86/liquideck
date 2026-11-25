@@ -1,4 +1,5 @@
 /** Fresh starts have one diagnostic cause, selected after all required data is usable. */
+import { noSecrets } from "../../src/index.js";
 import { expect, it } from "vitest";
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineKeptSource, defineSource, mountDeck, page, reaction, type View } from "../../src/index.js";
 import { historyOf, snapshotOf } from "../../src/reaction-history.js";
@@ -7,9 +8,9 @@ import { MONDAY, flush, later, recordingWorld } from "./helpers.js";
 it.each(["changed", "renamed", "unfinished"] as const)("explains a %s predecessor reading separately", async kind => {
   const polled = defineSource({ name: "unfinished", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
   const read = (view: View) => kind === "unfinished" ? view.data(polled).value?.n : 1;
-  const old = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: [] })] }), { at: MONDAY, world: recordingWorld().world });
+  const old = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: [] })] }), { secrets: noSecrets, at: MONDAY, world: recordingWorld().world });
   const logs: string[] = [];
-  const candidate = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: kind === "renamed" ? "other" : "mode", read: kind === "changed" ? () => 1 : read, enter: [] })] }), { at: later(1_000), committed: false, world: { ...recordingWorld().world, fetch: () => Promise.resolve({ n: 0 }) }, log: line => { logs.push(line); } });
+  const candidate = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: kind === "renamed" ? "other" : "mode", read: kind === "changed" ? () => 1 : read, enter: [] })] }), { secrets: noSecrets, at: later(1_000), committed: false, world: { ...recordingWorld().world, fetch: () => Promise.resolve({ n: 0 }) }, log: line => { logs.push(line); } });
   candidate.commit(old.retire()); await flush();
   const name = kind === "renamed" ? "other" : "mode";
   const reason = kind === "changed" ? "its reading changed" : kind === "renamed" ? "no matching predecessor reaction" : "no completed predecessor reading";
@@ -20,7 +21,7 @@ it.each(["changed", "renamed", "unfinished"] as const)("explains a %s predecesso
 it.each(["failed", "timeout"] as const)("takes a cold provenance root when predecessor history is %s", async unavailable => {
   const source = defineKeptSource({ name: "fallback", shape: { n: "integer" }, initial: { n: 0 } });
   const logs: string[] = [];
-  const mounted = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "fallback", read: view => view.data(source).value?.n, enter: [] })] }), { at: MONDAY, committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
+  const mounted = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "fallback", read: view => view.data(source).value?.n, enter: [] })] }), { secrets: noSecrets, at: MONDAY, committed: false, world: recordingWorld().world, log: line => { logs.push(line); } });
   mounted.commitWithoutHistory(unavailable); await flush();
   const reason = unavailable === "failed" ? "the predecessor failed" : "the predecessor did not reply within its grace";
   expect(logs).toEqual([`the reaction fallback: starting fresh on push: ${reason}`]);
@@ -45,12 +46,12 @@ it.each([
     return value;
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "shape", read, enter: [] })] });
-  const old = mountDeck(definition, { at: MONDAY, world: recordingWorld().world }); await flush(); old.perform(update()); await flush();
+  const old = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world }); await flush(); old.perform(update()); await flush();
   const snapshot = snapshotOf(old.retire());
   // The older variant is comparator evidence, not a claim about reply-time file contents.
   const history = historyOf({ ...snapshot, kept: snapshot.kept.map(report => report.name !== other.name ? report : cause === "unknown" ? { ...report, saved: undefined } : cause === "older" && report.held !== undefined ? { ...report, held: { ...report.held, revision: 0 }, saved: { ...report.held, revision: 0 } } : report) });
   const logs: string[] = [];
-  const candidate = mountDeck(definition, { at: later(1_000), committed: false, world: { ...recordingWorld().world, load: source => Promise.resolve(source.name === reset.name ? { n: "invalid" } : { n: 0 }) }, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, { secrets: noSecrets, at: later(1_000), committed: false, world: { ...recordingWorld().world, load: source => Promise.resolve(source.name === reset.name ? { n: "invalid" } : { n: 0 }) }, log: line => { logs.push(line); } });
   candidate.commit(history); await flush();
   const reason = cause === "unknown" ? "its kept revision could not be established" : "its kept data was reset for a changed shape";
   expect(logs.filter(line => line.startsWith("the reaction"))).toEqual([`the reaction shape: starting fresh on push: ${reason}`]);
@@ -72,11 +73,11 @@ it.each([
     return "mode";
   };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "causes", read, enter: [] })] });
-  const a = mountDeck(definition, { at: MONDAY, world: recordingWorld().world }); await flush(); a.perform(update()); await flush();
+  const a = mountDeck(definition, { secrets: noSecrets, at: MONDAY, world: recordingWorld().world }); await flush(); a.perform(update()); await flush();
   const snapshot = snapshotOf(a.retire());
   const history = historyOf({ ...snapshot, kept: snapshot.kept.map(report => causeOf(report.name) === "unknown" ? { ...report, saved: undefined } : causeOf(report.name) === "older" && report.held !== undefined ? { ...report, held: { ...report.held, revision: 0 }, saved: { ...report.held, revision: 0 } } : report) });
   const logs: string[] = [];
-  const b = mountDeck(definition, { at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } }); b.commit(history); await flush();
+  const b = mountDeck(definition, { secrets: noSecrets, at: later(2_000), committed: false, world: recordingWorld().world, log: line => { logs.push(line); } }); b.commit(history); await flush();
   const why = left === "unknown" ? "its kept revision could not be established" : "a carried kept source is no longer read";
   expect(logs).toEqual([`the reaction causes: starting fresh on push: ${why}`]); a.stop(); b.stop();
 });

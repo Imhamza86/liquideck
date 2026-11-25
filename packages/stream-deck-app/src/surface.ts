@@ -41,7 +41,7 @@
  * Once that deck stops, the surface ignores the app's events.
  */
 
-import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type KeptReceipt, type RetirementReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type World } from "@liquideck/core";
+import { FRAME_MS, IMAGES_PER_SECOND, controlId, describeDeck, mountDeck, svgDataUrl, type Control, type Deck, type MountedDeck, type KeptReceipt, type RetirementReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type SecretStore, type World } from "@liquideck/core";
 
 import type { AppListeners, SlotAppearance, StreamDeckApp } from "./app.js";
 import { MAX_TIMER_DELAY_MS, nativeTimer, type Timer } from "./timer.js";
@@ -57,6 +57,8 @@ const PAGE_ANSWER_MS = 5_000;
 export interface HostOptions {
   /** Where the deck's runs, fetches and connections go. */
   readonly world: World;
+  /** The same store the world reads, used to protect the deck's log. */
+  readonly secrets: SecretStore;
   /**
    * Whether to host committed, as
    * {@link @liquideck/core#MountOptions.committed} describes; defaults true.
@@ -294,6 +296,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     at: new Date(now()),
     now,
     world: options.world,
+    secrets: options.secrets,
     ...(options.committed === undefined ? {} : { committed: options.committed }),
     log: (line) => { options.log(line); },
     changed: () => { schedule(0); },

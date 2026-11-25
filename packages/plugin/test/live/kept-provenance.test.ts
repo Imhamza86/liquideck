@@ -1,4 +1,5 @@
 /** File-backed uncertainty: late old replacements, confirmation, and subsequent storage outcomes. */
+import { noSecrets } from "@liquideck/core";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +36,7 @@ it("warns with the source name when late release invalidates a potentially overw
   const { log, write } = deckLog(logger);
   const restore = routeConsole(console, write);
   const saves: string[] = [];
-  const running = mountDeck(deck, { at: new Date(0), log, world: liveWorld({ kept: {
+  const running = mountDeck(deck, { secrets: noSecrets, at: new Date(0), log, world: liveWorld({ kept: {
     read: () => Promise.resolve('{"endsAt":10}'),
     write: (_name, text) => { saves.push(text); return Promise.resolve(); },
   } }) });
@@ -63,7 +64,7 @@ it.each(["works", "fails"] as const)("does not invent repair after an old save o
   const oldFiles = keptFiles(root);
   oldFiles.hold(true);
   await oldFiles.storage.write("focus", '{"endsAt":10}');
-  const old = mountDeck(deck, { at: new Date(0), world: liveWorld({ kept: oldFiles.storage }) });
+  const old = mountDeck(deck, { secrets: noSecrets, at: new Date(0), world: liveWorld({ kept: oldFiles.storage }) });
   cleanup.push(async () => { old.stop(); await oldFiles.release(); });
   await ready(() => { expect(old.read(focus).value).toEqual({ endsAt: 10 }); });
   const entered = Promise.withResolvers<undefined>();
@@ -75,7 +76,7 @@ it.each(["works", "fails"] as const)("does not invent repair after an old save o
   old.retire(); old.stop();
   const oldReleased = oldFiles.release();
   const nextFiles = keptFiles(root);
-  const successor = mountDeck(deck, { at: new Date(0), world: liveWorld({ kept: nextFiles.storage }), log: () => undefined });
+  const successor = mountDeck(deck, { secrets: noSecrets, at: new Date(0), world: liveWorld({ kept: nextFiles.storage }), log: () => undefined });
   cleanup.push(async () => { successor.stop(); await nextFiles.release(); });
   // The host's bounded release was unconfirmed: leave the old temporary file
   // intact and associate no revision with this successor's loaded data.
@@ -98,7 +99,7 @@ it.each(["works", "fails"] as const)("does not invent repair after an old save o
   expect(await readFile(file, "utf8")).toBe(JSON.stringify({ endsAt: final }));
   successor.stop(); await nextFiles.release();
   const restartFiles = keptFiles(root); restartFiles.hold(true);
-  const restarted = mountDeck(deck, { at: new Date(0), world: liveWorld({ kept: restartFiles.storage }) });
+  const restarted = mountDeck(deck, { secrets: noSecrets, at: new Date(0), world: liveWorld({ kept: restartFiles.storage }) });
   cleanup.push(async () => { restarted.stop(); await restartFiles.release(); });
   await ready(() => { expect(restarted.read(focus).value).toEqual({ endsAt: final }); });
 });
