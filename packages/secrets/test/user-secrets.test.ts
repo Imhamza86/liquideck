@@ -7,13 +7,13 @@
  * folder is never read.
  */
 import { constants } from "node:fs";
-import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile, mkdir } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile, mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Control publication failures and observe the permissions of a newly opened file. */
-const filesystem = vi.hoisted(() => ({ failRename: false, failWrite: false, createdModes: [] as number[] }));
+const filesystem = vi.hoisted(() => ({ failRename: false, failWrite: false, failUnlink: false, createdModes: [] as number[] }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -34,6 +34,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       return actual.rename(...args);
     },
+    async unlink(...args: Parameters<typeof actual.unlink>) {
+      if (filesystem.failUnlink) {
+        throw new Error("cleanup failed");
+      }
+      return actual.unlink(...args);
+    },
   };
 });
 
@@ -49,6 +55,7 @@ const realHome = process.env["HOME"];
 beforeEach(async () => {
   filesystem.failRename = false;
   filesystem.failWrite = false;
+  filesystem.failUnlink = false;
   filesystem.createdModes = [];
   home = await mkdtemp(join(tmpdir(), "liquideck-home-"));
   process.env["HOME"] = home;
@@ -70,6 +77,9 @@ describe("the user's secret store", () => {
   it("keeps a stored secret in its own file under the home folder, and reads it back", async () => {
     await storeSecret("mactsApiKey", `${SENTINEL}\n`);
 
+    for (const directory of [join(home, ".config"), join(home, ".config", "liquideck"), join(home, ".config", "liquideck", "secrets")]) {
+      expect((await stat(directory)).mode & 0o777).toBe(0o700);
+    }
     expect(await readFile(fileOf("mactsApiKey"), "utf8")).toBe(`${SENTINEL}\n`);
     await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
   });
@@ -136,6 +146,14 @@ describe("the user's secret store", () => {
     expect(await readdir(join(home, ".config", "liquideck", "secrets"))).toEqual(["mactsApiKey"]);
   });
 
+  it("reports the write failure when cleanup also fails", async () => {
+    await storeSecret("mactsApiKey", "old-sentinel");
+    filesystem.failWrite = true;
+    filesystem.failUnlink = true;
+    await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow("write failed");
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe("old-sentinel");
+  });
+
   it("refuses a linked secret for reads and writes without changing its target", async () => {
     const target = join(home, "target");
     await writeFile(target, "outside-sentinel", { mode: 0o600 });
@@ -146,13 +164,28 @@ describe("the user's secret store", () => {
     expect(await readFile(target, "utf8")).toBe("outside-sentinel");
   });
 
-  it("refuses a store directory linked outside the home", async () => {
-    const target = join(home, "outside");
-    await mkdir(target);
-    await mkdir(join(home, ".config", "liquideck"), { recursive: true });
-    await symlink(target, join(home, ".config", "liquideck", "secrets"));
+  it.each([".config", ".config/liquideck", ".config/liquideck/secrets"])("reads and writes through a linked %s directory", async (path) => {
+    const target = join(home, "linked-directory");
+    const directory = join(home, path);
+    await mkdir(target, { recursive: true });
+    await mkdir(join(directory, ".."), { recursive: true });
+    await symlink(target, directory);
+    await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true });
+    await writeFile(fileOf("mactsApiKey"), "old-sentinel", { mode: 0o600 });
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe("old-sentinel");
+    await storeSecret("mactsApiKey", SENTINEL);
+    await expect(userSecrets.read("mactsApiKey")).resolves.toBe(SENTINEL);
+    expect((await stat(join(home, ".config", "liquideck", "secrets"))).mode & 0o777).toBe(0o700);
+  });
+
+  it("refuses a dangling link at a secret path without replacing it", async () => {
+    const target = join(home, "missing-target");
+    await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true });
+    await symlink(target, fileOf("mactsApiKey"));
+    await expect(userSecrets.read("mactsApiKey")).rejects.toThrow();
     await expect(storeSecret("mactsApiKey", SENTINEL)).rejects.toThrow();
-    expect(await readdir(target)).toEqual([]);
+    expect((await lstat(fileOf("mactsApiKey"))).isSymbolicLink()).toBe(true);
+    expect(await readlink(fileOf("mactsApiKey"))).toBe(target);
   });
 
   it("reads an existing file even when its permissions are not private", async () => {

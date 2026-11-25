@@ -79,32 +79,6 @@ function fileOf(name: string): string {
   return join(secretsFolder(), name);
 }
 
-/**
- * Verify each store directory without accepting a link in its place.
- * A process that can write the user's config directory itself is out of
- * scope: it could already read or replace the credentials.
- */
-async function storeFolder(create: boolean): Promise<string> {
-  const folder = secretsFolder();
-  const home = process.env["HOME"] ?? "";
-  for (const directory of [join(home, ".config"), join(home, ".config", "liquideck"), folder]) {
-    if (create) {
-      try {
-        await mkdir(directory, { mode: 0o700 });
-      } catch (error: unknown) {
-        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
-          throw error;
-        }
-      }
-    }
-    const info = await lstat(directory);
-    if (!info.isDirectory()) {
-      throw new Error(`Secret store directory is not a directory: ${directory}`);
-    }
-  }
-  return folder;
-}
-
 /** Refuse a destination link rather than replacing it silently. */
 async function checkDestination(file: string): Promise<void> {
   try {
@@ -151,7 +125,6 @@ export const userSecrets: SecretStore = {
     let value: string;
     try {
       const file = fileOf(name);
-      await storeFolder(false);
       const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         value = await handle.readFile("utf8");
@@ -197,8 +170,12 @@ export async function storeSecret(name: string, value: string): Promise<void> {
   if (/[\r\n]/.test(trimmed)) {
     throw new RangeError(`The value for ${name} is more than one line; nothing was stored.`);
   }
-  const folder = await storeFolder(true);
-  const directory = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  const folder = secretsFolder();
+  // Directory links may be part of the user's configuration. A process that
+  // can write the user's config directory itself is out of scope: it could
+  // already read or replace the credentials.
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const directory = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY);
   try {
     await directory.chmod(0o700);
   } finally {
@@ -216,7 +193,12 @@ export async function storeSecret(name: string, value: string): Promise<void> {
     }
     await checkDestination(file);
     await rename(temporary, file);
-  } finally {
-    await removeTemporary(temporary);
+  } catch (error: unknown) {
+    try {
+      await removeTemporary(temporary);
+    } catch {
+      // Preserve the error that prevented publication if cleanup also fails.
+    }
+    throw error;
   }
 }
