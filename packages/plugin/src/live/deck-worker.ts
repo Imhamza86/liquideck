@@ -148,11 +148,12 @@ try {
   const files = keptFiles(folder, home === undefined ? undefined : { home, profileName });
   kept = files;
   const deck = await loadDeckModule(new URL("./deck.js", import.meta.url));
+  const secrets = userSecrets;
   hosted = hostDeck(app, deck, {
     committed: false,
     now,
     timer: replayTimer(frameWaiters, () => { scheduleVersion += 1; }),
-    world: liveWorld({ secrets: userSecrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
+    world: liveWorld({ secrets, kept: files.storage }), log: (line, cause) => { send({ type: "log", level: cause === undefined ? "warn" : "error", line: cause === undefined ? line : `${line}: ${inspect(cause)}` }); } });
   if (receiptEvidence.invalidated) hosted.invalidateKeptReceipt();
   send({ type: "mounted" });
 } catch (error) { send({ type: "failed", reason: error instanceof Error ? error.message : String(error) }); }

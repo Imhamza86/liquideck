@@ -14,7 +14,8 @@
  */
 import { listSlots } from "./list-slots.js";
 import { isPlainRecord } from "./plain-record.js";
-import { schemaViolations, type DataSchema, type ObjectSchema } from "./schema.js";
+import { schemaDiagnostics, type DataSchema, type ObjectSchema } from "./schema.js";
+import { diagnostic, renderDiagnostic, type Diagnostic } from "./diagnostic.js";
 
 /** What reading kept JSON by a shape comes to: the data, or why it does not fit. */
 export type KeptReading = { readonly data: unknown } | { readonly violations: readonly string[] };
@@ -32,8 +33,13 @@ export type KeptReading = { readonly data: unknown } | { readonly violations: re
  * @returns Shape or plain-record violations; empty when the data can be kept.
  */
 export function keptViolations(schema: ObjectSchema, value: unknown, protect?: (text: string) => string): readonly string[] {
+  return keptDiagnostics(schema, value).map(value => renderDiagnostic(value, protect ?? (text => text)));
+}
+
+/** Check kept data while retaining complete values until a diagnostic is rendered. */
+export function keptDiagnostics(schema: ObjectSchema, value: unknown): readonly Diagnostic[] {
   const plain = plainDataViolations(value);
-  return plain.length > 0 ? plain : schemaViolations(schema, value, protect);
+  return plain.length > 0 ? plain.map(text => diagnostic(text)) : schemaDiagnostics(schema, value);
 }
 
 /** Explain data that storage cannot preserve without exposing its contents. */
@@ -179,10 +185,16 @@ const ISO_DATE_TIME = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+
  * @returns The data, or the violations that keep it from fitting.
  */
 export function readKept(schema: ObjectSchema, json: unknown, protect?: (text: string) => string): KeptReading {
+  const reading = readKeptDiagnostics(schema, json);
+  return "data" in reading ? reading : { violations: reading.violations.map(value => renderDiagnostic(value, protect ?? (text => text))) };
+}
+
+/** Read kept data without shortening the values in a failed reading. */
+export function readKeptDiagnostics(schema: ObjectSchema, json: unknown): { readonly data: unknown } | { readonly violations: readonly Diagnostic[] } {
   const plain = plainDataViolations(json);
-  if (plain.length > 0) return { violations: plain };
+  if (plain.length > 0) return { violations: plain.map(text => diagnostic(text)) };
   const data = withDates(schema, json);
-  const violations = keptViolations(schema, data, protect);
+  const violations = keptDiagnostics(schema, data);
   // A test may supply Date values directly. Validate before converting,
   // then use the same JSON form as storage, including omitted optionals.
   return violations.length === 0 ? { data: withDates(schema, keptJson(data)) } : { violations };

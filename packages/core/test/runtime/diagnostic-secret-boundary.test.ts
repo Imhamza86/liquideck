@@ -6,6 +6,22 @@ import { schemaFor, schemaViolations } from "../../src/schema.js";
 import { MONDAY, flush, oneKey, storeWith } from "./helpers.js";
 
 describe("secrets across a diagnostic length boundary", () => {
+  it("protects an earlier secret when a world rebuilds the fetch context", async () => {
+    const token = "dummy-secret-value-123";
+    const lines: string[] = [];
+    const reader = defineSource({ name: "reader", shape: { n: "integer" }, secrets: ["token"], fetch: () => Promise.resolve({ n: 1 }) });
+    const malformed = defineSource({ name: "malformed", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: `${"p".repeat(70)}${token}` as unknown as number }) });
+    const inner = liveWorld({ secrets: storeWith({ token }) });
+    const world = { ...inner, fetch: (source: Parameters<typeof inner.fetch>[0], context: Parameters<typeof inner.fetch>[1]) => inner.fetch(source, { read: context.read }) };
+    const deck = mountDeck(oneKey(key({ read: view => view.data(reader), show: () => null })), { at: MONDAY, world, log: line => lines.push(line) });
+    try {
+      await flush();
+      deck.read(malformed);
+      await flush();
+      expect(lines.join("\n")).toContain("[secret token]");
+      expect(lines.join("\n")).not.toContain("dummy-secr");
+    } finally { deck.stop(); }
+  });
   it("omits a redaction marker too long to fit rather than inventing new marker text", () => {
     const marker = `[secret ${"a".repeat(80)}]`;
     const input = "x".repeat(92);

@@ -80,18 +80,20 @@ import type { Node } from "./draw/tree.js";
 import { assertListedDue } from "./due-registration.js";
 import { DEVICE, deckSpec, pagePlacements, placementsOf, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
 import { reactionDefinition, type ReactionSpec } from "./reaction.js";
-import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
+import { keptDiagnostics, keptJson, normalizeKept, readKeptDiagnostics } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
-import { describeThrown, schemaFor, schemaViolations, snapshotReport } from "./schema.js";
+import { schemaDiagnostics, schemaFor, snapshotDiagnostics, thrownDiagnostic } from "./schema.js";
+import { diagnostic as composeDiagnostic, joinDiagnostics, renderDiagnostic, type Diagnostic } from "./diagnostic.js";
 import { MissingSecretError } from "./secret-store.js";
+import { logSecretReads } from "./log-secret-reads.js";
+import { diagnosticError, diagnosticOf } from "./diagnostic-error.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
-import { withSecretRecorder, type SecretRecorder } from "./secret-recorder.js";
 
 /**
  * How a deck is mounted.
@@ -116,7 +118,7 @@ export interface MountOptions {
    * reconnection falls due at its exact moment.
    */
   readonly at: Date;
-  /** Where the deck's runs, fetches and connections go: `liveWorld()` on a device, a recording world in a test. */
+  /** Where the deck's runs, fetches and connections go: a live world on a device, a recording world in a test. */
   readonly world: World;
   /**
    * Whether reactions and due work may enter from mount. Defaults to true. Set false
@@ -1157,6 +1159,8 @@ interface DuePiece {
    */
   readonly catchingUp: boolean;
   cancelled: string | undefined;
+  /** A cancellation may retain captured values for its later log lines. */
+  cancelledDiagnostic: Diagnostic | undefined;
   readonly waits: Set<string>;
   readonly parts: DuePart[];
   operation: Operation | undefined;
@@ -1494,13 +1498,13 @@ class Running {
   private page: string;
   private readonly spec: DeckSpec;
   private readonly world: World;
-  private readonly log: (line: string) => void;
+  private readonly log: (line: string | Diagnostic) => void;
+  /** Refreshes the values protecting this mount's output. */
+  private readonly refreshLogSecrets: () => void;
+  /** Stops listening for new declarations when the mount ends. */
+  private readonly closeLogSecrets: () => void;
   /** Reports callback failures through the same protected output boundary. */
   private readonly reportLogFailure: (error: unknown) => void;
-  /** The sink's recorder follows each request that can read secrets. */
-  private readonly recordSecret: SecretRecorder;
-  /** The sink's matcher protects diagnostics before they are shortened. */
-  private readonly protectText: (text: string) => string;
   private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
@@ -1616,10 +1620,11 @@ class Running {
     this.checkDueSources();
     this.checkPresses();
     const sink = logSink(options);
-    this.log = line => { sink.write(line); };
-    this.reportLogFailure = error => { sink.report(error); };
-    this.recordSecret = sink.record;
-    this.protectText = text => sink.protect(text);
+    const secretReads = logSecretReads(options.world.secrets, sink);
+    this.refreshLogSecrets = () => { secretReads.refresh(); };
+    this.closeLogSecrets = () => { secretReads.close(); };
+    this.log = line => { secretReads.refresh(); sink.write(line); };
+    this.reportLogFailure = error => { secretReads.refresh(); sink.report(error); };
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
@@ -2679,10 +2684,10 @@ class Running {
     const internals = sourceInternals(state.source) as FeedInternals;
     try {
       const schema = schemaFor(state.source.shape);
-      const snapshot = snapshotReport(schema, event, this.protectText);
-      const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaViolations(schema, snapshot.value, this.protectText);
+      const snapshot = snapshotDiagnostics(schema, event);
+      const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaDiagnostics(schema, snapshot.value);
       if (violations.length > 0) {
-        this.failSource(state, `an event outside its shape was dropped: ${violations.join("; ")}`);
+        this.failSource(state, composeDiagnostic("an event outside its shape was dropped: ", joinDiagnostics(violations, "; ")));
         return;
       }
       const stamped = { ...(snapshot.value as object), at: this.now(), seq: state.seq };
@@ -2691,7 +2696,7 @@ class Running {
       this.takeReport(state, kept, this.nextInOrder());
       this.logRecovery(state);
     } catch (error: unknown) {
-      this.failSource(state, describeThrown(error, this.protectText));
+      this.failSource(state, thrownDiagnostic(error));
     }
   }
 
@@ -2719,20 +2724,21 @@ class Running {
   private poll(state: SourceState): void {
     const internals = sourceInternals(state.source);
     if (internals.kind !== "polled") return;
+    this.refreshLogSecrets();
     state.nextPollAt = undefined;
     const thisFetch = {};
     state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
-    this.world.fetch(state.source, withSecretRecorder({ read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }, this.recordSecret, this.protectText)).then(
+    const failed = (why: string | Diagnostic, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
+    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         try {
-          const violations = schemaViolations(schemaFor(state.source.shape), data, this.protectText);
-          if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+          const violations = schemaDiagnostics(schemaFor(state.source.shape), data);
+          if (violations.length > 0) failed(composeDiagnostic("fetched data outside its shape: ", joinDiagnostics(violations, "; ")));
           else {
             this.logRecovery(state);
             this.takeReport(state, data, startedAt);
@@ -2746,14 +2752,14 @@ class Running {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
-        failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
+        failed(diagnosticOf(error) ?? (error instanceof Error ? error.message : String(error)), missingSecretOf(error));
         this.settleStep(() => { this.notify(); });
       },
     );
   }
 
   /** Preserve the last reading and publish a failure only when its reason changes. */
-  private failSource(state: SourceState, why: string, missingSecret?: MissingSecret): void {
+  private failSource(state: SourceState, why: string | Diagnostic, missingSecret?: MissingSecret): void {
     state.stale = true;
     state.missingSecret = missingSecret;
     this.bumpSource(state);
@@ -2761,10 +2767,11 @@ class Running {
   }
 
   /** Log a source's failure unless the log already says the source is failing for this same reason. */
-  private logFailure(state: SourceState, why: string): void {
-    if (state.failure === why) return;
-    state.failure = why;
-    this.log(`${state.source.name}: ${why}`);
+  private logFailure(state: SourceState, why: string | Diagnostic): void {
+    const identity = typeof why === "string" ? why : renderDiagnostic(why, text => text, false);
+    if (state.failure === identity) return;
+    state.failure = identity;
+    this.log(typeof why === "string" ? `${state.source.name}: ${why}` : composeDiagnostic(`${state.source.name}: `, why));
   }
 
   /**
@@ -2784,6 +2791,7 @@ class Running {
    * that secret on the feed's reading.
    */
   private connect(state: SourceState): void {
+    this.refreshLogSecrets();
     state.nextConnectAt = undefined;
     const controller = new AbortController();
     state.connection = controller;
@@ -2800,7 +2808,7 @@ class Running {
       this.settleStep(() => { this.notify(); });
     };
     this.world
-      .connect(state.source as Feed<unknown>, withSecretRecorder({
+      .connect(state.source as Feed<unknown>, {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
@@ -2809,7 +2817,7 @@ class Running {
           }
         },
         signal: controller.signal,
-      }, this.recordSecret, this.protectText))
+      })
       .then(
         () => { again(false); },
         (error: unknown) => { again(true, error instanceof Error ? error.message : String(error), missingSecretOf(error)); },
@@ -2916,7 +2924,7 @@ class Running {
    * settled, on its own timeline and on the clock.
    */
   private duePiece(entry: DueEntry, at: number, catchingUp = false, before?: { readonly own: number; readonly clock: number }): DuePiece {
-    return { entry, at, begun: false, begunAt: Math.max(at, before?.own ?? this.clock), readyAt: Math.max(at, before?.clock ?? this.clock), catchingUp, settledAt: undefined, waited: 0, cancelled: undefined, waits: new Set(), parts: [], operation: undefined };
+    return { entry, at, begun: false, begunAt: Math.max(at, before?.own ?? this.clock), readyAt: Math.max(at, before?.clock ?? this.clock), catchingUp, settledAt: undefined, waited: 0, cancelled: undefined, cancelledDiagnostic: undefined, waits: new Set(), parts: [], operation: undefined };
   }
 
   /**
@@ -2969,8 +2977,9 @@ class Running {
   }
 
   /** A due line names the scheduled moment, never kept values or action payloads. */
-  private dueLog(piece: DuePiece, text: string, part = false): void {
-    this.log(`${piece.entry.source.name}: what was due at ${new Date(piece.at).toISOString()}${part ? ":" : ""} ${text}`);
+  private dueLog(piece: DuePiece, text: string | Diagnostic, part = false): void {
+    const prefix = `${piece.entry.source.name}: what was due at ${new Date(piece.at).toISOString()}${part ? ":" : ""} `;
+    this.log(typeof text === "string" ? `${prefix}${text}` : composeDiagnostic(prefix, text));
   }
 
   /** Pure descriptions may heal on later data without marking any scheduling attempt. */
@@ -2988,13 +2997,14 @@ class Running {
   }
 
   /** Cancel pending authority without claiming any already-dispatched effect was undone. */
-  private cancelDue(piece: DuePiece, why: string, abort = true): void {
+  private cancelDue(piece: DuePiece, why: string, abort = true, diagnostic?: Diagnostic): void {
     let ended = false;
     if (piece.cancelled === undefined) {
       ended = true;
       piece.cancelled = why;
-      this.dueLog(piece, `was not performed: ${why}`);
-      for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why);
+      piece.cancelledDiagnostic = diagnostic;
+      this.dueLog(piece, diagnostic === undefined ? `was not performed: ${why}` : composeDiagnostic("was not performed: ", diagnostic));
+      for (const part of piece.parts.splice(0)) this.dropDueEffects(piece, part.effects, why, diagnostic);
     }
     // Withdrawing continuations and aborting dispatched bodies are separate
     // responsibilities. A later overtaken write must still end the open
@@ -3026,8 +3036,8 @@ class Running {
   }
 
   /** Name known pending parts without running a body to discover what it might return. */
-  private dropDueEffects(piece: DuePiece, effects: readonly Do[], why: string): void {
-    for (const effect of effects) this.dueLog(piece, `${this.duePartName(effect)} was not performed: ${why}`, true);
+  private dropDueEffects(piece: DuePiece, effects: readonly Do[], why: string, detail?: Diagnostic): void {
+    for (const effect of effects) this.dueLog(piece, detail === undefined ? `${this.duePartName(effect)} was not performed: ${why}` : composeDiagnostic(`${this.duePartName(effect)} was not performed: `, detail), true);
   }
 
   /** Human-readable effect identities share the vocabulary of ordinary presses. */
@@ -3090,7 +3100,7 @@ class Running {
         if (state.kept === undefined) continue;
         const value = values.has(state) ? values.get(state) : state.value;
         const next = this.keptChange(state, value, change);
-        if ("refused" in next) throw new Error(`${source.name}: ${next.refused}`);
+        if ("refused" in next) throw next.diagnostic === undefined ? new Error(`${source.name}: ${next.refused}`) : diagnosticError(composeDiagnostic(`${source.name}: `, next.diagnostic));
         const existing = changes.get(state);
         if (existing === undefined) changes.set(state, { before: value, written: next.value });
         else existing.written = next.value;
@@ -3122,7 +3132,8 @@ class Running {
       return admitted;
     } catch (error) {
       piece.entry.attempted.add(piece.at);
-      this.cancelDue(piece, `its effects were refused: ${error instanceof Error ? error.message : String(error)}`, false);
+      const detail = diagnosticOf(error);
+      this.cancelDue(piece, `its effects were refused: ${error instanceof Error ? error.message : String(error)}`, false, detail === undefined ? undefined : composeDiagnostic("its effects were refused: ", detail));
       return undefined;
     }
   }
@@ -3160,7 +3171,7 @@ class Running {
         const item = admitted[index];
         if (item === undefined) continue;
         if (this.retired || this.stopped || piece.cancelled !== undefined) {
-          this.dropDueEffects(piece, admitted.slice(index).map(each => each.effect), this.retired ? "this build detached before the continuation began" : piece.cancelled ?? "the deck stopped before it began");
+          this.dropDueEffects(piece, admitted.slice(index).map(each => each.effect), this.retired ? "this build detached before the continuation began" : piece.cancelled ?? "the deck stopped before it began", this.retired ? undefined : piece.cancelledDiagnostic);
           break;
         }
         try { this.performEffect(item.effect, item.expected); }
@@ -3489,7 +3500,7 @@ class Running {
       const value = values.has(state) ? values.get(state) : after.has(state) ? after.get(state) : state.value;
       const next = this.keptChange(state, value, change);
       if ("refused" in next) {
-        this.log(`${target.name} was not performed: ${source.name}: ${next.refused}`);
+        this.log(next.diagnostic === undefined ? `${target.name} was not performed: ${source.name}: ${next.refused}` : composeDiagnostic(`${target.name} was not performed: ${source.name}: `, next.diagnostic));
         this.endOperation(operation);
         return;
       }
@@ -3546,9 +3557,9 @@ class Running {
     this.release(run);
   }
 
-  private failRunWith(run: Run, message: string): void {
+  private failRunWith(run: Run, message: string, diagnostic?: Diagnostic): void {
     run.status = "failed";
-    this.log(`${run.action} failed: ${message}`);
+    this.log(diagnostic === undefined ? `${run.action} failed: ${message}` : composeDiagnostic(`${run.action} failed: `, diagnostic));
     this.takeBack(run, message);
     this.dropOverlays(run);
   }
@@ -3583,7 +3594,7 @@ class Running {
         state.value = hold.internals.initial;
         hold.loadedDigest = reportDigest(undefined);
       } else {
-        const read = readKept(hold.internals.schema, json, this.protectText);
+        const read = readKeptDiagnostics(hold.internals.schema, json);
         if ("data" in read) {
           state.value = read.data;
           hold.loadedDigest = reportDigest(keptJson(read.data));
@@ -3591,7 +3602,7 @@ class Running {
           state.value = hold.internals.initial;
           hold.reset = true;
           hold.saved = undefined;
-          this.log(`${state.source.name}: what was kept does not fit its shape (${read.violations.join("; ")}); starting from its initial value`);
+          this.log(composeDiagnostic(`${state.source.name}: what was kept does not fit its shape (`, joinDiagnostics(read.violations, "; "), "); starting from its initial value"));
         }
       }
       hold.savedDigest = hold.loadedDigest;
@@ -3659,15 +3670,17 @@ class Running {
   }
 
   /** A change applied to kept data, checked against the shape: the new value, or why it is refused. */
-  private keptChange(state: SourceState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | { readonly refused: string } {
+  private keptChange(state: SourceState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | { readonly refused: string; readonly diagnostic?: Diagnostic } {
     let next: unknown;
     try {
       next = change(value);
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
-    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next, this.protectText);
-    return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
+    const violations = state.kept === undefined ? [] : keptDiagnostics(state.kept.internals.schema, next);
+    if (violations.length === 0) return { value: normalizeKept(next) };
+    const diagnostic = composeDiagnostic("a write outside its shape was refused: ", joinDiagnostics(violations, "; "));
+    return { refused: renderDiagnostic(diagnostic, text => text, false), diagnostic };
   }
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
@@ -3726,7 +3739,8 @@ class Running {
       reject(why);
     };
     const fail = (why: Error) => {
-      this.log(`${source.name}: a write from the run of ${run.action} failed: ${why.message}`);
+      const detail = diagnosticOf(why);
+      this.log(detail === undefined ? `${source.name}: a write from the run of ${run.action} failed: ${why.message}` : composeDiagnostic(`${source.name}: a write from the run of ${run.action} failed: `, detail));
       written.catch(() => undefined);
       reject(why);
     };
@@ -3759,7 +3773,7 @@ class Running {
       const after = new Map(this.takeBackWrites(this.dueRunsOvertaken([state], calledAt)).map(({ state: restored, value }) => [restored, value]));
       const next = this.keptChange(state, after.has(state) ? after.get(state) : state.value, change);
       if ("refused" in next) {
-        fail(new Error(`${source.name}: ${next.refused}`));
+        fail(next.diagnostic === undefined ? new Error(`${source.name}: ${next.refused}`) : diagnosticError(composeDiagnostic(`${source.name}: `, next.diagnostic)));
         return;
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
@@ -3883,7 +3897,8 @@ class Running {
       remove();
       // Final stop owns the last due outcome. Late body callbacks lose
       // authority without extending that already-published report.
-      if (!this.stopped) this.dueLog(piece, `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}`, true);
+      const detail = diagnosticOf(why);
+      if (!this.stopped) this.dueLog(piece, detail === undefined ? `${run.action}: its write of ${source.name} was refused: ${why instanceof Error ? why.message : why}` : composeDiagnostic(`${run.action}: its write of ${source.name} was refused: `, detail), true);
       reject(why instanceof Error ? why : new Error(why));
     };
     const aborted = () => { refuse(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted"); };
@@ -3924,7 +3939,7 @@ class Running {
       remove();
       if (state.kept?.status !== "loaded") { refuse(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`); return; }
       const next = this.keptChange(state, state.value, change);
-      if ("refused" in next) { refuse(`${source.name}: ${next.refused}`); return; }
+      if ("refused" in next) { refuse(next.diagnostic === undefined ? `${source.name}: ${next.refused}` : diagnosticError(composeDiagnostic(`${source.name}: `, next.diagnostic))); return; }
       for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(() => { resolve(); });
     } };
@@ -4126,13 +4141,13 @@ class Running {
           reject(abortError(signal));
         }, { once: true });
       });
-    const context: Omit<RunContext<string>, "secrets"> = withSecretRecorder({
+    const context: Omit<RunContext<string>, "secrets"> = {
       now: this.now(),
       signal,
       after,
       read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
-    }, this.recordSecret, this.protectText);
+    };
     let execution: Promise<Effects | undefined>;
     try {
       execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,
@@ -4145,11 +4160,11 @@ class Running {
         if (this.stopped) return;
         const due = run.operation.due;
         if (run.status !== "open") {
-          if (due !== undefined) this.dropDueEffects(due, [...(error === undefined ? effectsOf(next) : []), ...run.followOn], due.cancelled ?? `${run.action}'s supersession`);
+          if (due !== undefined) this.dropDueEffects(due, [...(error === undefined ? effectsOf(next) : []), ...run.followOn], due.cancelled ?? `${run.action}'s supersession`, due.cancelledDiagnostic);
           return;
         }
         if (error !== undefined) {
-          this.failRunWith(run, error.why instanceof Error ? error.why.message : String(error.why));
+          this.failRunWith(run, error.why instanceof Error ? error.why.message : String(error.why), diagnosticOf(error.why));
           if (due !== undefined) {
             this.dropDueEffects(due, run.followOn, `the remaining work was cancelled after ${run.action}'s failure`);
             this.cancelDue(due, `the remaining work was cancelled after ${run.action}'s failure`, false);
@@ -4161,7 +4176,7 @@ class Running {
           const sets = [effectsOf(next), run.followOn];
           for (const effects of sets) {
             if (effects.length === 0) continue;
-            if (this.retired || due.cancelled !== undefined) this.dropDueEffects(due, effects, this.retired ? "this build detached before the continuation began" : due.cancelled ?? "the remaining work was cancelled");
+            if (this.retired || due.cancelled !== undefined) this.dropDueEffects(due, effects, this.retired ? "this build detached before the continuation began" : due.cancelled ?? "the remaining work was cancelled", this.retired ? undefined : due.cancelledDiagnostic);
             else due.parts.push({ effects, action: run.action, waits: new Set() });
           }
         } else this.inOperation(() => {
@@ -4664,6 +4679,7 @@ class Running {
   // ------------------------------------------------------------ the face
 
   private stop(): void {
+    this.closeLogSecrets();
     if (this.stopped) return;
     this.cancelDueAdmissions("stop");
     for (const run of this.held) if (run.status === "open" && run.operation.due !== undefined) {

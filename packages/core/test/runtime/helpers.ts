@@ -8,7 +8,7 @@
  * tests draw with JSX.
  */
 import type { Deck, Effects, Feed, Key, MountedDeck, Node, Placement, RunRequest, SecretStore, Source, World } from "../../src/index.js";
-import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, page } from "../../src/index.js";
+import { HOLD_MS, STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, noSecrets, page } from "../../src/index.js";
 
 /** A tree that shows one string, so a test can read what a control shows from `texts`. */
 export const label = (text: string): Node => ({ type: "text", x: 72, y: 72, children: [text] });
@@ -116,6 +116,7 @@ export function recordingWorld(): RecordingWorld {
       for (const resolve of waiting) resolve(data);
     },
     world: {
+      secrets: noSecrets,
       perform: (request) =>
         new Promise<Effects | undefined>((resolve, reject) => {
           runs.push({ request, work: (next) => { resolve(next); }, fail: (message) => { reject(new Error(message)); } });

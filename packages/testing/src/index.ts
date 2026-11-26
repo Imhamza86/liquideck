@@ -74,6 +74,7 @@ import {
   assertDueSourceRegistration,
   defineActions,
   mountDeck,
+  noSecrets,
   type Action,
   type Connection,
   type Deck,
@@ -581,6 +582,8 @@ const SETTLE_ROUNDS = 1000;
  * which fetches the one and connects the other.
  */
 class RecordingWorld implements World {
+  /** This world never gives a real secret to a deck. */
+  readonly secrets = noSecrets;
   readonly runs: RecordedRun[] = [];
 
   /** The names of the secrets the test says are not stored. */

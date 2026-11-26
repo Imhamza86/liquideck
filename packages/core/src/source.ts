@@ -20,6 +20,7 @@
  */
 import { keptViolations, normalizeKept } from "./kept-data.js";
 import { schemaFor, type ObjectSchema } from "./schema.js";
+import { declareSecretNames } from "./secret-names.js";
 import { SECRET_NAME, checkSecretNames, compileSource, type FetchContext, type SourceDefinition } from "./source-client.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { Effects, ExpectedChange, Feed, KeptSource, Source, Stamped } from "./types.js";
@@ -276,6 +277,7 @@ export function defineFeed<const Shape extends DataShape, const Secret extends s
     throw new RangeError(`Feed ${JSON.stringify(spec.name)} must keep at least one event; got ${String(spec.keep)}.`);
   }
   checkSecretNames(`Feed ${JSON.stringify(spec.name)}`, spec.secrets ?? []);
+  declareSecretNames(spec.secrets ?? []);
   const source = sourceFace<readonly Stamped<DataOf<Shape>>[]>(spec.name, spec.shape, spec.secrets ?? []) as Feed<DataOf<Shape>>;
   sources.set(source, {
     kind: "feed",
