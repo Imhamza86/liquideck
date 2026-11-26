@@ -187,35 +187,98 @@ function schemaOfKind(kind: DataShape[string]): DataSchema {
  *
  * @param schema - The schema to check against.
  * @param value - Any value, usually data a source is about to deliver.
+ * @param protect - Protect complete diagnostic values before they are shortened.
  * @returns The violations found, in document order; empty when the value
  * conforms.
  */
-export function schemaViolations(schema: DataSchema, value: unknown): readonly string[] {
+export function schemaViolations(schema: DataSchema, value: unknown, protect: (text: string) => string = text => text): readonly string[] {
   const violations: string[] = [];
-  collectViolations(schema, value, "$", violations);
+  collectViolations(schema, value, "$", violations, protect);
   return violations;
 }
 
+/**
+ * Capture the shaped parts of a report before checking it. Each declared
+ * property is read once, so validation and a consumer see the same values.
+ * Unknown string properties remain visible to validation; symbol keys are
+ * outside the shape and do not become part of the captured report.
+ * @internal
+ */
+export function snapshotReport(schema: DataSchema, value: unknown, protect: (text: string) => string = text => text): { readonly value: unknown; readonly violations: readonly string[] } {
+  const violations: string[] = [];
+  const captured = captureValue(schema, value, "$", violations, protect);
+  return { value: captured, violations };
+}
+
+/** Copy shaped containers, retaining the path of any unreadable property. */
+function captureValue(schema: DataSchema, value: unknown, path: string, violations: string[], protect: (text: string) => string): unknown {
+  if (schema.type === "object" && typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date)) {
+    const result: Record<string, unknown> = {};
+    for (const field of Object.keys(value)) {
+      const property = Object.hasOwn(schema.properties, field) ? schema.properties[field] : undefined;
+      let fieldValue: unknown;
+      if (property !== undefined) {
+        try {
+          fieldValue = (value as Record<string, unknown>)[field];
+        } catch (error: unknown) {
+          violations.push(`${path}.${field}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+          continue;
+        }
+        fieldValue = captureValue(property, fieldValue, `${path}.${field}`, violations, protect);
+      }
+      Object.defineProperty(result, field, { value: fieldValue, enumerable: true, configurable: true, writable: true });
+    }
+    return result;
+  }
+  if (schema.type === "array" && Array.isArray(value)) {
+    const result: unknown[] = new Array(value.length);
+    for (const index of listSlots(value)) {
+      if (!Object.hasOwn(value, index)) continue;
+      const itemPath = `${path}[${String(index)}]`;
+      let item: unknown;
+      try {
+        item = value[index];
+      } catch (error: unknown) {
+        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        continue;
+      }
+      Object.defineProperty(result, index, { value: captureValue(schema.items, item, itemPath, violations, protect), enumerable: true, configurable: true, writable: true });
+    }
+    return result;
+  }
+  if ("format" in schema && value instanceof Date && isMoment(value)) {
+    return new Date(Date.prototype.getTime.call(value));
+  }
+  return value;
+}
+
 /** Walk a value beside its schema, appending each violation found. */
-function collectViolations(schema: DataSchema, value: unknown, path: string, violations: string[]): void {
+function collectViolations(schema: DataSchema, value: unknown, path: string, violations: string[], protect: (text: string) => string): void {
   if (schema.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value) || value instanceof Date) {
-      violations.push(`${path}: expected an object, got ${show(value)}`);
+      violations.push(`${path}: expected an object, got ${show(value, protect)}`);
       return;
     }
-    const record: Record<string, unknown> = { ...value };
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record);
     for (const [field, property] of Object.entries(schema.properties)) {
-      const present = Object.hasOwn(record, field);
-      if (!schema.required.includes(field) && (!present || record[field] === undefined)) {
-        continue;
-      }
+      const present = fields.includes(field);
       if (!present) {
-        violations.push(`${path}.${field}: missing`);
+        if (schema.required.includes(field)) violations.push(`${path}.${field}: missing`);
         continue;
       }
-      collectViolations(property, record[field], `${path}.${field}`, violations);
+      const fieldPath = `${path}.${field}`;
+      let fieldValue: unknown;
+      try {
+        fieldValue = record[field];
+      } catch (error: unknown) {
+        violations.push(`${fieldPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        continue;
+      }
+      if (!schema.required.includes(field) && fieldValue === undefined) continue;
+      collectViolations(property, fieldValue, fieldPath, violations, protect);
     }
-    for (const field of Object.keys(record)) {
+    for (const field of fields) {
       if (!Object.hasOwn(schema.properties, field)) {
         violations.push(`${path}.${field}: not in the schema`);
       }
@@ -224,27 +287,34 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
   }
   if (schema.type === "array") {
     if (!Array.isArray(value)) {
-      violations.push(`${path}: expected a list, got ${show(value)}`);
+      violations.push(`${path}: expected a list, got ${show(value, protect)}`);
       return;
     }
     // One missing position explains a sparse list without walking its
     // declared length. Inherited positions never supply missing data.
     for (const index of listSlots(value)) {
-      const item: unknown = Object.hasOwn(value, index) ? value[index] : undefined;
-      collectViolations(schema.items, item, `${path}[${String(index)}]`, violations);
+      const itemPath = `${path}[${String(index)}]`;
+      let item: unknown;
+      try {
+        item = Object.hasOwn(value, index) ? value[index] : undefined;
+      } catch (error: unknown) {
+        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        continue;
+      }
+      collectViolations(schema.items, item, itemPath, violations, protect);
     }
     return;
   }
   if ("format" in schema) {
     if (!isMoment(value)) {
-      violations.push(`${path}: expected a date, got ${show(value)}`);
+      violations.push(`${path}: expected a date, got ${show(value, protect)}`);
     }
     return;
   }
   if (!isScalar(schema.type, value)) {
-    violations.push(`${path}: expected ${describeKind(schema.type)}, got ${show(value)}`);
+    violations.push(`${path}: expected ${describeKind(schema.type)}, got ${show(value, protect)}`);
   } else if (schema.enum !== undefined && typeof value === "string" && !schema.enum.includes(value)) {
-    violations.push(`${path}: expected one of ${schema.enum.map((each) => JSON.stringify(each)).join(", ")}, got ${show(value)}`);
+    violations.push(`${path}: expected one of ${schema.enum.map((each) => JSON.stringify(each)).join(", ")}, got ${show(value, protect)}`);
   }
 }
 
@@ -278,19 +348,81 @@ function describeKind(kind: ScalarKind): string {
   return kind === "integer" ? "an integer" : `a ${kind}`;
 }
 
+/** Maximum number of formatted characters retained from a diagnostic value. */
+const SHOWN_PREFIX_LENGTH = 80;
+
+/** End a JSON prefix before any escape that would be cut in half. */
+function jsonPrefix(text: string, limit: number): string {
+  let end = 0;
+  while (end < text.length && end < limit) {
+    const width = text[end] === "\\" ? (text[end + 1] === "u" ? 6 : 2) : 1;
+    if (end + width > limit) break;
+    end += width;
+  }
+  return text.slice(0, end);
+}
+
+/** Retain a whole redaction marker when it crosses the display boundary. */
+function shortenedPrefix(text: string, json: boolean): string {
+  const take = (value: string, length: number) => json ? jsonPrefix(value, length) : value.slice(0, length);
+  for (const match of text.matchAll(/\[secret [^\]]+\]/g)) {
+    const start = match.index;
+    const marker = match[0];
+    if (start < SHOWN_PREFIX_LENGTH && start + marker.length > SHOWN_PREFIX_LENGTH) {
+      if (marker.length > SHOWN_PREFIX_LENGTH) return "";
+      return take(text.slice(0, start), SHOWN_PREFIX_LENGTH - marker.length) + marker;
+    }
+  }
+  return take(text, SHOWN_PREFIX_LENGTH);
+}
+
+/** Protect the complete text before shortening it and retain its original length. */
+function abbreviated(text: string, protect: (text: string) => string, json = false): string {
+  const safe = protect(text);
+  return text.length > SHOWN_PREFIX_LENGTH || safe.length > SHOWN_PREFIX_LENGTH
+    ? `${shortenedPrefix(safe, json)}… (${String(text.length)} characters)` : safe;
+}
+
+/** Describe a thrown value without allowing its conversion to throw again. @internal */
+export function describeThrown(error: unknown, protect: (text: string) => string = text => text): string {
+  try {
+    return abbreviated(error instanceof Error ? error.message : String(error), protect);
+  } catch {
+    return "<unprintable value>";
+  }
+}
+
 /**
- * A value as it reads in a violation. JSON where JSON can say it; the
- * values JSON cannot carry (`undefined`, `NaN`, infinities) by their own
- * names, since those are exactly the ones worth seeing in a message; and a
- * `Date` as `Date(...)` around its ISO string, or `Date(invalid)`, so it
- * never reads as the string JSON would make of it.
+ * Render a diagnostic value in its actual form, shortening long text with its
+ * original length and providing a fallback for values that cannot be printed.
  */
-function show(value: unknown): string {
-  if (value instanceof Date) {
-    return `Date(${isMoment(value) ? value.toISOString() : "invalid"})`;
+function show(value: unknown, protect: (text: string) => string): string {
+  try {
+    if (typeof value === "string") {
+      const encoded = JSON.stringify(value).slice(1, -1);
+      const safe = protect(encoded);
+      if (value.length > SHOWN_PREFIX_LENGTH || safe.length > SHOWN_PREFIX_LENGTH) {
+        return `"${shortenedPrefix(safe, true)}…" (${String(value.length)} characters)`;
+      }
+      return `"${safe}"`;
+    }
+    if (typeof value === "bigint") return abbreviated(`${String(value)}n`, protect);
+    if (typeof value === "symbol") return abbreviated(String(value), protect);
+    if (value instanceof Date) {
+      return abbreviated(`Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`, protect);
+    }
+    if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
+      return String(value);
+    }
+    const json: unknown = JSON.stringify(value);
+    return typeof json === "string"
+      ? abbreviated(json, protect, true)
+      : "<unprintable value>";
+  } catch {
+    try {
+      return abbreviated(String(value) || "<unprintable value>", protect);
+    } catch {
+      return "<unprintable value>";
+    }
   }
-  if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
-    return String(value);
-  }
-  return JSON.stringify(value);
 }

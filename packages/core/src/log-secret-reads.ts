@@ -10,9 +10,9 @@ const LOG_SECRET_READ_DEADLINE_MS = 1_000;
  * Keep output held while reads settle, up to the deadline or the mount's
  * stop. Values arriving later still protect subsequent output.
  */
-export function logSecretReads(store: SecretStore, sink: { readonly record: SecretRecorder; hold(): () => void }): { refresh(): void; close(): void } {
+export function logSecretReads(store: SecretStore, sink: { readonly record: SecretRecorder; hold(): () => void; values(): Readonly<Record<string, string>> }): { refresh(): void; close(): void } {
   if (store === noSecrets) return { refresh: () => undefined, close: () => undefined };
-  const unobserve = observeSecretStore(store, sink.record);
+  const unobserve = observeSecretStore(store, sink);
   const names = new Set<string>();
   const holds = new Set<() => void>();
   let closed = false;

@@ -83,7 +83,7 @@ import { reactionDefinition, type ReactionSpec } from "./reaction.js";
 import { keptJson, keptViolations, normalizeKept, readKept } from "./kept-data.js";
 import { isPlainRecord } from "./plain-record.js";
 import { reportDigest } from "./report-digest.js";
-import { schemaFor, schemaViolations } from "./schema.js";
+import { describeThrown, schemaFor, schemaViolations, snapshotReport } from "./schema.js";
 import { MissingSecretError } from "./secret-store.js";
 import { logSecretReads } from "./log-secret-reads.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
@@ -1501,6 +1501,8 @@ class Running {
   private readonly closeLogSecrets: () => void;
   /** Reports callback failures through the same protected output boundary. */
   private readonly reportLogFailure: (error: unknown) => void;
+  /** The sink's matcher protects diagnostics before they are shortened. */
+  private readonly protectText: (text: string) => string;
   private readonly changed: () => void;
   private readonly pageNames: ReadonlySet<string>;
   private readonly cells = new Map<string, Map<string, Cell>>();
@@ -1621,6 +1623,7 @@ class Running {
     this.closeLogSecrets = () => { secretReads.close(); };
     this.log = line => { secretReads.refresh(); sink.write(line); };
     this.reportLogFailure = error => { secretReads.refresh(); sink.report(error); };
+    this.protectText = text => sink.protect(text);
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
@@ -2675,17 +2678,25 @@ class Running {
     if (run.settled && run.overlays.length === 0) this.held.delete(run);
   }
 
+  /** Accept a valid feed event or keep the previous events stale on failure. */
   private receive(state: SourceState, event: unknown): void {
     const internals = sourceInternals(state.source) as FeedInternals;
-    const violations = schemaViolations(schemaFor(state.source.shape), event);
-    if (violations.length > 0) {
-      this.log(`${state.source.name}: an event outside its shape was dropped: ${violations.join("; ")}`);
-      return;
+    try {
+      const schema = schemaFor(state.source.shape);
+      const snapshot = snapshotReport(schema, event, this.protectText);
+      const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaViolations(schema, snapshot.value, this.protectText);
+      if (violations.length > 0) {
+        this.failSource(state, `an event outside its shape was dropped: ${violations.join("; ")}`);
+        return;
+      }
+      const stamped = { ...(snapshot.value as object), at: this.now(), seq: state.seq };
+      state.seq += 1;
+      const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
+      this.takeReport(state, kept, this.nextInOrder());
+      this.logRecovery(state);
+    } catch (error: unknown) {
+      this.failSource(state, describeThrown(error, this.protectText));
     }
-    const stamped = { ...(event as object), at: this.now(), seq: state.seq };
-    state.seq += 1;
-    const kept = [...((state.value as readonly unknown[] | undefined) ?? []), stamped].slice(-internals.keep);
-    this.takeReport(state, kept, this.nextInOrder());
   }
 
   private markConnected(state: SourceState): void {
@@ -2718,22 +2729,21 @@ class Running {
     state.openFetch = thisFetch;
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string, missingSecret?: MissingSecret) => {
-      state.stale = true;
-      state.missingSecret = missingSecret;
-      this.bumpSource(state);
-      this.logFailure(state, why);
-    };
+    const failed = (why: string, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
-        const violations = schemaViolations(schemaFor(state.source.shape), data);
-        if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
-        else {
-          this.logRecovery(state);
-          this.takeReport(state, data, startedAt);
+        try {
+          const violations = schemaViolations(schemaFor(state.source.shape), data, this.protectText);
+          if (violations.length > 0) failed(`fetched data outside its shape: ${violations.join("; ")}`);
+          else {
+            this.logRecovery(state);
+            this.takeReport(state, data, startedAt);
+          }
+        } catch (error: unknown) {
+          failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
         }
         this.settleStep(() => { this.notify(); });
       },
@@ -2745,6 +2755,14 @@ class Running {
         this.settleStep(() => { this.notify(); });
       },
     );
+  }
+
+  /** Preserve the last reading and publish a failure only when its reason changes. */
+  private failSource(state: SourceState, why: string, missingSecret?: MissingSecret): void {
+    state.stale = true;
+    state.missingSecret = missingSecret;
+    this.bumpSource(state);
+    this.logFailure(state, why);
   }
 
   /** Log a source's failure unless the log already says the source is failing for this same reason. */
@@ -2792,7 +2810,6 @@ class Running {
         emit: (event) => {
           if (state.connection === controller && !controller.signal.aborted) {
             state.backoffMs = 1_000;
-            this.logRecovery(state);
             this.receive(state, event);
             this.settleStep(() => { this.notify(); });
           }
@@ -3572,7 +3589,7 @@ class Running {
         state.value = hold.internals.initial;
         hold.loadedDigest = reportDigest(undefined);
       } else {
-        const read = readKept(hold.internals.schema, json);
+        const read = readKept(hold.internals.schema, json, this.protectText);
         if ("data" in read) {
           state.value = read.data;
           hold.loadedDigest = reportDigest(keptJson(read.data));
@@ -3655,7 +3672,7 @@ class Running {
     } catch (error) {
       return { refused: error instanceof Error ? error.message : String(error) };
     }
-    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next);
+    const violations = state.kept === undefined ? [] : keptViolations(state.kept.internals.schema, next, this.protectText);
     return violations.length > 0 ? { refused: `a write outside its shape was refused: ${violations.join("; ")}` } : { value: normalizeKept(next) };
   }
 

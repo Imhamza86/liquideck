@@ -9,7 +9,7 @@ import { schemaFor, schemaViolations } from "./schema.js";
 import { declareSecretNames } from "./secret-names.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
-import { secretStoreRecorder } from "./secret-recorder.js";
+import { secretStoreRecorder, secretStoreValues } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
@@ -313,6 +313,7 @@ const NO_SECRETS: SecretStore = {
 async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore, deck: DeckReads): Promise<FetchOutcome<Data>> {
   const secrets: Record<string, string> = {};
   const record = secretStoreRecorder(store);
+  const recordedValues = secretStoreValues(store);
   for (const name of definition.secrets) {
     let value: string | undefined;
     try {
@@ -338,23 +339,22 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
   }
   const scrub = scrubberOf(secrets);
 
-  let data: Data;
   try {
-    data = await definition.fetch({ secrets, read: deck.read });
+    const data = await definition.fetch({ secrets, read: deck.read });
+    const violations = schemaViolations(definition.schema, data, text => scrub.text(scrubberOf(recordedValues()).text(text)));
+    if (violations.length > 0) {
+      return {
+        event: {
+          type: "failure",
+          message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+        },
+        cause: scrub.cause(violations),
+      };
+    }
+    return { event: { type: "data", data } };
   } catch (error: unknown) {
     return { event: { type: "failure", message: scrub.text(describeError(error)) }, cause: scrub.cause(error) };
   }
-  const violations = schemaViolations(definition.schema, data);
-  if (violations.length > 0) {
-    return {
-      event: {
-        type: "failure",
-        message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
-      },
-      cause: scrub.cause(violations),
-    };
-  }
-  return { event: { type: "data", data } };
 }
 
 /**
