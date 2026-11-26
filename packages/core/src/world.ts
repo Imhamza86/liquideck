@@ -24,7 +24,8 @@
  */
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
-import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
+import { createSource, scrubberOf, sourceDiagnostic, type FetchContext, type Source as LiveSource } from "./source-client.js";
+import { diagnosticError, diagnosticOf } from "./diagnostic-error.js";
 import { secretStoreRecorder } from "./secret-recorder.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
@@ -330,6 +331,8 @@ export function liveWorld(options: LiveWorldOptions): World {
         const next = await request.run(request.payload, context);
         return next ?? undefined;
       } catch (error) {
+        const diagnostic = diagnosticOf(error);
+        if (diagnostic !== undefined) throw diagnosticError(diagnostic, text => scrub.text(text));
         throw scrub.cause(error);
       }
     },
@@ -340,15 +343,15 @@ export function liveWorld(options: LiveWorldOptions): World {
       if (live === undefined) {
         live = createSource(internals.definition, {
           secretStore: store,
-          // A failed fetch reaches the deck as a rejection, and the deck logs it
-          // once per reason, then once on recovery. The source's own default log
-          // would write every one to the console.
+          // The deck reports failures and recovery, so this source stays quiet.
           log: () => undefined,
         });
         lives.set(source, live);
       }
       const event = await live.refresh(reads);
       if (event.type === "failure") {
+        const diagnostic = sourceDiagnostic(event);
+        if (diagnostic !== undefined) throw diagnosticError(diagnostic.value, diagnostic.protect);
         throw event.missingSecret === undefined ? new Error(event.message) : new MissingSecretError(source.name, event.missingSecret);
       }
       return event.data;

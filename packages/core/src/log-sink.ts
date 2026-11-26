@@ -7,9 +7,10 @@
  */
 import { scrubberOf } from "./source-client.js";
 import type { SecretRecorder } from "./secret-recorder.js";
+import { renderProtectedDiagnostic, type Diagnostic } from "./diagnostic.js";
 
 /** The only runtime writer, including its best-effort error fallback. */
-export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string): void; report(error: unknown): void; record: SecretRecorder; hold(): () => void; protect(text: string): string; values(): Readonly<Record<string, string>> } {
+export function logSink(options: { readonly log?: (line: string) => void }): { write(line: string | Diagnostic): void; report(error: unknown): void; record: SecretRecorder; hold(): () => void; values(): Readonly<Record<string, string>> } {
   const values: Record<string, string> = Object.create(null) as Record<string, string>;
   const record: SecretRecorder = (name, value) => {
     if (value === undefined || value === "") return;
@@ -42,11 +43,11 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
     } finally { draining = false; }
   };
   return {
-    protect: text => scrub().text(text),
     values: () => values,
     write(line) {
       queue.push({ pending: new Set(holds), write: () => {
-        const safe = scrub().text(line);
+        const matcher = scrub();
+        const safe = typeof line === "string" ? matcher.text(line) : renderProtectedDiagnostic(line, matcher);
         try { (options.log ?? console.error)(safe); }
         catch (error) {
           if (safe.includes(": what was due at ") || safe.includes(": what is due could not be worked out: ")) {
