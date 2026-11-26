@@ -209,9 +209,7 @@ const LATE_SETTLE_BOUND_MS = 3_000;
  * Run the rest of a test on one controlled clock. The shell reads
  * `Date.now` when retirement begins and again when settlement starts, then
  * waits out the remainder of the grace on `setTimeout`; an in-process push
- * measures its budget with `Date.now` too. Faking the timers alone would leave
- * those readings on real time, so a runner that is slow between them would
- * spend a grace the faked deadline has not reached. Binding `Date.now` to the
+ * measures its budget with `performance.now`. Binding `Date.now` to the
  * faked `performance` clock leaves only the test's explicit advances to spend
  * either budget; `until` and other native waits keep their own real bounds.
  *
@@ -222,8 +220,8 @@ const LATE_SETTLE_BOUND_MS = 3_000;
  * must stay on stamps the shell and the CLI both take from the real clock.
  *
  * Wall-clock stamps from `new Date()` stay real. CLI pushes run in another
- * process and write their request times from its real clock, and the shell
- * compares those with the status and response times it writes itself.
+ * process and write their wall-clock stamps from its real clock; request
+ * identity does not depend on those stamps.
  * `afterEach` restores real timers and `Date.now`.
  */
 function useControlledClock(): void {
@@ -240,7 +238,7 @@ function useControlledClock(): void {
  * shell's later answer into "no shell answered".
  */
 function controlledPush(p: Awaited<ReturnType<typeof installed>>) {
-  if (!vi.isMockFunction(Date.now)) throw new Error("An in-process push needs the test's controlled clock.");
+  if (!vi.isFakeTimers()) throw new Error("An in-process push needs the test's controlled clock.");
   return pushDeck({ deckModule: p.module, outDir: p.outDir, profileName: "Sentinel", timeoutMs: PUSH_BUDGET_MS });
 }
 
@@ -263,13 +261,12 @@ async function pendingSelection(p: Awaited<ReturnType<typeof installed>>, previo
 /** Mounted state can precede the producer's answer; release its controlled poll only after the exact request outcome is published. */
 async function answeredPush(p: Awaited<ReturnType<typeof installed>>, id: string, pushing: ReturnType<typeof pushDeck>) {
   await until(async () => {
-    const request = await readJson<{ readonly id: string; readonly at: string }>(join(p.original.folder, "request.json"));
+    const request = await readJson<{ readonly id: string; readonly requestId: string }>(join(p.original.folder, "request.json"));
     const response = await readJson<PushResponse>(join(p.original.folder, "response.json"));
     expect(request?.id).toBe(id);
     expect(response?.id).toBe(id);
     expect(response?.protocol).toBe(PROTOCOL);
-    expect(response?.requestAt).toBe(request?.at);
-    expect((response?.at ?? "") >= (request?.at ?? "~")).toBe(true);
+    expect(response?.requestId).toBe(request?.requestId);
   });
   await vi.advanceTimersByTimeAsync(25);
   return pushing;
