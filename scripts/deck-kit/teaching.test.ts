@@ -338,6 +338,31 @@ it("teaches the generic account's pending, first-failure and recovery pictures w
 });
 
 describe("kept obligations", () => {
+  it("states where what must be undone lives and how due pieces change other sources", async () => {
+    const markdown = await readFile(new URL("../../deck-kit/skills/the-model/SKILL.md", import.meta.url), "utf8");
+    const section = markdownSection(markdown.replace(/^> /gm, ""), "## The rule: what must be undone lives in the world");
+    expect(section).toContain("Anything that changes the world and must later be undone lives in the world as data; UI state never owes the world anything.");
+    expect(section).toContain("If an app already holds it (OmniFocus holds a task's due date, Do Not Disturb holds whether it is on), it stays a source of that app, and the deck never keeps a copy.");
+    expect(section).toContain("If no app holds it, such as when a focus timer ends, the deck keeps it itself: a kept source, defineKeptSource({ name, shape, initial }), written by actions and read like any source.");
+    expect(section).toContain("A due piece's expected changes and its body's writes may change its own source, ordinary kept data or another listed due source.");
+    expect(section).toContain("A due write of a listed due source that another due piece is still changing is refused at once, without waiting, and cancels the writer's remaining work, logged as its write of <name> was refused: what <other> had due at <at> is changing <name>.");
+    expect(section).toContain("To wait rather than be refused, declare the change of the other source as the action's expected change: the set is then not admitted while another piece is changing that source.");
+    expect(section).toContain("This moves the refusal rather than removing it: if the declaring set is admitted first, it holds the source, and the other piece's later write of it is refused instead.");
+  });
+  it("states what an action expects when it changes source data", async () => {
+    const markdown = await readFile(new URL("../../deck-kit/skills/the-model/SKILL.md", import.meta.url), "utf8");
+    const section = markdownSection(markdown, "## Actions, and what they expect");
+    expect(section).toContain("An action that changes data a source reads says what it expects the data to become: `action(run, { expect: (payload) => source.patch((data) => …) })`.");
+  });
+  it("directs the curator to keep obligations as data and state expected changes", async () => {
+    const markdown = await readFile(new URL("../../deck-kit/agents/curator.md", import.meta.url), "utf8");
+    const section = markdownSection(markdown, "## Writing the actions");
+    expect(section).toContain("Anything that changes the world and must later be undone lives in the world as data.");
+    expect(section).toContain("A timer that must end, a mode that must be turned off, a keep-awake: the action writes it to the world (the app, a Focus mode, or, when no app holds it, a kept source), and a source reads it back.");
+    expect(section).toContain("Never a record file of your own: a kept source is how the deck keeps data no app holds.");
+    expect(section).toContain("An action that changes what a source reads says what the data becomes, with expect: (payload) => source.patch((data) => …).");
+    expect(section).toContain("For a kept source the expected change is also what is kept: it is written at the press, so a run that only waits or acts needs no write of its own, and a run that changes the kept data mid-run uses write from its context.");
+  });
   it("does not teach that due bodies lack write authority", async () => {
     for (const path of [
       "deck-kit/skills/the-model/SKILL.md",
