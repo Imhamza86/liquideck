@@ -19,7 +19,7 @@ import type { DeckDescription } from "@liquideck/core";
  *
  * @internal
  */
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 
 /** Recovery for a retained generated profile; an update install cannot establish replacement.
  *
@@ -137,7 +137,11 @@ export interface LiveStatus extends BuildInfo {
 export interface PushRequest {
   /** The complete build the shell should examine. */
   readonly id: string;
-  /** The earliest acknowledgement this request will accept. */
+  /** Opaque identity of this producer's attempt. */
+  readonly requestId: string;
+  /** Whether this request also selects the build before the shell handles it. */
+  readonly select: boolean;
+  /** Publication time, used only to diagnose an unsupported shell. */
   readonly at: string;
 }
 
@@ -149,8 +153,8 @@ export interface PushRequest {
  * @internal
  */
 export interface PushResponse extends LiveStatus {
-  /** The exact request timestamp paired with `id`; acknowledgement freshness alone cannot identify a request. */
-  readonly requestAt: string;
+  /** The producer attempt whose first outcome this records. */
+  readonly requestId: string;
 }
 
 /** An absent file is normal before the first pack or acknowledgement; other I/O failures remain failures.

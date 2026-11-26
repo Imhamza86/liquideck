@@ -288,6 +288,10 @@ installed slot settings).
 - **No shell answers** (not installed, installed from another project or before
   this change, or not running). `push` times out saying so and exits 2. It never
   reports success without the shell saying the deck runs.
+- **The live folder is claimed.** A live or apparently live owner makes `push`
+  exit 3 and print its process id. An unrecognized or uncheckable claim also
+  exits 3. Neither confirms the change is running; the message names the claim
+  and says to remove it only if no push is running.
 - **The project folder is gone** (moved or deleted). The shell draws a plain
   "LiquiDeck can't find its deck at <path>" picture on its keys, without core.
 
@@ -316,9 +320,9 @@ visible key, and the old deck's images are still on the device.
   running id, written to a temp name and renamed into place. `status.json`, written
   by the shell, is `{ id, state: "running" | "refused", reason?, protocol,
 profileKey, at }` and describes the latest mount result. `request.json` is
-  `{ id, at }`; the one private `response.json` preserves its first outcome as
-  the status fields plus `requestAt`. Both id and exact request time must match,
-  and the outcome must be fresh. Automatic recovery may replace mounted status
+  `{ id, requestId, select, at }`; the one private `response.json` preserves its
+  first outcome as the status fields plus `requestId`. The build id and opaque
+  request identity must both match. Automatic recovery may replace mounted status
   without revising that request's refusal. The next request's answer replaces
   this fixed record; it is not a journal. Retain the accepted current/previous
   pair. Only earlier acknowledged builds with no producer or pending-selection ownership are
@@ -349,12 +353,46 @@ profileKey, at }` and describes the latest mount result. `request.json` is
   installable. No self-contained mode, no flag.
 - **`push`**: `liquideck-plugin push <deck-module> [--out <dir>] [--timeout <s>]`,
   10 s by default. Builds the deck build, compares its key and protocol with
-  `status.json`, writes `current` when compatible, and publishes its exact
-  request. It waits for the matching fresh private response, independently of
+  `status.json`, publishes its exact request, and writes `current` when
+  compatible. It waits for the matching fresh private response, independently of
   later mounted status. An already-advertised unsupported protocol can only
   diagnose reinstall through a fresh matching-build refused status; running,
   stale, other-build and current-protocol status cannot use that diagnostic.
-  Exits 0 running, 1 reinstall needed, 2 no shell answered.
+  Exits 0 running, 1 refused, 2 no shell answered, 3 another push holds the
+  folder or its claim needs attention.
+
+  After building, one producer owns selection through acknowledgement in each
+  live folder; a refusal keeps that ownership through installable packing. It
+  prepares a directory containing an `owner-<pid>-<token>` entry and renames
+  it to `.push-claim`; the entry identifies the owning process and its unique
+  claim. A later push replaces that exact entry only when checking the process
+  returns `ESRCH` (no such process). It can also atomically replace an empty
+  claim left between release's entry removal and directory removal. Release
+  removes only its own entry, so it cannot release a replacement owner's claim.
+  A reused process id appears alive, and `EPERM` when checking an owner is also
+  treated as alive. While that id still appears alive or cannot be checked, the
+  claim stays busy; clearing it without waiting for the id to disappear requires
+  manual removal, only after confirming no push is running. A claim whose owner
+  cannot be recognized likewise needs attention rather than an assumed recovery.
+
+  The prepared `.push-claim.<token>.tmp` directory is removed on normal
+  completion of acquisition. A crash before its rename can leave it behind;
+  later pushes neither use nor automatically remove it, and it does not itself
+  hold the claim.
+
+  Request identity alone does not make overlapping selection safe: both pushes
+  still use one response file. If the shell replaces the first push's successful
+  response with the second's before the first producer reads it, the first cannot
+  accept the different request id and can report no answer despite that success.
+  [Issue #450](https://github.com/mike-north/liquideck/issues/450) records this
+  lost acknowledgement. The second push also replaces `request.json`, so the
+  shell may never answer the first request at all.
+  An expiring lease could let a paused or slow owner be overtaken while it still
+  needs its response. Waiting for the claim under the same timeout would spend
+  the caller's wait budget behind another push; a separate wait would add its
+  own delay. Exiting 3 makes contention explicit and leaves the caller to
+  decide when to try again.
+
 - **Docs.** Rewrite "On hardware" in `docs/process.md` (install once, `push` after
   each change, the exit codes); add a `push:deck` script and a README line to
   `examples/sample-deck`; changesets for `@liquideck/plugin` (the new command) and
@@ -372,6 +410,11 @@ deep-link fallback (tickets 2 to 4).
 - A test that terminating a worker stops a timer the old deck leaked.
 - A command-level test running `push` as a subprocess with no shell: exit 2 and
   its message.
+- `reports an overlapping push as busy while the first producer has not read its answer`: the second exits 3 and the first reports success.
+- `reclaims the claim of a terminated producer`: a later push takes ownership after the original producer is killed.
+- `treats a producer that cannot be signalled as alive`: `EPERM` retains the claim and reports busy.
+- `reclaims an empty claim left after its owner exits`: an empty claim does not prevent a later push.
+- `mounts the selected deck after a legacy refusal without watcher notifications`: after restart, the shell refuses the old request and rescans to mount the selected build without a watch event.
 - A UAT running the worker under `node --no-global-search-paths
 --enable-source-maps` with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, the app's flags
   and environment per finding 04.
@@ -455,6 +498,14 @@ stop-acknowledgement bound and ten-second native-termination join remain bounded
 and owned, including failed joins retained for shutdown. A leaked timer cannot
 extend the grace and is reclaimed by native worker termination. The replacement
 stays usable during this wait, and later pushes retain ownership of any unconfirmed native join.
+
+Protocol 12 changes push request and response correlation from a request time to
+an opaque request id and adds the request's selection intent. An older shell
+and a newer producer, or a newer shell and an older producer, diagnose the
+protocol mismatch as a reinstall when status already advertised the other
+protocol. If no status exists when the push begins, that diagnosis is not
+available; without a matching private response, the push exits 2 even if the
+incompatible shell later writes a refusal.
 
 Protocol 11 adds `pending` and `saving` flags to correlated `openRuns` replies,
 a `receipt` to `released`, and required `receipt`, `inherited` and `confirmed`
