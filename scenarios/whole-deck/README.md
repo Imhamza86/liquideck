@@ -745,7 +745,8 @@ study evidence remain unchanged.
 ### Instrument change: 2026-11-26 — cross-source rule links
 
 The build-a-key and designer guides now link to the model's cross-source rule
-by name, alongside their links to Choosing when to mark completion.
+by name, alongside their links to Choosing when to mark completion. The designer
+relays a need for one obligation's work to change another's source to the curator.
 
 These teaching changes apply to later runs; earlier instrument entries and
 study evidence remain unchanged.

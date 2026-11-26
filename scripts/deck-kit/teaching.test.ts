@@ -412,6 +412,22 @@ describe("kept obligations", () => {
     })).toBe(true);
   });
   it.each([
+    ["deck-kit/skills/build-a-key/SKILL.md", "## Checking a kept obligation"],
+    ["deck-kit/agents/designer.md", "## Registering and showing owed work"],
+    ["deck-kit/agents/curator.md", "## Kept obligations"],
+  ])("links %s to the model's completion-marking choice", async (path, heading) => {
+    const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+    const section = markdownSection(markdown, heading);
+    const links = [...section.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)];
+    expect(links.some(link => {
+      const label = link[1] ?? "";
+      const target = link[2] ?? "";
+      const hash = target.indexOf("#");
+      return label.includes("Choosing when to mark completion") && hash >= 0 && target.slice(hash + 1) === "choosing-when-to-mark-completion"
+        && findReferences(path, link[0]).some(reference => reference.resolved === "deck-kit/skills/the-model/SKILL.md");
+    })).toBe(true);
+  });
+  it.each([
     "deck-kit/skills/the-model/SKILL.md",
     "deck-kit/skills/build-a-key/SKILL.md",
     "deck-kit/agents/designer.md",

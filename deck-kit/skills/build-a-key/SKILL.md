@@ -800,9 +800,9 @@ actual body returns immediately. These checks are executable in
   post-success acknowledgement below, `ended: true` is instead the acknowledged
   record. These check registration at restart.
 
+A due body that writes another kept source follows the model's [cross-source rule](../the-model/SKILL.md#choosing-when-to-mark-completion).
 For the consumption choice and its limits, read
 [Choosing when to mark completion](../the-model/SKILL.md#choosing-when-to-mark-completion).
-A due body that writes another source follows the model's [cross-source rule](../the-model/SKILL.md#choosing-when-to-mark-completion).
 These checks belong to the curator:
 
 - **Curator:** In [focus-late.test.ts](../../examples/test/focus-late.test.ts),
