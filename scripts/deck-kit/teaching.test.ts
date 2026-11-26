@@ -26,7 +26,7 @@ function markdownSection(markdown: string, heading: string): string {
     const match = /^(#{1,6})\s/.exec(line);
     return match !== null && (match[1]?.length ?? 0) <= level;
   });
-  return following.slice(0, end < 0 ? undefined : end).join("\n").replace(/^\s*```[^\n]*$/gm, " ").replace(/`([^`\n]*)`/g, "$1").replace(/\s+/g, " ");
+  return following.slice(0, end < 0 ? undefined : end).join("\n").replace(/^\s*```[^\n]*$/gm, " ").replace(/\s+/g, " ").replace(/`([^`\n]*)`/g, "$1");
 }
 
 describe("motion timing", () => {
@@ -345,6 +345,9 @@ describe("kept obligations", () => {
     expect(section).toContain("If an app already holds it (OmniFocus holds a task's due date, Do Not Disturb holds whether it is on), it stays a source of that app, and the deck never keeps a copy.");
     expect(section).toContain("If no app holds it, such as when a focus timer ends, the deck keeps it itself: a kept source, defineKeptSource({ name, shape, initial }), written by actions and read like any source.");
     expect(section).toContain("A due piece's expected changes and its body's writes may change its own source, ordinary kept data or another listed due source.");
+    expect(section).toContain("Changing another listed due source is an external change of that obligation: its moment is compared once the changing piece's whole operation settles, meaning its runs and their writes, not a follow-on still waiting to be admitted.");
+    expect(section).toContain("A final move or clear cancels that obligation's piece, logged as was not performed: a complete external change moved or removed its moment.");
+    expect(section).toContain("On ordinary kept data, two pieces' body writes never hold, refuse or overtake one another.");
     expect(section).toContain("A due write of a listed due source that another due piece is still changing is refused at once, without waiting, and cancels the writer's remaining work, logged as its write of <name> was refused: what <other> had due at <at> is changing <name>.");
     expect(section).toContain("To wait rather than be refused, declare the change of the other source as the action's expected change: the set is then not admitted while another piece is changing that source.");
     expect(section).toContain("This moves the refusal rather than removing it: if the declaring set is admitted first, it holds the source, and the other piece's later write of it is refused instead.");
@@ -352,7 +355,7 @@ describe("kept obligations", () => {
   it("states what an action expects when it changes source data", async () => {
     const markdown = await readFile(new URL("../../deck-kit/skills/the-model/SKILL.md", import.meta.url), "utf8");
     const section = markdownSection(markdown, "## Actions, and what they expect");
-    expect(section).toContain("An action that changes data a source reads says what it expects the data to become: `action(run, { expect: (payload) => source.patch((data) => …) })`.");
+    expect(section).toContain("An action that changes data a source reads says what it expects the data to become: action(run, { expect: (payload) => source.patch((data) => …) }).");
   });
   it("directs the curator to keep obligations as data and state expected changes", async () => {
     const markdown = await readFile(new URL("../../deck-kit/agents/curator.md", import.meta.url), "utf8");
@@ -379,6 +382,12 @@ describe("kept obligations", () => {
     expect(markdownSection(markdown, "## Owed work")).toContain("Second.");
     expect(markdownSection(markdown, "## Owed work")).not.toContain("Outside");
     expect(() => markdownSection(markdown, "## Missing")).toThrow();
+  });
+  it("reads inline code the same way whether its span wraps or stays on one line", () => {
+    const unwrapped = "## Actions\nExpect `source.patch( data)` here.";
+    const wrapped = "## Actions\nExpect `source.patch(\ndata)` here.";
+    expect(markdownSection(unwrapped, "## Actions")).toContain("Expect source.patch( data) here.");
+    expect(markdownSection(wrapped, "## Actions")).toContain("Expect source.patch( data) here.");
   });
   it("carries the cross-source conflict's log reason in the model's section", async () => {
     const path = "deck-kit/skills/the-model/SKILL.md";
