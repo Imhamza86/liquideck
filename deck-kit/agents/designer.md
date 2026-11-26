@@ -90,8 +90,8 @@ Follow the model's [registration rule](../skills/the-model/SKILL.md#work-owed-by
 When the design needs overlap or sequencing between actions, relay that need
 to the curator through the orchestrating agent; action groups and follow-ons
 belong to the curator. Read the model's
-[Choosing when to mark completion](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
-rule before promising required undo, and relay an unmet requirement rather
+[cross-source rule](../skills/the-model/SKILL.md#choosing-when-to-mark-completion)
+before promising required undo, and relay an unmet requirement rather
 than changing the curator's sources or actions.
 For post-success acknowledgement, test both curator-provided restart records:
 saved completion owes no ending, while still-owed data may end late. `workRun`

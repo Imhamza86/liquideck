@@ -402,11 +402,12 @@ describe("kept obligations", () => {
   ])("links %s to the model's cross-source teaching", async (path, heading) => {
     const markdown = await readFile(new URL(`../../${path}`, import.meta.url), "utf8");
     const section = markdownSection(markdown, heading);
-    const links = [...section.matchAll(/\]\(([^)\s]+)\)/g)];
+    const links = [...section.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)];
     expect(links.some(link => {
-      const target = link[1] ?? "";
+      const label = link[1] ?? "";
+      const target = link[2] ?? "";
       const hash = target.indexOf("#");
-      return hash >= 0 && target.slice(hash + 1) === "choosing-when-to-mark-completion"
+      return label.includes("cross-source rule") && hash >= 0 && target.slice(hash + 1) === "choosing-when-to-mark-completion"
         && findReferences(path, link[0]).some(reference => reference.resolved === "deck-kit/skills/the-model/SKILL.md");
     })).toBe(true);
   });

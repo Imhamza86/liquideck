@@ -741,3 +741,11 @@ handoff entry records the prior assignment of that wait to the designer.
 
 These teaching changes apply to later runs; earlier instrument entries and
 study evidence remain unchanged.
+
+### Instrument change: 2026-11-26 — cross-source rule links
+
+The build-a-key and designer guides now name the cross-source rule in their
+links to the model, so an author can identify the rule from each link.
+
+These teaching changes apply to later runs; earlier instrument entries and
+study evidence remain unchanged.
