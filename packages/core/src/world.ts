@@ -24,8 +24,9 @@
  */
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
 import { readKept } from "./kept-data.js";
-import { createSource, scrubberOf, type FetchContext, type Source as LiveSource } from "./source-client.js";
-import { recordSecret } from "./secret-recorder.js";
+import { createSource, scrubberOf, sourceDiagnostic, type FetchContext, type Source as LiveSource } from "./source-client.js";
+import { diagnosticError, diagnosticOf } from "./diagnostic-error.js";
+import { secretStoreRecorder } from "./secret-recorder.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
@@ -76,6 +77,31 @@ export interface Connection {
  * @public
  */
 export interface World {
+  /**
+   * The store this world reads the secrets its sources, feeds and action
+   * groups declare from. The mount reads every name declared in the process,
+   * including by other decks, at mount, when a name is declared, before each
+   * fetch and connection, and before each log line. It skips these reads only
+   * for the exact {@link noSecrets} object; a copy is read like any store.
+   *
+   * A line waits for its pending reads to settle or for 1000 ms to pass,
+   * whichever happens first;
+   * stop also releases it. The timer uses
+   * elapsed time rather than the deck clock, and the event loop may delay it.
+   * The line is written with values read so far removed. A value never read
+   * may remain if its read is pending, rejects or finds nothing. Values read
+   * remain patterns for later lines, in raw and JSON-escaped form, even if
+   * the store stops returning them.
+   *
+   * A wrapper that rebuilds a world passes the inner world's store. If it
+   * passes another store, values read by the inner world may reach the log.
+   * Only reads made by {@link liveWorld} are shared with the mount. A custom
+   * world that calls `read` itself is covered only by the mount's own reads:
+   * a value it reads that the mount has not also read, for example after a
+   * rotation or while the mount's read is pending or failed, can appear in
+   * log lines. Wrap {@link liveWorld} rather than reading the store directly.
+   */
+  readonly secrets: SecretStore;
   /**
    * Whether a failed kept-source load may be attempted again. The world's
    * storage owner can refuse retries while another writer is active or after
@@ -174,7 +200,7 @@ export interface World {
  *   read: (name) => Promise.resolve(texts.get(name)),
  *   write: (name, text) => { texts.set(name, text); return Promise.resolve(); },
  * };
- * const world = liveWorld({ kept });
+ * const world = liveWorld({ secrets: noSecrets, kept });
  * ```
  *
  * @public
@@ -222,8 +248,8 @@ export interface KeptStore {
  * @public
  */
 export interface LiveWorldOptions {
-  /** Where the secrets of sources and action groups are read. Left out, a store that holds nothing, so anything that declares a secret fails. */
-  readonly secrets?: SecretStore;
+  /** The store its sources, feeds and action groups read; it becomes {@link World.secrets} for log protection. A host with no secrets passes {@link noSecrets}. */
+  readonly secrets: SecretStore;
   /**
    * Where kept sources are kept, by name. Left out, in memory for the
    * world's life, which is what a preview wants: each new world starts
@@ -251,21 +277,16 @@ function keptInternals(source: Source<unknown>): KeptInternals {
   return internals;
 }
 
-/** The store a world made without one reads: nothing is ever stored in it. */
-const NO_SECRETS: SecretStore = {
-  read: () => Promise.resolve(undefined),
-  howToStore: () => "This deck was mounted with no secret store, so nothing can hand it one.",
-};
-
 /**
  * Read every secret a group or feed declares, or fail with a
  * {@link MissingSecretError} naming the first one that is not stored.
  */
-async function secretsFor(store: SecretStore, names: readonly string[], who: string, request: object): Promise<Readonly<Record<string, string>>> {
+async function secretsFor(store: SecretStore, names: readonly string[], who: string): Promise<Readonly<Record<string, string>>> {
   const secrets: Record<string, string> = {};
+  const record = secretStoreRecorder(store);
   for (const name of names) {
     const value = await store.read(name);
-    recordSecret(request, name, value);
+    record(name, value);
     if (value === undefined || value === "") {
       throw new MissingSecretError(who, { name, howToStore: store.howToStore(name) });
     }
@@ -289,8 +310,8 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
  *
  * @public
  */
-export function liveWorld(options: LiveWorldOptions = {}): World {
-  const store = options.secrets ?? NO_SECRETS;
+export function liveWorld(options: LiveWorldOptions): World {
+  const store = options.secrets;
   const keptStore = options.kept ?? memoryStore();
   /** The live source that fetches each polled source, made at its first fetch. */
   const lives = new Map<Source<unknown>, LiveSource<unknown>>();
@@ -298,9 +319,10 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
   const unfit = new Map<string, string>();
 
   const world: World = {
+    secrets: store,
     canRetryLoad: () => keptStore.canRetryRead?.() !== false,
     async perform(request) {
-      const secrets = await secretsFor(store, request.secrets, request.action, request.context);
+      const secrets = await secretsFor(store, request.secrets, request.action);
       request.context.signal.throwIfAborted();
       const scrub = scrubberOf(secrets);
       const { now, signal, after, read, write } = request.context;
@@ -309,6 +331,8 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
         const next = await request.run(request.payload, context);
         return next ?? undefined;
       } catch (error) {
+        const diagnostic = diagnosticOf(error);
+        if (diagnostic !== undefined) throw diagnosticError(diagnostic, text => scrub.text(text));
         throw scrub.cause(error);
       }
     },
@@ -319,15 +343,15 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
       if (live === undefined) {
         live = createSource(internals.definition, {
           secretStore: store,
-          // A failed fetch reaches the deck as a rejection, and the deck logs it
-          // once per reason, then once on recovery. The source's own default log
-          // would write every one to the console.
+          // The deck reports failures and recovery, so this source stays quiet.
           log: () => undefined,
         });
         lives.set(source, live);
       }
       const event = await live.refresh(reads);
       if (event.type === "failure") {
+        const diagnostic = sourceDiagnostic(event);
+        if (diagnostic !== undefined) throw diagnosticError(diagnostic.value, diagnostic.protect);
         throw event.missingSecret === undefined ? new Error(event.message) : new MissingSecretError(source.name, event.missingSecret);
       }
       return event.data;
@@ -335,7 +359,7 @@ export function liveWorld(options: LiveWorldOptions = {}): World {
     async connect(source, connection) {
       const internals = sourceInternals(source);
       if (internals.kind !== "feed") throw new TypeError(`${source.name} is a polled source; only a feed connects.`);
-      const secrets = await secretsFor(store, internals.secrets, source.name, connection);
+      const secrets = await secretsFor(store, internals.secrets, source.name);
       connection.signal.throwIfAborted();
       try {
         await internals.connect({ emit: connection.emit, signal: connection.signal, secrets });

@@ -18,7 +18,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { userSecrets } from "@liquideck/secrets";
 
-import { noSecrets } from "./dev-secrets.js";
+import { disabledSecrets } from "./dev-secrets.js";
 import { startDevServer } from "./dev-server.js";
 import { openPreview } from "./open-preview.js";
 
@@ -66,7 +66,7 @@ if (extra.length > 0) misuse(`Expected one deck module, got ${String(parsed.posi
 
 const server = await startDevServer({
   deckModule: resolve(deckPath),
-  secretStore: parsed.values["no-secrets"] === true ? noSecrets : userSecrets,
+  secretStore: parsed.values["no-secrets"] === true ? disabledSecrets : userSecrets,
   open: openPreview,
 });
 server.printUrls();

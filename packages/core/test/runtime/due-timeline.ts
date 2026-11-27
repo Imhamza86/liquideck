@@ -96,7 +96,7 @@ export async function run(schedule: Schedule, activities: readonly Activity[]): 
   } };
   const activityEnded = new Map<Activity, number>();
   const logs: string[] = [];
-  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source], pages: [page("home", [])] }), { at: MONDAY, world, log: line => { logs.push(line); } });
+  const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source], pages: [page("home", [])] }), {  at: MONDAY, world, log: line => { logs.push(line); } });
   const started = new Map<RecordedRun, number>();
   const settled = new Set<RecordedRun>();
   // Activities' runs start in the order they were performed.

@@ -25,6 +25,7 @@
  */
 
 import { listSlots } from "./list-slots.js";
+import { diagnostic, renderDiagnostic, type Diagnostic } from "./diagnostic.js";
 import type { DataShape, ListShape, OneOf, ScalarKind } from "./shape.js";
 
 /**
@@ -192,8 +193,13 @@ function schemaOfKind(kind: DataShape[string]): DataSchema {
  * conforms.
  */
 export function schemaViolations(schema: DataSchema, value: unknown, protect: (text: string) => string = text => text): readonly string[] {
-  const violations: string[] = [];
-  collectViolations(schema, value, "$", violations, protect);
+  return schemaDiagnostics(schema, value).map(value => renderDiagnostic(value, protect));
+}
+
+/** Check a value while retaining complete diagnostic values for later rendering. */
+export function schemaDiagnostics(schema: DataSchema, value: unknown): readonly Diagnostic[] {
+  const violations: Diagnostic[] = [];
+  collectViolations(schema, value, "$", violations);
   return violations;
 }
 
@@ -205,13 +211,19 @@ export function schemaViolations(schema: DataSchema, value: unknown, protect: (t
  * @internal
  */
 export function snapshotReport(schema: DataSchema, value: unknown, protect: (text: string) => string = text => text): { readonly value: unknown; readonly violations: readonly string[] } {
-  const violations: string[] = [];
-  const captured = captureValue(schema, value, "$", violations, protect);
+  const snapshot = snapshotDiagnostics(schema, value);
+  return { value: snapshot.value, violations: snapshot.violations.map(value => renderDiagnostic(value, protect)) };
+}
+
+/** Capture a report and retain complete unreadable-value diagnostics for later rendering. */
+export function snapshotDiagnostics(schema: DataSchema, value: unknown): { readonly value: unknown; readonly violations: readonly Diagnostic[] } {
+  const violations: Diagnostic[] = [];
+  const captured = captureValue(schema, value, "$", violations);
   return { value: captured, violations };
 }
 
 /** Copy shaped containers, retaining the path of any unreadable property. */
-function captureValue(schema: DataSchema, value: unknown, path: string, violations: string[], protect: (text: string) => string): unknown {
+function captureValue(schema: DataSchema, value: unknown, path: string, violations: Diagnostic[]): unknown {
   if (schema.type === "object" && typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date)) {
     const result: Record<string, unknown> = {};
     for (const field of Object.keys(value)) {
@@ -221,10 +233,11 @@ function captureValue(schema: DataSchema, value: unknown, path: string, violatio
         try {
           fieldValue = (value as Record<string, unknown>)[field];
         } catch (error: unknown) {
-          violations.push(`${path}.${field}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+          const detail = thrownDiagnostic(error);
+          violations.push(diagnostic(`${path}.${field}: unreadable (getter threw: `, detail, ")"));
           continue;
         }
-        fieldValue = captureValue(property, fieldValue, `${path}.${field}`, violations, protect);
+        fieldValue = captureValue(property, fieldValue, `${path}.${field}`, violations);
       }
       Object.defineProperty(result, field, { value: fieldValue, enumerable: true, configurable: true, writable: true });
     }
@@ -239,10 +252,11 @@ function captureValue(schema: DataSchema, value: unknown, path: string, violatio
       try {
         item = value[index];
       } catch (error: unknown) {
-        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        const detail = thrownDiagnostic(error);
+        violations.push(diagnostic(`${itemPath}: unreadable (getter threw: `, detail, ")"));
         continue;
       }
-      Object.defineProperty(result, index, { value: captureValue(schema.items, item, itemPath, violations, protect), enumerable: true, configurable: true, writable: true });
+      Object.defineProperty(result, index, { value: captureValue(schema.items, item, itemPath, violations), enumerable: true, configurable: true, writable: true });
     }
     return result;
   }
@@ -253,10 +267,11 @@ function captureValue(schema: DataSchema, value: unknown, path: string, violatio
 }
 
 /** Walk a value beside its schema, appending each violation found. */
-function collectViolations(schema: DataSchema, value: unknown, path: string, violations: string[], protect: (text: string) => string): void {
+function collectViolations(schema: DataSchema, value: unknown, path: string, violations: Diagnostic[]): void {
   if (schema.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value) || value instanceof Date) {
-      violations.push(`${path}: expected an object, got ${show(value, protect)}`);
+      const detail = showDiagnostic(value);
+      violations.push(diagnostic(`${path}: expected an object, got `, detail));
       return;
     }
     const record = value as Record<string, unknown>;
@@ -264,7 +279,7 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
     for (const [field, property] of Object.entries(schema.properties)) {
       const present = fields.includes(field);
       if (!present) {
-        if (schema.required.includes(field)) violations.push(`${path}.${field}: missing`);
+        if (schema.required.includes(field)) violations.push(diagnostic(`${path}.${field}: missing`));
         continue;
       }
       const fieldPath = `${path}.${field}`;
@@ -272,22 +287,24 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
       try {
         fieldValue = record[field];
       } catch (error: unknown) {
-        violations.push(`${fieldPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        const detail = thrownDiagnostic(error);
+        violations.push(diagnostic(`${fieldPath}: unreadable (getter threw: `, detail, ")"));
         continue;
       }
       if (!schema.required.includes(field) && fieldValue === undefined) continue;
-      collectViolations(property, fieldValue, fieldPath, violations, protect);
+      collectViolations(property, fieldValue, fieldPath, violations);
     }
     for (const field of fields) {
       if (!Object.hasOwn(schema.properties, field)) {
-        violations.push(`${path}.${field}: not in the schema`);
+        violations.push(diagnostic(`${path}.${field}: not in the schema`));
       }
     }
     return;
   }
   if (schema.type === "array") {
     if (!Array.isArray(value)) {
-      violations.push(`${path}: expected a list, got ${show(value, protect)}`);
+      const detail = showDiagnostic(value);
+      violations.push(diagnostic(`${path}: expected a list, got `, detail));
       return;
     }
     // One missing position explains a sparse list without walking its
@@ -298,23 +315,28 @@ function collectViolations(schema: DataSchema, value: unknown, path: string, vio
       try {
         item = Object.hasOwn(value, index) ? value[index] : undefined;
       } catch (error: unknown) {
-        violations.push(`${itemPath}: unreadable (getter threw: ${describeThrown(error, protect)})`);
+        const detail = thrownDiagnostic(error);
+        violations.push(diagnostic(`${itemPath}: unreadable (getter threw: `, detail, ")"));
         continue;
       }
-      collectViolations(schema.items, item, itemPath, violations, protect);
+      collectViolations(schema.items, item, itemPath, violations);
     }
     return;
   }
   if ("format" in schema) {
     if (!isMoment(value)) {
-      violations.push(`${path}: expected a date, got ${show(value, protect)}`);
+      const detail = showDiagnostic(value);
+      violations.push(diagnostic(`${path}: expected a date, got `, detail));
     }
     return;
   }
   if (!isScalar(schema.type, value)) {
-    violations.push(`${path}: expected ${describeKind(schema.type)}, got ${show(value, protect)}`);
+    const detail = showDiagnostic(value);
+    violations.push(diagnostic(`${path}: expected ${describeKind(schema.type)}, got `, detail));
   } else if (schema.enum !== undefined && typeof value === "string" && !schema.enum.includes(value)) {
-    violations.push(`${path}: expected one of ${schema.enum.map((each) => JSON.stringify(each)).join(", ")}, got ${show(value, protect)}`);
+    const choices = schema.enum.map((each) => JSON.stringify(each)).join(", ");
+    const detail = showDiagnostic(value);
+    violations.push(diagnostic(`${path}: expected one of ${choices}, got `, detail));
   }
 }
 
@@ -377,18 +399,23 @@ function shortenedPrefix(text: string, json: boolean): string {
 }
 
 /** Protect the complete text before shortening it and retain its original length. */
-function abbreviated(text: string, protect: (text: string) => string, json = false): string {
-  const safe = protect(text);
+function abbreviated(text: string, safe: string, json = false): string {
   return text.length > SHOWN_PREFIX_LENGTH || safe.length > SHOWN_PREFIX_LENGTH
     ? `${shortenedPrefix(safe, json)}… (${String(text.length)} characters)` : safe;
 }
 
 /** Describe a thrown value without allowing its conversion to throw again. @internal */
 export function describeThrown(error: unknown, protect: (text: string) => string = text => text): string {
+  return renderDiagnostic(thrownDiagnostic(error), protect);
+}
+
+/** Capture a thrown value before its eventual recipient formats it. */
+export function thrownDiagnostic(error: unknown): Diagnostic {
   try {
-    return abbreviated(error instanceof Error ? error.message : String(error), protect);
+    const text = error instanceof Error ? error.message : String(error);
+    return { parts: [{ text, format: safe => abbreviated(text, safe) }] };
   } catch {
-    return "<unprintable value>";
+    return diagnostic("<unprintable value>");
   }
 }
 
@@ -396,33 +423,39 @@ export function describeThrown(error: unknown, protect: (text: string) => string
  * Render a diagnostic value in its actual form, shortening long text with its
  * original length and providing a fallback for values that cannot be printed.
  */
-function show(value: unknown, protect: (text: string) => string): string {
+function showDiagnostic(value: unknown): Diagnostic {
   try {
     if (typeof value === "string") {
       const encoded = JSON.stringify(value).slice(1, -1);
-      const safe = protect(encoded);
-      if (value.length > SHOWN_PREFIX_LENGTH || safe.length > SHOWN_PREFIX_LENGTH) {
-        return `"${shortenedPrefix(safe, true)}…" (${String(value.length)} characters)`;
-      }
-      return `"${safe}"`;
+      const text = `"${encoded}"`;
+      return { parts: [{ text, quoted: true, format: safe => {
+        const opening = safe.startsWith('"') ? '"' : "";
+        const closing = safe.endsWith('"') ? '"' : "";
+        const content = safe.slice(opening.length, closing === "" ? undefined : -1);
+        return value.length > SHOWN_PREFIX_LENGTH || content.length > SHOWN_PREFIX_LENGTH
+          ? `${opening}${shortenedPrefix(content, true)}…${closing} (${String(value.length)} characters)` : safe;
+      } }] };
     }
-    if (typeof value === "bigint") return abbreviated(`${String(value)}n`, protect);
-    if (typeof value === "symbol") return abbreviated(String(value), protect);
+    if (typeof value === "bigint") { const text = `${String(value)}n`; return { parts: [{ text, format: safe => abbreviated(text, safe) }] }; }
+    if (typeof value === "symbol") { const text = String(value); return { parts: [{ text, format: safe => abbreviated(text, safe) }] }; }
     if (value instanceof Date) {
-      return abbreviated(`Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`, protect);
+      const text = `Date(${isMoment(value) ? Date.prototype.toISOString.call(value) : "invalid"})`;
+      return { parts: [{ text, format: safe => abbreviated(text, safe) }] };
     }
     if (value === undefined || (typeof value === "number" && !Number.isFinite(value))) {
-      return String(value);
+      const text = String(value);
+      return diagnostic(text);
     }
     const json: unknown = JSON.stringify(value);
     return typeof json === "string"
-      ? abbreviated(json, protect, true)
-      : "<unprintable value>";
+      ? { parts: [{ text: json, format: safe => abbreviated(json, safe, true) }] }
+      : diagnostic("<unprintable value>");
   } catch {
     try {
-      return abbreviated(String(value) || "<unprintable value>", protect);
+      const text = String(value) || "<unprintable value>";
+      return { parts: [{ text, format: safe => abbreviated(text, safe) }] };
     } catch {
-      return "<unprintable value>";
+      return diagnostic("<unprintable value>");
     }
   }
 }

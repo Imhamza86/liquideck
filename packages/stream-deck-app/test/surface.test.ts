@@ -21,7 +21,7 @@
  *
  * @see https://docs.elgato.com/streamdeck/sdk/references/events-received
  */
-import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
+import { BEAT_MS, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineSource, describeDeck, dial, key, noSecrets, openUrl, page, showPage, state, stripLayer, type Deck, type Node, type World } from "@liquideck/core";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -123,6 +123,7 @@ function recording(): { readonly world: World; readonly fired: string[] } {
   return {
     fired,
     world: {
+      secrets: noSecrets,
       perform: (request) => {
         fired.push(`${request.action}${request.hasPayload ? ` ${JSON.stringify(request.payload)}` : ""}`);
         return Promise.resolve(undefined);
@@ -191,7 +192,7 @@ function immediateHost(deck: Deck, time: FakeTime, wallNow: () => number = time.
     profile: profileLayout(describeDeck(deck)), now: wallNow, timer: time.timer, collapseInstallWait: true,
     violation: message => { violations.push(message); },
   });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: wallNow, timer: time.timer });
+  const hosted = hostInspectableDeck(app, deck, {  world: recording().world, log: () => undefined, now: wallNow, timer: time.timer });
   app.install(); time.flush();
   return { app, hosted, violations };
 }
@@ -504,7 +505,7 @@ describe("frames", () => {
   it("draw when the world answers, which the deck tells the surface", async () => {
     let answer: (data: { n: number }) => void = () => undefined;
     const counter = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-    const world: World = { perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined), load: () => Promise.resolve(undefined), keep: () => Promise.resolve() };
+    const world: World = { secrets: noSecrets, perform: () => Promise.resolve(undefined), fetch: () => new Promise((resolve) => { answer = resolve; }), connect: () => new Promise(() => undefined), load: () => Promise.resolve(undefined), keep: () => Promise.resolve() };
     const { time, app } = host(oneKey(key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)) })), { world });
     const before = app.imageCommands.length;
     answer({ n: 7 });
@@ -855,7 +856,7 @@ it("shares the default whole-deck image budget with unused slices across a quick
   // threshold. Both clocks share the same fixed moment and timed swipe.
   const time = fakeTime();
   const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer: time.timer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer: time.timer });
+  const hosted = hostInspectableDeck(app, deck, {  world: recording().world, log: () => undefined, now: time.now, timer: time.timer });
   try {
     app.install();
     time.flush();
@@ -894,7 +895,7 @@ it.each([undefined, "home", 0.5, -1, 9])("revokes a valid slot and its queued bl
     showDevicePage() { throw new Error("No navigation expected"); },
     alertSlot() { return Promise.resolve(); },
   };
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: line => { logged.push(line); }, now: time.now, timer: time.timer });
+  const hosted = hostInspectableDeck(app, deck, {  world: recording().world, log: line => { logged.push(line); }, now: time.now, timer: time.timer });
   if (events === undefined) throw new Error("Surface must listen");
   const valid: SlotAppearance = { slot: "key", kind: "key", deviceId: "device", coordinates: { row: 0, column: 0 }, pageIndex: 0 };
   events.slotAppeared(valid);
@@ -1376,7 +1377,7 @@ it.each([-5000, 0, 5000])("paces feedback after the first frame with elapsed ori
   const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
   const timer = { ...time.timer, elapsed: () => origin + time.now() - FAKE_TIME_START };
   const app = emulateWithInternals({ profile: profileLayout(describeDeck(deck)), now: time.now, timer, collapseInstallWait: true });
-  const hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined, now: time.now, timer });
+  const hosted = hostInspectableDeck(app, deck, {  world: recording().world, log: () => undefined, now: time.now, timer });
   try {
     app.install(); time.flush();
     expect(app.imageCommands).toHaveLength(42);
@@ -1405,7 +1406,7 @@ it("uses the production timer's monotonic milliseconds for its default budget", 
     };
     const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
     const deck = oneKey(key({ read: view => view.state(count), show: n => label(String(n)), tap: count.up() }));
-    hosted = hostInspectableDeck(app, deck, { world: recording().world, log: () => undefined });
+    hosted = hostInspectableDeck(app, deck, {  world: recording().world, log: () => undefined });
     if (events === undefined) throw new Error("The host must listen before slots appear");
     for (let row = 0; row < 4; row += 1) for (let column = 0; column < 9; column += 1) {
       events.slotAppeared({ slot: `key-${String(row)}-${String(column)}`, kind: "key", deviceId: "device", pageIndex: 0, coordinates: { row, column } });

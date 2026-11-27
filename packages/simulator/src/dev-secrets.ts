@@ -6,7 +6,8 @@
  * project. So the dev server reads the store and the page asks it, one
  * secret per request, on every refresh, as the deck reads the store itself.
  * The credential proves that the client received the private launch. The
- * browser's same-origin mark is a separate check against requests from
+ * explicitly disabled store can only answer with missing-secret guidance.
+ * The browser's same-origin mark is a separate check against requests from
  * other sites. Vite's Host check must run first: a DNS-rebound origin can
  * send the browser's same-origin mark to a loopback server.
  */
@@ -14,7 +15,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { SecretStore } from "@liquideck/core";
+import { noSecrets, type SecretStore } from "@liquideck/core";
 
 import { SECRETS_PATH } from "./preview-protocol.js";
 
@@ -23,6 +24,17 @@ import { SECRETS_PATH } from "./preview-protocol.js";
  * digits starting with a letter, so no name can reach outside the store.
  */
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+
+/**
+ * The `--no-secrets` store uses core's empty read and explains the flag in
+ * missing-secret diagnostics. Its fixed identity marks the only store that
+ * may answer a same-origin request without a launch credential.
+ * @internal
+ */
+export const disabledSecrets: SecretStore = Object.freeze({
+  ...noSecrets,
+  howToStore: () => "The simulator was started with --no-secrets, so no secret is stored for this run.",
+});
 
 /**
  * The dev server's half: middleware answering the page's requests for a
@@ -46,7 +58,7 @@ export function secretsRoute(store: SecretStore, credential: string): (request: 
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Type", "text/plain; charset=utf-8");
     const authorization = Buffer.from(request.headers.authorization ?? "");
-    const authorized = store === noSecrets || (authorization.length === expected.length && timingSafeEqual(authorization, expected));
+    const authorized = store === disabledSecrets || (authorization.length === expected.length && timingSafeEqual(authorization, expected));
     if (request.method !== "GET" || request.headers["sec-fetch-site"] !== "same-origin" || !authorized) {
       response.statusCode = 403;
       response.end("The simulator's page alone may ask for a secret.");
@@ -75,15 +87,3 @@ export function secretsRoute(store: SecretStore, credential: string): (request: 
     );
   };
 }
-
-/**
- * A store with nothing in it, for a run that must not touch the user's own:
- * every secret reads as not stored, so a deck shows what it shows when a
- * secret is missing. It reads no file and no environment, and its
- * `howToStore` says why nothing is there rather than how to store it.
- * @internal
- */
-export const noSecrets: SecretStore = {
-  read: () => Promise.resolve(undefined),
-  howToStore: () => "The simulator was started with --no-secrets, so no secret is stored for this run.",
-};

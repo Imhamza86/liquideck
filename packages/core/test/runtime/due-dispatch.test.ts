@@ -16,7 +16,7 @@ function fixture(perform?: (now: Date) => Effects, exclusive = true) {
     due: (data): DueWork | undefined => data.at === undefined ? undefined : { at: data.at, perform: perform ?? (() => end()) } });
   const recording = recordingWorld();
   const logs: string[] = [];
-  return { clock, end, chime, press, unrelated, recording, logs, mount: (world: World = recording.world, committed = true) => mountDeck(deckOf([clock]), { at: MONDAY, world, committed, log: line => { logs.push(line); } }) };
+  return { clock, end, chime, press, unrelated, recording, logs, mount: (world: World = recording.world, committed = true) => mountDeck(deckOf([clock]), {  at: MONDAY, world, committed, log: line => { logs.push(line); } }) };
 }
 
 // Repeating these clock/settlement cases also exposes accidental dependence on microtask ordering.
@@ -133,9 +133,9 @@ it("a throwing perform consumes its attempt but an invalid due description heals
 });
 it("refuses invalid registration before issuing any loads, and rejects encountered omissions", () => {
   const f = fixture(); const ordinary = defineKeptSource({ name: "ordinary", shape: { n: "integer" }, initial: { n: 0 } });
-  for (const sources of [[f.clock, f.clock], [f.clock, ordinary]]) expect(() => mountDeck(deckOf(sources), { at: MONDAY, world: f.recording.world })).toThrow();
+  for (const sources of [[f.clock, f.clock], [f.clock, ordinary]]) expect(() => mountDeck(deckOf(sources), {  at: MONDAY, world: f.recording.world })).toThrow();
   expect(f.recording.keptReads.size).toBe(0);
-  const running = mountDeck(deckOf([]), { at: MONDAY, world: f.recording.world }); expect(() => running.read(f.clock)).toThrow("dueSources"); running.stop();
+  const running = mountDeck(deckOf([]), {  at: MONDAY, world: f.recording.world }); expect(() => running.read(f.clock)).toThrow("dueSources"); running.stop();
 });
 it("ordinary kept sources stay lazy and loaded dates snap to the beat", async () => {
   const f = fixture(); const lazy = defineKeptSource({ name: "lazy", shape: { n: "integer" }, initial: { n: 0 } });
@@ -236,7 +236,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due discover
 it.each([null, { at: "tomorrow", perform: (): Effects => undefined }, { at: new Date(NaN), perform: (): Effects => undefined }, { at: MONDAY, perform: 1 }])("invalid descriptions deduplicate and heal on later data (%j)", async invalid => {
   const { finish } = defineActions({ finish: action(() => undefined) });
   const owed = defineKeptSource({ name: "owed", shape: { valid: "boolean" }, initial: { valid: false }, due: (data): DueWork | undefined => data.valid ? { at: MONDAY, perform: () => finish() } : invalid as unknown as DueWork });
-  const recording = recordingWorld(); const logs: string[] = []; const running = mountDeck(deckOf([owed]), { at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
+  const recording = recordingWorld(); const logs: string[] = []; const running = mountDeck(deckOf([owed]), {  at: MONDAY, world: recording.world, log: line => { logs.push(line); } }); await deliver();
   running.advanceTo(later(1000)); running.frame(); expect(logs.filter(line => line.includes("could not be worked out"))).toHaveLength(1);
   const { heal } = defineActions({ heal: action(() => undefined, { expect: () => owed.patch(() => ({ valid: true })) }) }); running.perform(heal()); recording.runs[0]?.work(); await deliver();
   expect(recording.runs.map(run => run.request.action)).toEqual(["heal", "finish"]); running.stop();
@@ -244,22 +244,22 @@ it.each([null, { at: "tomorrow", perform: (): Effects => undefined }, { at: new 
 it("preserves a description's receiver and respects exact dates", async () => {
   const f = fixture(); const receivers: unknown[] = []; const description = { at: exact(later(1001)), perform(this: unknown) { receivers.push(this); return f.end(); } };
   const owed = defineKeptSource({ name: "owed", shape: { n: "integer" }, initial: { n: 0 }, due: () => description });
-  const running = mountDeck(deckOf([owed]), { at: MONDAY, world: f.recording.world }); await deliver(); expect(running.nextDue()).toEqual(later(1001)); running.advanceTo(later(1001)); expect(receivers[0]).toBe(description); running.stop();
+  const running = mountDeck(deckOf([owed]), {  at: MONDAY, world: f.recording.world }); await deliver(); expect(running.nextDue()).toEqual(later(1001)); running.advanceTo(later(1001)); expect(receivers[0]).toBe(description); running.stop();
 });
 it("refuses non-kept and duplicate-name registrations before loads", () => {
   const f = fixture(); const duplicate = defineKeptSource({ name: "clock", shape: { n: "integer" }, initial: { n: 0 }, due: () => undefined });
   const polled = defineSource({ name: "polled", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
-  expect(() => mountDeck(deckOf([f.clock, duplicate]), { at: MONDAY, world: f.recording.world })).toThrow();
-  expect(() => mountDeck(deckOf([polled as KeptSource<unknown>]), { at: MONDAY, world: f.recording.world })).toThrow(); expect(f.recording.keptReads.size).toBe(0);
+  expect(() => mountDeck(deckOf([f.clock, duplicate]), {  at: MONDAY, world: f.recording.world })).toThrow();
+  expect(() => mountDeck(deckOf([polled as KeptSource<unknown>]), {  at: MONDAY, world: f.recording.world })).toThrow(); expect(f.recording.keptReads.size).toBe(0);
 });
 it("rejects omitted due sources through conditional control reads and expected changes before data is changed", async () => {
   const f = fixture(); const flag = defineKeptSource({ name: "flag", shape: { on: "boolean" }, initial: { on: false } });
   const { reveal } = defineActions({ reveal: action(() => undefined, { expect: () => flag.patch(() => ({ on: true })) }) });
   const control = key({ read: view => view.data(flag).value?.on === true ? view.data(f.clock).value : undefined, show: () => label("clock") });
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, control)])] });
-  const running = mountDeck(definition, { at: MONDAY, world: f.recording.world, log: () => undefined }); await deliver();
+  const running = mountDeck(definition, {  at: MONDAY, world: f.recording.world, log: () => undefined }); await deliver();
   running.perform(reveal()); expect(() => running.key(0, 0)).toThrow("dueSources"); running.stop();
-  const bare = mountDeck(deckOf([]), { at: MONDAY, world: f.recording.world }); const { change } = defineActions({ change: action(() => undefined, { expect: () => f.clock.patch(data => ({ ...data, note: 1 })) }) });
+  const bare = mountDeck(deckOf([]), {  at: MONDAY, world: f.recording.world }); const { change } = defineActions({ change: action(() => undefined, { expect: () => f.clock.patch(data => ({ ...data, note: 1 })) }) });
   expect(() => { bare.perform([showPage("other"), change()]); }).toThrow("dueSources"); expect(bare.page).toBe("home"); bare.stop();
 });
 
@@ -276,13 +276,13 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due recovery
     const { mark } = defineActions({ mark: action<string>(() => undefined) });
     const read = (view: View) => { const data = view.data(focus).value; return data === undefined ? undefined : data.done ? "idle" : "focusing"; };
     const definition = (name: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [focus], pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: item => mark(`${name}:${item}`) })] });
-    const oldWorld = recordingWorld(); const old = mountDeck(definition("old"), { at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver();
+    const oldWorld = recordingWorld(); const old = mountDeck(definition("old"), {  at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver();
     oldWorld.failing.save = "disk full"; old.advanceTo(later(1000));
     // Use explicit input when the selected due policy deliberately does no ending.
     if (outcome !== "replay") old.perform(finish());
     for (const run of oldWorld.runs) run.work(); await deliver();
     const load = Promise.withResolvers<unknown>(); const nextWorld = recordingWorld(); const logs: string[] = [];
-    const candidate = mountDeck(definition("new"), { at: later(2000), committed: false, world: { ...nextWorld.world, load: () => load.promise }, log: line => { logs.push(line); } });
+    const candidate = mountDeck(definition("new"), {  at: later(2000), committed: false, world: { ...nextWorld.world, load: () => load.promise }, log: line => { logs.push(line); } });
     candidate.commit(old.retire()); candidate.receiveKeptReceipt(old.retirement.receipt);
     if (outcome === "busy") candidate.perform(press());
     load.resolve(undefined); await deliver();
@@ -297,10 +297,10 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due recovery
     const { finish, off, mark } = defineActions({ finish: action(() => undefined, { expect: () => focus.patch(data => ({ ...data, done: true })) }), off: action(() => undefined, { expect: () => dnd.patch(() => ({ on: false })) }), mark: action<string>(() => undefined) });
     const read = (view: View) => { const data = view.data(focus).value; const on = view.data(dnd).value?.on; return data === undefined || on === undefined ? undefined : data.done ? "idle" : "focusing"; };
     const definition = (name: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [focus], pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: item => mark(`${name}:${item}`) })] });
-    const oldWorld = recordingWorld(); const old = mountDeck(definition("old"), { at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full";
+    const oldWorld = recordingWorld(); const old = mountDeck(definition("old"), {  at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full";
     old.perform(off()); old.advanceTo(later(1000)); for (const run of oldWorld.runs) run.work(); await deliver();
     const focusLoad = Promise.withResolvers<unknown>(); const dndLoad = Promise.withResolvers<unknown>(); const nextWorld = recordingWorld(); const logs: string[] = [];
-    const candidate = mountDeck(definition("new"), { at: later(2000), committed: false, world: { ...nextWorld.world, load: source => source === focus ? focusLoad.promise : dndLoad.promise }, log: line => { logs.push(line); } });
+    const candidate = mountDeck(definition("new"), {  at: later(2000), committed: false, world: { ...nextWorld.world, load: source => source === focus ? focusLoad.promise : dndLoad.promise }, log: line => { logs.push(line); } });
     candidate.commit(old.retire()); candidate.receiveKeptReceipt(old.retirement.receipt);
     dndLoad.resolve(undefined); await deliver(); expect(logs.filter(line => line.includes("starting fresh"))).toHaveLength(0);
     focusLoad.resolve(undefined); await deliver(); expect(nextWorld.runs.map(run => run.request.action)).toEqual(["finish"]);
@@ -326,7 +326,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due delivery
     const f = fixture(); const fallback = vi.spyOn(console, "error").mockImplementation(() => { throw new Error("fallback failed"); }); const lines: string[] = [];
     try {
       const other = defineKeptSource({ name: "other", shape: { at: "date" }, initial: { at: MONDAY }, due: (data): DueWork => ({ at: data.at, perform: () => f.chime() }) });
-      const running = mountDeck(deckOf([f.clock, other]), { at: MONDAY, world: f.recording.world, log: line => { lines.push(line); throw new Error("logger failed"); } }); await deliver();
+      const running = mountDeck(deckOf([f.clock, other]), {  at: MONDAY, world: f.recording.world, log: line => { lines.push(line); throw new Error("logger failed"); } }); await deliver();
       f.recording.runs[0]?.work(); await deliver(); running.perform(f.press()); running.advanceTo(later(1000));
       f.recording.runs.at(-1)?.work(); await deliver(); expect(f.recording.runs.some(run => run.request.action === "end")).toBe(true);
       expect(fallback.mock.calls.some(call => typeof call[0] === "string" && call[0].includes("due work reporting failed: logger failed"))).toBe(true);
@@ -341,7 +341,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due delivery
     const recording = recordingWorld(); const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: sources,
       pages: [page("home", [at(0, 0, closedContent)]), page("hidden", [at(0, 0, key({ read: view => view.data(hidden), show: () => null }))])],
       dials: { 1: dial({ read: view => view.data(dialTimer), show: () => null }) }, strip: stripLayer({ read: view => view.data(stripTimer), show: () => null }),
-    }), { at: MONDAY, world: recording.world }); await deliver();
+    }), {  at: MONDAY, world: recording.world }); await deliver();
     expect(opened).toBe(0); expect([...recording.keptReads.keys()]).toEqual(sources.map(source => source.name));
     expect(recording.runs.map(run => run.request.payload)).toEqual(sources.map(source => source.name)); running.stop();
   });
@@ -381,7 +381,7 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due ordering
     const first = defineKeptSource({ name: "first", shape: { at: "date" }, initial: { at: later(1000) }, due: (data): DueWork => ({ at: data.at, perform: () => signal() }) });
     const second = defineKeptSource({ name: "second", shape: { at: "date" }, initial: { at: later(1000) }, due: (data): DueWork => ({ at: data.at, perform: () => finish() }) });
     const { signal, finish, snooze } = defineActions({ signal: action(() => undefined, { expect: () => flag.patch(() => ({ on: true })) }), finish: action(() => undefined), snooze: action(() => undefined, { expect: () => second.patch(() => ({ at: later(4000) })) }) });
-    const recording = recordingWorld(); const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [first, second], pages: [page("home", [])], reactions: [reaction({ read: view => view.data(flag).value?.on === true ? "on" : undefined, enter: () => snooze() })] }), { at: MONDAY, world: recording.world });
+    const recording = recordingWorld(); const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [first, second], pages: [page("home", [])], reactions: [reaction({ read: view => view.data(flag).value?.on === true ? "on" : undefined, enter: () => snooze() })] }), {  at: MONDAY, world: recording.world });
     await deliver(); running.advanceTo(later(1000)); expect(recording.runs.map(run => run.request.action)).toEqual(["signal", "snooze"]); running.stop();
   });
   it("failure settlement reports still-owed data once without retrying", async () => {
@@ -412,7 +412,7 @@ it("an ordinary write during due admission defers reaction reads until the opera
   const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [clock], pages: [page("home", [])], reactions: [reaction({
     read: view => { if (inside) reentered = true; if (view.data(flag).value?.on === true) sawChange = true; return undefined; },
     enter: () => [],
-  })] }), { at: MONDAY, world });
+  })] }), {  at: MONDAY, world });
   await deliver(); running.perform(ordinary()); running.advanceTo(later(1000)); await deliver();
   expect(reentered).toBe(false);
   expect(sawChange).toBe(true);
@@ -440,7 +440,7 @@ it("an ordinary write during due-write release defers reaction reads until the d
   const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [clock], pages: [page("home", [])], reactions: [reaction({
     read: view => { if (inside) reentered = true; if (view.data(flag).value?.on === true) sawChange = true; return undefined; },
     enter: () => [],
-  })] }), { at: MONDAY, world });
+  })] }), {  at: MONDAY, world });
   running.read(trigger); await deliver(); running.perform(ordinary()); running.advanceTo(later(1000)); await deliver();
   expect(reentered).toBe(false); expect(sawChange).toBe(true); running.stop();
 });
@@ -458,7 +458,7 @@ it("due writes released in one pass are all applied before reactions read", asyn
   const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source("a", () => first()), source("b", () => second())], pages: [page("home", [])], reactions: [reaction({
     read: view => { const count = view.data(flag).value?.count; if (count !== undefined) seen.push(count); return undefined; },
     enter: () => [],
-  })] }), { at: MONDAY, world });
+  })] }), {  at: MONDAY, world });
   await deliver(); seen.length = 0; running.advanceTo(later(1000)); await deliver();
   expect(seen).toContain(2);
   expect(seen).not.toContain(1);
@@ -514,11 +514,11 @@ describe.each(Array.from({ length: 20 }, (_, index) => index + 1))("due recovery
     const read = (view: View) => { const data = view.data(source).value; return data === undefined ? undefined : data.done ? "idle" : "focusing"; };
     const definition = (name: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, dueSources: [source], pages: [page("home", [])], reactions: [reaction({ name: "mode", read, enter: item => mark(`${name}:${item}`) })] });
     const oldWorld = recordingWorld(); oldWorld.stored.set("focus", { at: later(1000).toISOString(), done: false, note: 0.5 });
-    const old = mountDeck(definition("old"), { at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full"; old.perform(finish()); for (const run of oldWorld.runs) run.work(); await deliver();
+    const old = mountDeck(definition("old"), {  at: MONDAY, world: oldWorld.world, log: () => undefined }); await deliver(); oldWorld.failing.save = "disk full"; old.perform(finish()); for (const run of oldWorld.runs) run.work(); await deliver();
     const history = old.retire(); const receipt = old.retirement.receipt;
     if (reset) source = makeSource(true);
     const nextWorld = recordingWorld(); const logs: string[] = []; let allowed = false; let reads = 0;
-    const candidate = mountDeck(definition("new"), { at: later(2000), committed: false, world: { ...nextWorld.world,
+    const candidate = mountDeck(definition("new"), {  at: later(2000), committed: false, world: { ...nextWorld.world,
       load: () => { reads += 1; return allowed ? Promise.resolve(oldWorld.stored.get("focus")) : Promise.reject(new Error("read unavailable")); }, canRetryLoad: () => allowed,
     }, log: line => { logs.push(line); } });
     candidate.commit(history); candidate.receiveKeptReceipt(receipt); await deliver(); candidate.advanceTo(later(4000)); candidate.replugged(); await deliver();

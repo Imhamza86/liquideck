@@ -101,7 +101,7 @@ describe("liquideck-simulator --no-secrets", () => {
     for (const name of ["mactsApiKey", "trapped", "neverStored"]) {
       const answer = await secretAt(origin, name);
       expect(answer.status, name).toBe(404);
-      expect(answer.body, name).toContain("--no-secrets");
+      expect(answer.body, name).toBe("The simulator was started with --no-secrets, so no secret is stored for this run.");
       expect(answer.body, name).not.toContain(SENTINEL);
     }
     expect(running.stdout() + running.stderr()).not.toContain(SENTINEL);

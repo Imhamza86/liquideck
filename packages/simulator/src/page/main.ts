@@ -4,8 +4,9 @@
  * It imports the user project's deck through the `liquideck:deck` alias the
  * dev server set up, mounts it in the live world, so the deck shows the
  * user's real data and its presses reach the user's real apps, and draws it
- * into the page. The sources read the secrets they declare by asking the
- * dev server, which reads the user's store. The live world is given no
+ * into the page. The live world and the mount's log protection read declared
+ * secrets through one store, which asks the dev server using the tab's launch
+ * credential. The live world is given no
  * kept-data storage, so the deck's kept sources are held in memory for the
  * page's life and a reload starts each from its `initial`: a preview never
  * shares, or overwrites, what the plugin keeps. A deck the runtime refuses at
@@ -26,7 +27,8 @@ if (root === null) {
 }
 try {
   const credential = previewCredential(new URL(location.href), sessionStorage, (url) => { history.replaceState(null, "", url); });
-  mountDeckViewer(root, deck, { world: liveWorld({ secrets: devServerSecrets(credential) }) });
+  const secrets = devServerSecrets(credential);
+  mountDeckViewer(root, deck, { world: liveWorld({ secrets }) });
 } catch (error: unknown) {
   const refusal = document.createElement("pre");
   refusal.style.color = "#f2f2f7";

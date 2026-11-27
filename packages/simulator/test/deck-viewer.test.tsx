@@ -29,9 +29,12 @@
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events — the pointer events the viewer listens for
  * @see https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key — the key names it reads
  */
+import { noSecrets } from "@liquideck/core";
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
-import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type World } from "@liquideck/core";
+import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type SecretStore, type World } from "@liquideck/core";
 import type { EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
@@ -57,6 +60,7 @@ vi.mock("@liquideck/stream-deck-app", async (importOriginal) => {
 
 /** A world nothing comes back from: runs resolve to nothing, fetches, connections and kept-data reads stay open, and keeping is accepted. */
 const nowhere: World = {
+  secrets: noSecrets,
   perform: () => Promise.resolve(undefined),
   fetch: () => new Promise(() => undefined),
   connect: () => new Promise(() => undefined),
@@ -334,6 +338,84 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
+  it("authenticates the launched page and keeps a world-read secret out of the log when a wrapper rebuilds the request", async () => {
+    const token = "fixture-simulator-world-read";
+    const credential = "a".repeat(64);
+    const bundled = await build({
+      entryPoints: [fileURLToPath(new URL("../src/page/main.ts", import.meta.url))],
+      bundle: true, platform: "node", format: "esm", write: false,
+      plugins: [{ name: "deck", setup(builder) {
+        builder.onResolve({ filter: /^liquideck:deck$/ }, () => ({ path: "deck", namespace: "fixture" }));
+        builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ resolveDir: process.cwd(), loader: "js", contents: `
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, key, page } from "@liquideck/core";
+const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["simulatorWorldToken"], connect: ({ secrets, emit }) => { emit({ n: secrets.simulatorWorldToken }); return new Promise(() => undefined); } });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+` }));
+      } }],
+    });
+    const output = bundled.outputFiles[0];
+    if (output === undefined) throw new Error("The simulator page did not build.");
+    const worldBinding = "world: liveWorld({ secrets })";
+    const viewerBinding = "mountDeckViewer(root, deck_default,";
+    expect(output.text).toContain(worldBinding);
+    expect(output.text).toContain(viewerBinding);
+    const source = output.text
+      .replace(worldBinding, "world: ((inner) => ({ ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) }))(liveWorld({ secrets }))")
+      .replace(viewerBinding, "globalThis.__guardViewer = mountDeckViewer(root, deck_default,");
+    const doc = new FakeDocument();
+    const root = doc.createElement("main");
+    Object.defineProperty(doc, "getElementById", { value: () => root });
+    vi.stubGlobal("document", doc);
+    // Run the real page bootstrap with the URL and browser APIs of a privately launched tab.
+    vi.stubGlobal("location", new URL(`http://127.0.0.1:5173/#preview=${credential}`));
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() });
+    vi.stubGlobal("history", { replaceState: vi.fn() });
+    const authorizations: (string | null)[] = [];
+    vi.stubGlobal("fetch", (path: string, options: RequestInit) => {
+      if (!path.endsWith("simulatorWorldToken")) return Promise.resolve(new Response("missing", { status: 404 }));
+      authorizations.push(new Headers(options.headers).get("Authorization"));
+      // The first read seeds the log scrubber. Keep later reads pending so the test also checks its deadline.
+      return authorizations.length === 1 ? Promise.resolve(new Response(token)) : new Promise<Response>(() => undefined);
+    });
+    const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(authorizations.length).toBeGreaterThan(0);
+      expect(new Set(authorizations)).toEqual(new Set([`Bearer ${credential}`]));
+      const lines = logs.mock.calls.map(call => String(call[0])).join("\n");
+      expect(lines).toContain("dropped");
+      expect(lines).not.toContain(token);
+    } finally {
+      const viewer: unknown = Reflect.get(globalThis, "__guardViewer");
+      if (typeof viewer === "object" && viewer !== null) {
+        const stop: unknown = Reflect.get(viewer, "stop");
+        if (typeof stop === "function") Reflect.apply(stop, viewer, []);
+      }
+      Reflect.deleteProperty(globalThis, "__guardViewer");
+      logs.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("protects a never-read secret with a rebuilt feed context", async () => {
+    const token = 'fixture-viewer-"token';
+    const secrets: SecretStore = { read: name => Promise.resolve(name === "viewerToken" ? token : undefined), howToStore: () => "Store it." };
+    const inner = liveWorld({ secrets });
+    const world: World = { secrets: inner.secrets, perform: inner.perform.bind(inner), fetch: inner.fetch.bind(inner), load: inner.load.bind(inner), keep: inner.keep.bind(inner), connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: connection.signal }) };
+    const { use } = defineActions({ secrets: ["viewerToken"] }, { use: action(() => undefined) });
+    const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: token as unknown as number }); return new Promise<void>(() => undefined); } });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, key({ read: view => view.data(feed), show: () => null, tap: use() }))])] });
+    const { viewer, logged } = shown(deck, 1600, world);
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    expect(logged.join("\n")).toContain("dropped");
+    expect(logged.join("\n")).toContain("[secret viewerToken]");
+    expect(logged.join("\n")).not.toContain(token);
+    expect(logged.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
+    viewer.stop();
+  });
   it("bounds retained records and repeated reports while an animated deck rotates pages and alerts", () => {
     probe.stalled = true;
     try {
@@ -618,14 +700,14 @@ describe("the deck viewer's kept sources", () => {
   // a reload starts over. This covers the viewer on such a memory-backed
   // world; the page's own choice of world is in src/page/main.ts.
   it("holds kept data in memory on a live world with no kept store: a press writes it, and a new viewer starts from initial", async () => {
-    const first = installed(counting(), undefined, liveWorld());
+    const first = installed(counting(), undefined, liveWorld({ secrets: noSecrets }));
     await settle(first);
     expect(textOn(first.key(0, 0))).toBe("0");
     first.press(first.key(0, 0));
     await settle(first);
     expect(textOn(first.key(0, 0))).toBe("1");
     first.viewer.stop();
-    const reloaded = installed(counting(), undefined, liveWorld());
+    const reloaded = installed(counting(), undefined, liveWorld({ secrets: noSecrets }));
     await settle(reloaded);
     expect(textOn(reloaded.key(0, 0))).toBe("0");
   });
@@ -642,7 +724,7 @@ describe("the deck viewer's kept sources", () => {
         ]),
       ],
     });
-    const viewer = installed(twins, undefined, liveWorld());
+    const viewer = installed(twins, undefined, liveWorld({ secrets: noSecrets }));
     await settle(viewer);
     viewer.press(viewer.key(0, 0));
     viewer.press(viewer.key(0, 1));
@@ -717,7 +799,7 @@ it("paces the viewer's production default in monotonic milliseconds through a wa
     doc.documentElement.clientWidth = 1600;
     const root = doc.createElement("main");
     const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("a", [at(0, 0, counterKey())])] });
-    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, { world: nowhere });
+    viewer = mountDeckViewer(root as unknown as HTMLElement, deck, {  world: nowhere });
     const control = root.all().find(e => e.dataset["row"] === "0" && e.dataset["column"] === "0");
     if (control === undefined) throw new Error("The counter key must exist before installation");
     let firstFrameAt: number | undefined;

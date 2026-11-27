@@ -8,6 +8,7 @@
  *
  * @see docs/research/paradigm-simplification.md, section 2, decisions 4 and 6, and section 3, question 8
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { STREAM_DECK_PLUS_XL, across, action, defineActions, defineDeck, defineSource, key, liveWorld, mountDeck, page, type Do, type World } from "../../src/index.js";
@@ -36,8 +37,9 @@ const firing = (effect: Do) => key({ show: () => label("go"), tap: effect });
 
 /** One key firing `effect`, mounted on the live world with the given secrets, watched. */
 const live = (effect: Do, secrets: Readonly<Record<string, string>> = {}) => {
-  const watched = watching(liveWorld({ secrets: storeWith(secrets) }));
-  const running = mountDeck(oneKey(firing(effect)), { at: MONDAY, world: watched.world, log: () => undefined });
+  const store = storeWith(secrets);
+  const watched = watching(liveWorld({ secrets: store }));
+  const running = mountDeck(oneKey(firing(effect)), {  at: MONDAY, world: watched.world, log: () => undefined });
   return { running, watched };
 };
 
@@ -132,7 +134,7 @@ describe("a run", () => {
   it("tells the surface the deck changed when it finishes, since no input of the surface's did that", async () => {
     let changed = 0;
     const { call } = defineActions({ call: action(() => undefined) });
-    const running = mountDeck(oneKey(firing(call())), { at: MONDAY, world: liveWorld(), changed: () => { changed += 1; } });
+    const running = mountDeck(oneKey(firing(call())), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), changed: () => { changed += 1; } });
     tap(running, 0, 0);
     expect(changed).toBe(0);
     await flush();
@@ -154,7 +156,7 @@ describe("an exclusive group", () => {
         pause: action(() => undefined),
       },
     );
-    const watched = watching(liveWorld());
+    const watched = watching(liveWorld({ secrets: noSecrets }));
     const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [firing(start()), firing(pause())])])] }), {
       at: MONDAY,
       world: watched.world,
@@ -174,7 +176,7 @@ describe("an exclusive group", () => {
   it("leaves runs of another group alone", async () => {
     const { slow } = defineActions({ exclusive: true }, { slow: action(async (_: undefined, { after }) => { await after(5_000); }) });
     const { other } = defineActions({ exclusive: true }, { other: action(() => undefined) });
-    const watched = watching(liveWorld());
+    const watched = watching(liveWorld({ secrets: noSecrets }));
     const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [across(0, 0, [firing(slow()), firing(other())])])] }), {
       at: MONDAY,
       world: watched.world,
@@ -198,6 +200,7 @@ describe("an expected change", () => {
     const light = defineSource({ name: "light", cadenceMs: 10_000, shape: { on: "boolean" }, fetch: () => Promise.reject(new Error("the test's world fetches")) });
     const { setOn } = defineActions({ setOn: action<boolean>(() => undefined, { expect: (on) => light.patch(() => ({ on })) }) });
     const world: World = {
+      secrets: noSecrets,
       perform: () => {
         const next = gate();
         runs.push(next);
@@ -213,7 +216,7 @@ describe("an expected change", () => {
       keep: () => Promise.resolve(),
     };
     const toggle = key({ read: (view) => view.data(light), show: ({ value, expected }) => label(`${String(value?.on)}${expected ? " expected" : ""}`), tap: setOn(true) });
-    const running = mountDeck(oneKey(toggle), { at: MONDAY, world, log: (line) => { logged.push(line); } });
+    const running = mountDeck(oneKey(toggle), {  at: MONDAY, world, log: (line) => { logged.push(line); } });
     return { running, fetches, runs, logged };
   };
 
@@ -261,7 +264,7 @@ describe("an expected change", () => {
     });
     const shows = key({ read: (view) => view.data(counter).value?.n, show: (n) => label(String(n)), tap: [add(), double(), add()] });
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(shows), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(shows), {  at: MONDAY, world: recording.world });
     recording.answer(counter, { n: 3 });
     await flush();
     tap(running, 0, 0);
@@ -274,7 +277,7 @@ describe("what the deck holds of its runs", () => {
   it("lets a run go once it worked and no expected change of its is laid over the data, so a deck pressed all day holds nothing", async () => {
     const recording = recordingWorld();
     const { ping } = defineActions({ ping: action(() => undefined) });
-    const running = mountDeck(oneKey(firing(ping())), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(firing(ping())), {  at: MONDAY, world: recording.world });
     for (let presses = 0; presses < 1_000; presses += 1) tap(running, 0, 0);
     expect(heldRuns(running)).toBe(1_000);
     for (const run of recording.runs) run.work();
@@ -286,7 +289,7 @@ describe("what the deck holds of its runs", () => {
     const recording = recordingWorld();
     const light = defineSource({ name: "light", shape: { on: "boolean" }, fetch: () => Promise.resolve({ on: false }) });
     const { setOn } = defineActions({ setOn: action<boolean>(() => undefined, { expect: (on) => light.patch(() => ({ on })) }) });
-    const running = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: setOn(true) })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ read: (view) => view.data(light), show: () => null, tap: setOn(true) })), {  at: MONDAY, world: recording.world });
     recording.answer(light, { on: false });
     await flush();
     tap(running, 0, 0);

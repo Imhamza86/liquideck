@@ -1,4 +1,5 @@
 /** Hosting passes the commitment lifecycle through without changing entry rules. */
+import { noSecrets } from "@liquideck/core";
 import { setImmediate } from "node:timers/promises";
 import { STREAM_DECK_PLUS_XL, action, at, key, defineActions, defineDeck, liveWorld, page, reaction, type Do, mountDeck } from "@liquideck/core";
 import { expect, it, vi } from "vitest";
@@ -31,7 +32,7 @@ it("draws before commitment, takes commitment's state as its baseline, and stops
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
   const time = fakeTime();
-  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: time.now, timer: time.timer, committed: false });
+  const hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: noSecrets }), log: () => undefined, now: time.now, timer: time.timer, committed: false });
   try {
     appeared?.(); time.flush();
     expect(Buffer.from((images.at(-1) ?? "").split(",")[1] ?? "", "base64").toString("utf8")).toContain("uncommitted picture");
@@ -61,7 +62,7 @@ it("does not move the clock or perform work when an already-committed host is co
     listen: () => undefined, setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(),
     showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
-  const hosted = hostDeck(app, deck, { world: liveWorld(), log: () => undefined, now: () => now, timer: { elapsed: () => 0, schedule: () => () => undefined } });
+  const hosted = hostDeck(app, deck, {  world: liveWorld({ secrets: noSecrets }), log: () => undefined, now: () => now, timer: { elapsed: () => 0, schedule: () => () => undefined } });
   try {
     now = 125;
     hosted.commit(); await setImmediate();
@@ -83,7 +84,7 @@ it("retires reactions while admitted results and follow-ons and later input stil
     setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(), showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
   };
   const logs: string[] = [];
-  const hosted = hostDeck(app, defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ show: () => null, tap: wait().whenWorked(mark("follow-on")) }))])], reactions: [reaction({ read: view => view.now.getTime(), enter: mark("reaction") })] }), { world: liveWorld(), log: line => { logs.push(line); }, now: time.now, timer: time.timer });
+  const hosted = hostDeck(app, defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ show: () => null, tap: wait().whenWorked(mark("follow-on")) }))])], reactions: [reaction({ read: view => view.now.getTime(), enter: mark("reaction") })] }), {  world: liveWorld({ secrets: noSecrets }), log: line => { logs.push(line); }, now: time.now, timer: time.timer });
   try {
     tap();
     hosted.retire();
@@ -102,7 +103,7 @@ it("returns the core's opaque history and forwards the identical token at commit
   const read = (view: import("@liquideck/core").View) => { view.now.getTime(); return value; };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "hosted", read, enter: mark })] });
   const app: StreamDeckApp = { listen: () => undefined, setKeyImage: () => Promise.resolve(), setSliceImage: () => Promise.resolve(), showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve() };
-  const time = fakeTime(); const options = { world: liveWorld(), log: () => undefined, now: time.now, timer: time.timer };
+  const time = fakeTime(); const options = { world: liveWorld({ secrets: noSecrets }),  log: () => undefined, now: time.now, timer: time.timer };
   const old = hostDeck(app, definition, options);
   value = 1; time.advance(125); await setImmediate();
   const before = vi.mocked(mountDeck).mock.results.at(-1);
@@ -125,7 +126,7 @@ it("returns the core's opaque history and forwards the identical token at commit
 it.each(["failed","timeout"] as const)("forwards an unavailable %s history distinctly",cause=>{
   const time=fakeTime();const logs:string[]=[];
   const app:StreamDeckApp={listen:()=>undefined,setKeyImage:()=>Promise.resolve(),setSliceImage:()=>Promise.resolve(),showDevicePage:()=>Promise.resolve(),alertSlot:()=>Promise.resolve()};
-  const hosted=hostDeck(app,defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"mirror",read:()=>1,enter:[]})]}),{world:liveWorld(),committed:false,log:line=>{logs.push(line);},now:time.now,timer:time.timer});
+  const hosted=hostDeck(app,defineDeck({device:STREAM_DECK_PLUS_XL,pages:[page("home",[])],reactions:[reaction({name:"mirror",read:()=>1,enter:[]})]}),{ world:liveWorld({ secrets: noSecrets }),committed:false,log:line=>{logs.push(line);},now:time.now,timer:time.timer});
   const returned=vi.mocked(mountDeck).mock.results.at(-1);
   hosted.commitWithoutHistory(cause);
   // eslint-disable-next-line @typescript-eslint/unbound-method -- inspect arguments without invoking a retired method

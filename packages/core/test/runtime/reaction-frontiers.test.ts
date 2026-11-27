@@ -19,11 +19,11 @@ it("waits for fresh source reports before entering a changed UI-derived item", a
   };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "lights", read, enter: item => mark(`${label}:${item}`) })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(deck("old"), { at: MONDAY, world: oldWorld.world, now: () => now, log: () => undefined });
+  const old = mountDeck(deck("old"), {  at: MONDAY, world: oldWorld.world, now: () => now, log: () => undefined });
   oldWorld.answer(calendar, { busy: false }); await flush();            // A :00 free
   const nextWorld = recordingWorld(); const logs: string[] = [];
   now = T0 + 20_000;
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
   now = T0 + 25_000; nextWorld.answer(calendar, { busy: false }); await flush(); // B :25 free (before meeting)
   now = T0 + 30_000; old.advanceTo(new Date(now)); oldWorld.answer(calendar, { busy: true }); await flush(); // A :30 meeting -> enters
   now = T0 + 32_000; candidate.commit(old.retire()); await flush();
@@ -40,7 +40,7 @@ it("starts without a push diagnostic when no predecessor exists", async () => {
   const read = (view: View) => view.data(calendar).value?.busy === true ? "meeting" : "free";
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "lights", read, enter: mark })] });
   const world = recordingWorld(); const logs: string[] = [];
-  const deck = mountDeck(definition, { at: MONDAY, committed: false, world: world.world, log: line => { logs.push(line); } });
+  const deck = mountDeck(definition, {  at: MONDAY, committed: false, world: world.world, log: line => { logs.push(line); } });
   world.answer(calendar, { busy: false }); await flush();
   deck.commit();
   expect(logs).toEqual([]);
@@ -54,11 +54,11 @@ it("retains cold-start kept provenance without requiring a write", async () => {
   const read = (view: View) => { const d = view.data(focus).value; return d === undefined ? undefined : d.on ? "focus" : "idle"; };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: mark })] });
   const w1 = recordingWorld();
-  const first = mountDeck(definition, { at: MONDAY, committed: false, world: { ...w1.world, load: () => Promise.resolve(value), keep: (_s, d) => { value = d; return Promise.resolve(); } }, log: () => undefined });
+  const first = mountDeck(definition, {  at: MONDAY, committed: false, world: { ...w1.world, load: () => Promise.resolve(value), keep: (_s, d) => { value = d; return Promise.resolve(); } }, log: () => undefined });
   first.commit(); await flush();
   const history = first.retire();
   const w2 = recordingWorld(); const logs: string[] = [];
-  const second = mountDeck(definition, { at: later(1_000), committed: false, world: { ...w2.world, load: () => Promise.resolve(value), keep: (_s, d) => { value = d; return Promise.resolve(); } }, log: line => { logs.push(line); } });
+  const second = mountDeck(definition, {  at: later(1_000), committed: false, world: { ...w2.world, load: () => Promise.resolve(value), keep: (_s, d) => { value = d; return Promise.resolve(); } }, log: line => { logs.push(line); } });
   await flush();
   second.commit(history); await flush();
   expect(logs.filter(line => line.includes("starting fresh"))).toEqual([]);
@@ -74,12 +74,12 @@ it("requires storage evidence before interpreting a failed save as rollback", as
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: mark })] });
   const port = () => { const r = recordingWorld(); return { ...r, world: { ...r.world, load: () => Promise.resolve(value), keep: (_s: unknown, d: unknown) => failing ? Promise.reject(new Error("sentinel disk full")) : (value = d, Promise.resolve()) } }; };
   const a = port();
-  const old = mountDeck(definition, { at: MONDAY, world: a.world, log: () => undefined });
+  const old = mountDeck(definition, {  at: MONDAY, world: a.world, log: () => undefined });
   await flush(); failing = true; old.perform(end()); await flush();
   const history = old.retire();
   const report = snapshotOf(history).kept[0];
   const b = port(); const logs: string[] = [];
-  const next = mountDeck(definition, { at: later(1_000), committed: false, world: b.world, log: line => { logs.push(line); } });
+  const next = mountDeck(definition, {  at: later(1_000), committed: false, world: b.world, log: line => { logs.push(line); } });
   next.commit(history); await flush();
   expect({ held: report?.held?.revision, saved: report?.saved?.revision, saving: report?.saving }).toEqual({ held: 1, saved: 0, saving: false });
   expect(logs.filter(line => line.includes("starting fresh"))).toEqual(["the reaction focus mode: starting fresh on push: its kept revision could not be established"]);
@@ -100,12 +100,12 @@ it.each([false, true])("compares conditional sources against the inherited item 
   };
   const deck = (label: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "focus mode", read, enter: item => mark(`${label}:${item}`) })] });
   const oldWorld = recordingWorld();
-  const old = mountDeck(deck("old"), { at: MONDAY, world: oldWorld.world, now: () => now, log: () => undefined });
+  const old = mountDeck(deck("old"), {  at: MONDAY, world: oldWorld.world, now: () => now, log: () => undefined });
   oldWorld.answer(focus, { running: narrowing }); await flush();
   if (narrowing) { oldWorld.answer(dnd, { on: false }); await flush(); } // A :00 idle (reads focus only)
   const nextWorld = recordingWorld(); const logs: string[] = [];
   now = T0 + 20_000;
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
   nextWorld.answer(focus, { running: !narrowing }); await flush();
   if (!narrowing) { nextWorld.answer(dnd, { on: false }); await flush(); } // focus started at :10; B :20 running
   now = T0 + 22_000; candidate.commit(old.retire()); await flush();
@@ -127,14 +127,14 @@ it("carries an entry performed with a failed auxiliary refresh and cached data",
   const oldWorld = recordingWorld();
   const oldPort = { ...oldWorld.world, fetch: (source: Parameters<typeof oldWorld.world.fetch>[0], reads: Parameters<typeof oldWorld.world.fetch>[1]) => source.name === "weather" && weatherFails ? Promise.reject(new Error("sentinel weather failure")) : oldWorld.world.fetch(source, reads) };
   const oldLogs: string[] = [];
-  const old = mountDeck(deck("old"), { at: MONDAY, world: oldPort, now: () => now, log: line => { oldLogs.push(line); } });
+  const old = mountDeck(deck("old"), {  at: MONDAY, world: oldPort, now: () => now, log: line => { oldLogs.push(line); } });
   oldWorld.answer(calendar, { busy: false }); oldWorld.answer(weather, { t: 1 }); await flush();
   weatherFails = true;
   now = T0 + 30_000; old.advanceTo(new Date(now)); await flush();
   expect(oldLogs).toContain("weather: sentinel weather failure");
   oldWorld.answer(calendar, { busy: true }); await flush();
   const nextWorld = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(deck("new"), { at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(deck("new"), {  at: new Date(now), committed: false, world: nextWorld.world, now: () => now, log: line => { logs.push(line); } });
   now = T0 + 31_000; nextWorld.answer(calendar, { busy: true }); nextWorld.answer(weather, { t: 1 }); await flush();
   now = T0 + 32_000; const history = old.retire(); candidate.commit(history); await flush();
   const performed = [...oldWorld.runs, ...nextWorld.runs].filter(({ request }) => request.action === "mark").map(({ request }) => request.payload);
@@ -150,10 +150,10 @@ it.each(["ui", "prefs"] as const)("does not retire the report frontier after an 
   const { update, mark } = defineActions({ update: action(() => undefined, { expect: () => prefs.patch(({ n }) => ({ n: n + 1 })) }), mark: action<string>(() => undefined) });
   const read = (view: View) => { view.state(ui); view.data(prefs); return view.data(calendar).value?.busy === true ? "meeting" : undefined; };
   const definition = (who: string) => defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "equal", read, enter: mark(who) })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition("old"), { at: MONDAY, world: aWorld.world, now: () => now });
+  const aWorld = recordingWorld(); const a = mountDeck(definition("old"), {  at: MONDAY, world: aWorld.world, now: () => now });
   aWorld.answer(calendar, { busy: false }); await flush();
   const bWorld = recordingWorld(); now += 25_000;
-  const b = mountDeck(definition("new"), { at: new Date(now), committed: false, world: bWorld.world, now: () => now });
+  const b = mountDeck(definition("new"), {  at: new Date(now), committed: false, world: bWorld.world, now: () => now });
   bWorld.answer(calendar, { busy: false }); await flush();
   now = later(30_000).getTime(); a.advanceTo(new Date(now)); aWorld.answer(calendar, { busy: true }); await flush();
   now = later(32_000).getTime(); b.commit(a.retire());
@@ -170,10 +170,10 @@ it("matches a calendar reading when the meeting branch first consults its room",
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => view.data(calendar).value?.busy === true ? view.data(room).value?.available === true ? "running" : undefined : "idle";
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], reactions: [reaction({ name: "room mode", read, enter: mark })] });
-  const aWorld = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aWorld.world, now: () => now });
+  const aWorld = recordingWorld(); const a = mountDeck(definition, {  at: MONDAY, world: aWorld.world, now: () => now });
   aWorld.answer(calendar, { busy: false }); await flush();
   now += 20_000; const bWorld = recordingWorld(); const logs: string[] = [];
-  const b = mountDeck(definition, { at: new Date(now), committed: false, world: bWorld.world, now: () => now, log: line => { logs.push(line); } });
+  const b = mountDeck(definition, {  at: new Date(now), committed: false, world: bWorld.world, now: () => now, log: line => { logs.push(line); } });
   bWorld.answer(calendar, { busy: true }); await flush(); bWorld.answer(room, { available: true }); await flush();
   now += 2_000; b.commit(a.retire());
   expect(bWorld.runs.map(({ request }) => request.payload)).toEqual(["running"]);
