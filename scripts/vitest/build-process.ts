@@ -1,12 +1,20 @@
-/** Start a lock-owned command only after its process group is recorded. */
+/** Start a lock-owned command after its group is recorded and reap the direct child. */
 import { spawn } from "node:child_process";
 
 const [command, ...args] = process.argv.slice(2);
 let started = false;
+let interrupted = false;
+/** The signal reaches our whole group. Remain available to reap the command. */
+function interrupt(): void {
+  interrupted = true;
+}
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
+
 process.stdin.once("data", () => {
   started = true;
   process.stdin.destroy();
-  if (command === undefined) {
+  if (interrupted || command === undefined) {
     process.exitCode = 1;
     return;
   }

@@ -1,10 +1,19 @@
 /** Exercise the gate with a build, a sibling reader and a real Vitest startup. */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 /** The build output consumed by both Vitest and the sibling check. */
 const DIST = "packages/probe/dist";
 const SOURCE = "packages/probe/src/value.js";
+/** A lock acquisition keeps its token even when its recorded process group changes. */
+function buildLockToken(): string {
+  const [owner] = readdirSync("temp/test-build.lock");
+  const token = /^owner-\d+-(?:g\d+-)?(.+)$/.exec(owner ?? "")?.[1];
+  if (token === undefined) {
+    throw new Error("The gate has no recorded build lock acquisition.");
+  }
+  return token;
+}
 
 /** Keep the sibling reader active across Vitest startup without a timing race. */
 async function waitFor(path: string): Promise<void> {
@@ -17,8 +26,27 @@ async function waitFor(path: string): Promise<void> {
   }
 }
 
+/** Substitute a phase that waits for the test's shutdown acknowledgement. */
+async function holdForSignal(phase: string): Promise<boolean> {
+  if (!existsSync(`hold-${phase}`)) {
+    return false;
+  }
+  const markSignal = (signal: NodeJS.Signals) => { writeFileSync(`received-${signal}`, ""); };
+  process.on("SIGINT", markSignal);
+  process.on("SIGTERM", markSignal);
+  writeFileSync("phase-ready", "");
+  await waitFor("release-phase");
+  return true;
+}
+
 switch (process.argv[2]) {
   case "build": {
+    if (existsSync("verify-lock-continuity")) {
+      writeFileSync("build-lock-token", buildLockToken());
+    }
+    if (await holdForSignal("build")) {
+      break;
+    }
     appendFileSync("builds", "built\n");
     const generation = readFileSync("builds", "utf8").trimEnd().split("\n").length;
     mkdirSync(DIST, { recursive: true });
@@ -44,7 +72,19 @@ switch (process.argv[2]) {
   }
   case "workspace": {
     const output = readFileSync(`${DIST}/value.js`, "utf8");
+    if (await holdForSignal("workspace")) {
+      break;
+    }
     writeFileSync("reader-ready", "");
+    if (existsSync("verify-lock-continuity") && buildLockToken() !== readFileSync("build-lock-token", "utf8")) {
+      throw new Error("The build and workspace reader had different lock acquisitions.");
+    }
+    if (existsSync("check-nested-gate")) {
+      const nested = spawnSync(process.execPath, ["scripts/vitest/check-gate.ts"], { encoding: "utf8", timeout: 2_000 });
+      if (nested.error !== undefined || nested.status !== 1 || !nested.stderr.includes("already running")) {
+        throw new Error(`The nested gate did not refuse immediately: ${nested.stderr}`, { cause: nested.error });
+      }
+    }
     await waitFor("test-finished");
     if (readFileSync(`${DIST}/value.js`, "utf8") !== output) {
       throw new Error("The workspace reader's JavaScript changed during the parallel checks.");
@@ -63,6 +103,9 @@ switch (process.argv[2]) {
         throw result.error;
       }
       process.exitCode = result.status ?? 1;
+      if (result.status === 0 && existsSync("edit-after-test")) {
+        writeFileSync(SOURCE, "export const value = 'edited';\n");
+      }
     } finally {
       writeFileSync("test-finished", "");
     }

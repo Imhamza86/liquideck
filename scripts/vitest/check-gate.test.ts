@@ -1,6 +1,6 @@
 /** Regression coverage for shared build output at the real `pnpm run check` entry point. */
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -69,14 +69,105 @@ function check(root: string): SpawnSyncReturns<string> {
   return result;
 }
 
+/** Wait for a subprocess checkpoint without depending on startup ordering. */
+async function waitFor(predicate: () => boolean, checkpoint: string): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${checkpoint}.`);
+    }
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+/** Stop only the disposable gate's group if an assertion prevents normal shutdown. */
+function stopGroup(group: number): void {
+  try {
+    process.kill(-group, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      throw error;
+    }
+  }
+}
+
 it("shares the first build without rewriting output while checks are reading it", () => {
   const root = fixture();
+  writeFileSync(join(root, "verify-lock-continuity"), "");
   const result = check(root);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(existsSync(join(root, "package-lint-finished"))).toBe(true);
   expect(existsSync(join(root, "package-types-finished"))).toBe(true);
   expect(existsSync(join(root, "test-ran"))).toBe(true);
   expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
+}, 95_000);
+
+it("refuses success when a build input changes after the tests start", () => {
+  const root = fixture();
+  writeFileSync(join(root, "edit-after-test"), "");
+  const result = check(root);
+  const output = result.stdout + result.stderr;
+  expect(existsSync(join(root, "test-ran")), output).toBe(true);
+  expect(readFileSync(join(root, "packages/probe/src/value.js"), "utf8")).toContain("edited");
+  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
+  expect(result.status, output).toBe(1);
+  expect(output).toContain("Workspace build changed during the checks");
+}, 95_000);
+
+it("refuses a nested gate from its own checkout instead of waiting for itself", () => {
+  const root = fixture();
+  writeFileSync(join(root, "check-nested-gate"), "");
+  const result = check(root);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
+}, 95_000);
+
+it.each([
+  { phase: "build", signal: "SIGTERM", status: 143 },
+  { phase: "workspace", signal: "SIGINT", status: 130 },
+  { phase: "workspace", signal: "SIGTERM", status: 143 },
+] as const)("forwards $signal during $phase and retains the lock through shutdown", async ({ phase, signal, status }) => {
+  const root = fixture();
+  const lock = join(root, "temp/test-build.lock");
+  // pnpm may also forward SIGTERM to its children while responding to SIGINT.
+  const received = (): boolean => existsSync(join(root, `received-${signal}`)) || existsSync(join(root, "received-SIGTERM"));
+  const release = join(root, "release-phase");
+  writeFileSync(join(root, `hold-${phase}`), "");
+  // Signal the Node entry point in the pnpm script, which owns the checkout lock.
+  const gate = spawn(process.execPath, ["scripts/vitest/check-gate.ts"], {
+    cwd: root,
+    env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
+    stdio: "ignore",
+  });
+  let exited = false;
+  gate.once("exit", () => { exited = true; });
+  let group: number | undefined;
+  try {
+    await waitFor(() => exited || existsSync(join(root, "phase-ready")), `${phase} startup`);
+    expect(exited, `The gate exited before ${phase} startup`).toBe(false);
+    const [owner] = readdirSync(lock);
+    const activeGroup = Number(/-g(\d+)-/.exec(owner ?? "")?.[1]);
+    expect(activeGroup).toBeGreaterThan(0);
+    group = activeGroup;
+    expect(gate.kill(signal)).toBe(true);
+    await waitFor(() => exited || received(), `${signal} delivery`);
+    expect(received(), `The gate exited without delivering an interrupt to ${phase}`).toBe(true);
+    expect(exited).toBe(false);
+    expect(() => process.kill(-activeGroup, 0)).not.toThrow();
+    expect(readdirSync(lock)).toEqual([owner]);
+
+    writeFileSync(release, "");
+    await waitFor(() => exited, "gate shutdown");
+    expect(gate.exitCode).toBe(status);
+    expect(existsSync(lock)).toBe(false);
+    expect(() => process.kill(-activeGroup, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    group = undefined;
+  } finally {
+    gate.kill("SIGKILL");
+    if (group !== undefined) {
+      stopGroup(group);
+    }
+  }
 }, 95_000);
 
 it("refuses to start tests when a source changes after the build", () => {

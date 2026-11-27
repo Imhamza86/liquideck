@@ -6,7 +6,7 @@
  * resolving `@liquideck/core` through Node, the simulator serving its compiled
  * page, an eval installing packed tarballs. They can only run against a build.
  * This setup makes that build part of `pnpm test`, so a fresh checkout needs
- * no separate step and a test never runs against output older than its source.
+ * no separate step and startup can detect output older than its source.
  *
  * It builds with the workspace's own `build` script when the recorded input
  * inventory or required outputs no longer match. Startup checks and builds
@@ -15,6 +15,7 @@
  * The workspace check holds that lock across its build and parallel readers.
  * Its Vitest child verifies the recorded output in place and refuses stale
  * output, since rebuilding here would invalidate the sibling checks' inputs.
+ * The gate verifies the record again after its readers finish.
  *
  * A focused run (`pnpm run test:focused:<name>`, see `prebuilt.ts`) has
  * already built its packages through Nx and sets `LIQUIDECK_TEST_PREBUILT`.
