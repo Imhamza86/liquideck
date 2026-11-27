@@ -5,10 +5,12 @@
  * deck state or scheduling: the runtime chooses when the live world fetches.
  */
 
-import { schemaFor, schemaViolations } from "./schema.js";
+import { schemaDiagnostics, schemaFor } from "./schema.js";
+import { diagnostic, joinDiagnostics, renderProtectedDiagnostic, type Diagnostic } from "./diagnostic.js";
+import { declareSecretNames } from "./secret-names.js";
 import type { ObjectSchema } from "./schema.js";
 import { MissingSecretError, type SecretStore } from "./secret-store.js";
-import { protectSecretText, recordSecret } from "./secret-recorder.js";
+import { secretStoreRecorder, secretStoreValues } from "./secret-recorder.js";
 import { logSourceToConsole } from "./source-console.js";
 import type { DataOf, DataShape } from "./shape.js";
 import type { KeptSource, SourceEvent, SourceLogEntry } from "./types.js";
@@ -147,9 +149,11 @@ export function compileSource<const Shape extends DataShape, const Secret extend
   }
   const secrets: readonly string[] = spec.secrets ?? [];
   checkSecretNames(`Source ${JSON.stringify(spec.name)}`, secrets);
+  const schema = schemaFor(spec.shape);
+  declareSecretNames(secrets);
   return {
     name: spec.name,
-    schema: schemaFor(spec.shape),
+    schema,
     cadenceMs,
     secrets,
     fetch: (context) => spec.fetch(context),
@@ -266,7 +270,8 @@ export function createSource<Data>(definition: SourceDefinition<Data>, options: 
 
   async function refresh(deck: DeckReads = NO_DECK): Promise<SourceEvent<Data>> {
     const outcome = await fetchOutcome(definition, store, deck);
-    log(outcome.cause === undefined ? { source: definition.name, event: outcome.event } : { source: definition.name, ...outcome });
+    if (outcome.diagnostic !== undefined) sourceDiagnostics.set(outcome.event, outcome.diagnostic);
+    log(outcome.cause === undefined ? { source: definition.name, event: outcome.event } : { source: definition.name, event: outcome.event, cause: outcome.cause });
     for (const listener of listeners) {
       listener(outcome.event);
     }
@@ -291,6 +296,16 @@ export function createSource<Data>(definition: SourceDefinition<Data>, options: 
 interface FetchOutcome<Data> {
   readonly event: SourceEvent<Data>;
   readonly cause?: unknown;
+  /** Complete malformed-data detail for a mount to render when writing. */
+  readonly diagnostic?: { readonly value: Diagnostic; readonly protect: (text: string) => string };
+}
+
+/** Failure events retain their full diagnostic for a live world's mount. */
+const sourceDiagnostics = new WeakMap<object, { readonly value: Diagnostic; readonly protect: (text: string) => string }>();
+
+/** Find a source's captured diagnostic without changing its public event. */
+export function sourceDiagnostic(event: object): { readonly value: Diagnostic; readonly protect: (text: string) => string } | undefined {
+  return sourceDiagnostics.get(event);
 }
 
 /** The store a source mounted without one reads: nothing is ever stored in it. */
@@ -309,11 +324,13 @@ const NO_SECRETS: SecretStore = {
  */
 async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: SecretStore, deck: DeckReads): Promise<FetchOutcome<Data>> {
   const secrets: Record<string, string> = {};
+  const record = secretStoreRecorder(store);
+  const recordedValues = secretStoreValues(store);
   for (const name of definition.secrets) {
     let value: string | undefined;
     try {
       value = await store.read(name);
-      recordSecret(deck, name, value);
+      record(name, value);
     } catch (error: unknown) {
       return {
         event: { type: "failure", message: `${definition.name} could not read the secret ${JSON.stringify(name)}: ${describeError(error)}` },
@@ -336,14 +353,25 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
 
   try {
     const data = await definition.fetch({ secrets, read: deck.read });
-    const violations = schemaViolations(definition.schema, data, text => scrub.text(protectSecretText(deck, text)));
+    const violations = schemaDiagnostics(definition.schema, data);
     if (violations.length > 0) {
+      const value = diagnostic(`${definition.name} returned data outside its schema: `, joinDiagnostics(violations, "; "));
+      const known: Record<string, string> = { ...secrets };
+      for (const [name, secret] of Object.entries(recordedValues())) {
+        if (Object.values(known).includes(secret)) continue;
+        let label = name;
+        while (Object.hasOwn(known, label)) label += "_";
+        Object.defineProperty(known, label, { value: secret, enumerable: true });
+      }
+      const matcher = scrubberOf(known);
+      const protect = (text: string) => matcher.text(text);
       return {
         event: {
           type: "failure",
-          message: scrub.text(`${definition.name} returned data outside its schema: ${violations.join("; ")}`),
+          message: renderProtectedDiagnostic(value, matcher),
         },
-        cause: scrub.cause(violations),
+        cause: scrub.cause(violations.map(violation => renderProtectedDiagnostic(violation, matcher))),
+        diagnostic: { value, protect },
       };
     }
     return { event: { type: "data", data } };
@@ -359,6 +387,8 @@ async function fetchOutcome<Data>(definition: SourceDefinition<Data>, store: Sec
 interface Scrubber {
   /** The text without any declared value, normally naming each replacement. */
   text(text: string): string;
+  /** Protect a whole line while retaining the boundaries of its captured parts. */
+  parts(parts: readonly string[]): readonly string[];
   /** The cause as the log may hold it. */
   cause(cause: unknown): unknown;
 }
@@ -375,9 +405,10 @@ interface Scrubber {
 export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber {
   const entries = Object.entries(secrets).filter(([, value]) => value !== "").flatMap(([name, value]) => [[name, value] as const, [name, JSON.stringify(value).slice(1, -1)] as const]).sort(([, first], [, second]) => second.length - first.length);
   if (entries.length === 0) {
-    return { text: (text) => text, cause: (cause) => cause };
+    return { text: (text) => text, parts: parts => parts, cause: (cause) => cause };
   }
-  function text(raw: string): string {
+  function parts(input: readonly string[]): readonly string[] {
+    const raw = input.join("");
     const matches: { start: number; end: number; name: string }[] = [];
     for (const [name, value] of entries) {
       for (let start = raw.indexOf(value); start !== -1; start = raw.indexOf(value, start + 1)) {
@@ -401,18 +432,37 @@ export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber 
       return result + raw.slice(position);
     };
     const scrubbed = replace(name => `[secret ${name}]`);
-    if (!entries.some(([, value]) => scrubbed.includes(value))) return scrubbed;
+    let label: (name: string) => string = name => `[secret ${name}]`;
     // A secret may itself occur in a replacement label. A separator absent
     // from every value prevents replacements from creating another value.
-    for (let offset = 0; offset <= 0x10ffff; offset += 1) {
-      const code = (0x2588 + offset) % 0x110000;
-      const separator = String.fromCodePoint(code);
-      if (entries.every(([, value]) => !value.includes(separator))) {
-        return replace(() => separator);
+    if (entries.some(([, value]) => scrubbed.includes(value))) {
+      let separator = "";
+      for (let offset = 0; offset <= 0x10ffff; offset += 1) {
+        const candidate = String.fromCodePoint((0x2588 + offset) % 0x110000);
+        if (entries.every(([, value]) => !value.includes(candidate))) { separator = candidate; break; }
       }
+      label = () => separator;
     }
-    return "";
+    // A match may cross part boundaries; assign its replacement where it
+    // starts and remove every covered character before any part is shortened.
+    let offset = 0;
+    return input.map(part => {
+      const start = offset;
+      const end = start + part.length;
+      offset = end;
+      let position = start;
+      let result = "";
+      for (const span of spans) {
+        if (span.end <= start) continue;
+        if (span.start >= end) break;
+        result += raw.slice(position, Math.max(position, span.start));
+        if (span.start >= start) result += label(span.name);
+        position = Math.max(position, Math.min(end, span.end));
+      }
+      return result + raw.slice(position, end);
+    });
   }
+  const text = (raw: string) => parts([raw]).join("");
   function cause(raw: unknown, depth = 0): unknown {
     if (Array.isArray(raw)) {
       return raw.map((item: unknown) => cause(item, depth + 1));
@@ -434,7 +484,7 @@ export function scrubberOf(secrets: Readonly<Record<string, string>>): Scrubber 
     }
     return plain;
   }
-  return { text, cause: (raw) => cause(raw) };
+  return { text, parts, cause: (raw) => cause(raw) };
 }
 
 /** A thrown value as a failure message: an Error's message, anything else as text. */

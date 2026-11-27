@@ -13,9 +13,9 @@ async function retainedFloor() {
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View) => { const p = view.data(primary).value; const a = view.data(aux).value; return p === undefined || a === undefined ? undefined : p.v; };
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(primary).value?.v ?? "?", show: value => label(value) }))])], reactions: [reaction({ name: "pair", read, enter: value => mark(value) })] });
-  const aw = recordingWorld(); const a = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
+  const aw = recordingWorld(); const a = mountDeck(definition, {  at: MONDAY, world: aw.world, now: () => now, log: () => undefined });
   aw.answer(primary, { v: "V" }); aw.answer(aux, { ok: true }); await flush();
-  now = T0 + 5_000; const bw = recordingWorld(); const b = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined });
+  now = T0 + 5_000; const bw = recordingWorld(); const b = mountDeck(definition, {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: () => undefined });
   bw.answer(primary, { v: "V" }); bw.answer(aux, { ok: true }); await flush();
   now = T0 + 15_000; b.advanceTo(new Date(now)); await flush();
   now = T0 + 30_000; a.advanceTo(new Date(now)); aw.answer(primary, { v: "X" }); await flush();
@@ -53,7 +53,7 @@ it.each(["restart", "reinstall"])("learns fresh data after %s without carrying t
   expect(reports.find(report => report.name === "primary")?.at).toBe(T0 + 60_000);
   f.b.stop(); f.a.stop();
   f.setNow(70_000); const freshWorld = recordingWorld();
-  const fresh = mountDeck(f.definition, { at: new Date(f.now()), world: freshWorld.world, now: f.now, log: () => undefined });
+  const fresh = mountDeck(f.definition, {  at: new Date(f.now()), world: freshWorld.world, now: f.now, log: () => undefined });
   freshWorld.answer(f.primary, { v: "X" }); freshWorld.answer(f.aux, { ok: true }); await flush();
   expect(picture(fresh)).toContain("X"); expect(marks(freshWorld)).toEqual([]);
   f.setNow(100_000); fresh.advanceTo(new Date(f.now())); freshWorld.answer(f.primary, { v: "Y" }); await flush();

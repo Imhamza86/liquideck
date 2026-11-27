@@ -1,7 +1,7 @@
 /** Malformed reports fail a refresh without discarding the last reading. */
 import { describe, expect, it } from "vitest";
 
-import { defineFeed, defineSource, key, liveWorld, mountDeck, type View, type World } from "../../src/index.js";
+import { defineFeed, defineSource, key, liveWorld, mountDeck, noSecrets, type View, type World } from "../../src/index.js";
 import { schemaFor, schemaViolations } from "../../src/schema.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld } from "./helpers.js";
 
@@ -184,7 +184,7 @@ describe("malformed values", () => {
       name: "counter", cadenceMs: 1_000, shape: { n: "integer" },
       fetch: () => Promise.resolve(answer as { n: number }),
     });
-    const world: World = kind === "live" ? liveWorld() : {
+    const world: World = kind === "live" ? liveWorld({ secrets: noSecrets }) : {
       ...recordingWorld().world,
       fetch: () => Promise.resolve(answer),
     };

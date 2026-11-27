@@ -3,6 +3,7 @@
  * returned to the shape. A failed refresh keeps the last count stale;
  * a corrected answer replaces it and clears stale.
  */
+import { noSecrets } from "../../src/index.js";
 import { describe, expect, it } from "vitest";
 
 import { defineSource, key, liveWorld, mountDeck, parseDate, within, days, type View } from "../../src/index.js";
@@ -22,7 +23,7 @@ describe("a fetch that parses dates before counting", () => {
       read: (view: View) => view.data(dueToday),
       show: ({ value, stale }) => label(`${String(value?.count ?? "…")}${stale ? " (stale)" : ""}`),
     });
-    const running = mountDeck(oneKey(control), { at: MONDAY, world: liveWorld(), log: () => undefined });
+    const running = mountDeck(oneKey(control), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), log: () => undefined });
     try {
       await flush();
       expect(running.key(0, 0).texts).toEqual(["1"]);
