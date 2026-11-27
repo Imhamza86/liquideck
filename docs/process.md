@@ -9,9 +9,14 @@ themselves are in `BRIEF.md`; this page is the mechanics.
 pnpm run check
 ```
 
-builds every package, then runs the package checks, the workspace checks and
-the tests concurrently. The CI workflow runs the same tools one at a time so
-each is a named step. The pieces:
+builds every package once and records its build inputs and required outputs.
+It holds the checkout's test build lock from that build through the concurrent
+package checks, workspace checks and tests. API Extractor checks the committed
+reports and emits the declaration rollups during the build. The parallel package
+checks run lint, type checks and user project layout checks, and Vitest verifies
+the recorded build at startup. If the inputs changed or a required output is
+missing, Vitest stops and asks you to retry the gate. The CI workflow runs the
+same tools one at a time so each is a named step. The pieces:
 
 | Script                              | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -59,11 +64,13 @@ under `packages/`, passes straight after `pnpm install`. Some tests run a
 package as a consumer does, from its `exports` and `bin` at `dist/`: the
 command-line tools as subprocesses, the pack command, the simulator's page.
 Vitest's global setup (`scripts/vitest/ensure-built.ts`) runs `pnpm run build`
-before the tests when any package's `dist/` is missing or older than its
-source, so a test never runs against a stale build. A package's `test` script
+before the tests when the completion record is missing, the build inputs
+differ from the record, or a required output is missing. A package's `test` script
 passes `--root ../.. --project <name>` so it runs the same root configuration.
 Runs that start together, such as `pnpm -r --filter "./packages/*" test`, take a lock
-for the build, so one builds and the others wait.
+through teardown, so one builds and the others wait. `pnpm run check` shares
+this lock. Run standalone build and API report commands separately from readers
+in the same worktree, since they also emit package output.
 
 The sample deck and the fixtures are user projects that a run copies out of
 the repository, so their own `test` script stays a plain `vitest run`; it
@@ -125,9 +132,9 @@ build. Otherwise it records the first digest and one of each `dist/` in
 `LIQUIDECK_TEST_PREBUILT` set. With it set, Vitest's global setup builds
 nothing: it fails the run if any selected project is not the named package,
 or if the package or a dependency changed after the stamp was written.
-Without it, the global setup decides by modification times across every
-package, and a build Nx restored keeps its original times while unrelated
-packages stay unbuilt, so it would rebuild the whole workspace. Other
+Without it, the global setup uses the workspace completion record. A focused
+build covers only its package and dependencies and invalidates that workspace
+record, so the plain test path rebuilds the whole workspace. Other
 arguments go to Vitest, except `--project`, `--root` and `--config`, which
 would select other projects or configuration and are refused.
 
@@ -160,12 +167,10 @@ is a reason for the full check. The focused run skips lint and the package
 type checks (`check:types` covers `test/`); run `pnpm --filter <package> check`
 for those.
 
-Two more limits. A focused run rebuilds only its package and that package's
-dependencies, and a later `pnpm test` judges each package by its own sources,
-so it does not rebuild, and so does not type-check, packages such as the
-simulator against the new core; `pnpm run check` still does. And a focused run does
-not take `temp/test-build.lock`, so do not run one at the same time as
-`pnpm test` (or another focused run) in the same worktree.
+A focused build and its test run each take `temp/test-build.lock`. A build
+that acquires the lock in between can replace the focused output, causing
+the focused run's stamp check to fail. Run focused commands separately from
+other builds or tests in the same worktree.
 
 ## Running a deck
 

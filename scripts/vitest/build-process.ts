@@ -1,4 +1,4 @@
-/** Start a build only after its process group has been recorded by the lock owner. */
+/** Start a lock-owned command only after its process group is recorded. */
 import { spawn } from "node:child_process";
 
 const [command, ...args] = process.argv.slice(2);

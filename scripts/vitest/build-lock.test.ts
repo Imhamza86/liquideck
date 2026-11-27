@@ -58,6 +58,15 @@ describe("withLock", () => {
     await expect(withLock(lock, () => "again")).resolves.toBe("again");
   });
 
+  it("waits for gate readers beyond the build deadline and then releases the lock", async () => {
+    const lock = lockPath();
+    // The reader outlives the build deadline, but its group still owns the output.
+    await withLock(lock, async (holder) => {
+      await holder.run("sleep", ["0.4"], { boundRuntime: false });
+    }, 100);
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("takes over a lock whose holder has died", async () => {
     const lock = lockPath();
     mkdirSync(lock);
