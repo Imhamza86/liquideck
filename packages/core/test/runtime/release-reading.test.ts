@@ -58,7 +58,7 @@ const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 
 /** Mount the deck on a recording world; the first fetch of the level stays open until the test answers it. */
 function mount(of: Deck = deck) {
   const world = recordingWorld();
-  const running = mountDeck(of, { at: MONDAY, world: world.world });
+  const running = mountDeck(of, {  at: MONDAY, world: world.world });
   return { running, world };
 }
 

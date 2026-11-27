@@ -25,7 +25,8 @@ if (root === null) {
   throw new Error("The simulator page has no #deck element to draw into.");
 }
 try {
-  mountDeckViewer(root, deck, { world: liveWorld({ secrets: devServerSecrets() }) });
+  const secrets = devServerSecrets();
+  mountDeckViewer(root, deck, { world: liveWorld({ secrets }) });
 } catch (error: unknown) {
   const refusal = document.createElement("pre");
   refusal.style.color = "#f2f2f7";

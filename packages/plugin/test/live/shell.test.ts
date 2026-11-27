@@ -1,8 +1,8 @@
 /** Ticket 1 acceptance against an installed emulated profile; expectations come from the design, not recordings. */
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { profileLayout, emulateStreamDeckApp, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
 import { storeSecret } from "../store-secret.js";
 import { useTemporaryHome } from "../temporary-home.js";
+import { storeSecret } from "../store-secret.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
@@ -92,6 +93,72 @@ async function project(beforeShell?: (path: string) => Promise<void>, setup: {
 function image(app: EmulatedStreamDeckApp, slot: string): string {
   return Buffer.from((app.imageAt(slot) ?? "").split(",")[1] ?? "", "base64").toString("utf8");
 }
+
+it("protects a never-read secret in the worker's deck log", async () => {
+  const token = 'fixture-worker-"token';
+  const lines: string[] = [];
+  await project(undefined, {
+    log: line => { lines.push(line); },
+    liveData: true,
+    prepare: async root => {
+      await storeSecret(join(root, "home"), "workerToken", token);
+      await writeFile(join(root, "src/deck.ts"), `
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, defineFeed, key, page } from "@liquideck/core";
+const { use } = defineActions({ secrets: ["workerToken"] }, { use: action(() => undefined) });
+const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, connect: ({ emit }) => { emit({ n: ${JSON.stringify(token)} }); return new Promise(() => undefined); } });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null, tap: use() }))])] });
+`);
+    },
+  });
+  await until(() => { expect(lines.join("\n")).toContain("dropped"); });
+  expect(lines.join("\n")).toContain("[secret workerToken]");
+  expect(lines.join("\n")).not.toContain(token);
+  expect(lines.join("\n")).not.toContain(JSON.stringify(token).slice(1, -1));
+}, 30_000);
+
+it("keeps a world-read secret out of the log when a wrapper rebuilds the request with its own signal", async () => {
+  const token = "fixture-worker-world-read";
+  const lines: string[] = [];
+  await project(async worker => {
+    const source = await readFile(worker, "utf8");
+    const storeBinding = "const secrets = userSecrets;";
+    const worldBinding = "world: liveWorld({ secrets, kept: files.storage }),";
+    expect(source).toContain(storeBinding);
+    expect(source).toContain(worldBinding);
+    const controlledStore = `${storeBinding}\nconst originalRead = secrets.read.bind(secrets); let reads = 0; secrets.read = name => name === "workerWorldToken" && ++reads > 1 ? new Promise(() => {}) : originalRead(name);`;
+    const wrappedWorld = "world: ((inner) => ({ ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) }))(liveWorld({ secrets, kept: files.storage })),";
+    await writeFile(worker, source.replace(storeBinding, controlledStore).replace(worldBinding, wrappedWorld));
+
+    const folder = dirname(worker);
+    const chunks = (await readdir(folder)).filter(name => name.startsWith("chunk-") && name.endsWith(".js"));
+    const timerLine = "const timer = setTimeout(release, LOG_SECRET_READ_DEADLINE_MS);";
+    let replaced = false;
+    for (const name of chunks) {
+      const file = join(folder, name);
+      const chunk = await readFile(file, "utf8");
+      if (!chunk.includes(timerLine)) continue;
+      const clearLine = "clearTimeout(timer);\n      releaseSink();";
+      expect(chunk).toContain(clearLine);
+      const clock = "globalThis.__testLogClock = { tasks: new Set(), set(fn) { const task = { fn }; this.tasks.add(task); return task; }, clear(task) { this.tasks.delete(task); }, advance() { for (const task of [...this.tasks]) { this.tasks.delete(task); task.fn(); } } };\n";
+      await writeFile(file, clock + chunk.replace(timerLine, "const timer = globalThis.__testLogClock.set(release);").replace(clearLine, "globalThis.__testLogClock.clear(timer);\n      releaseSink();"));
+      replaced = true;
+    }
+    expect(replaced).toBe(true);
+  }, {
+    log: line => { lines.push(line); },
+    liveData: true,
+    prepare: async root => {
+      await storeSecret(join(root, "home"), "workerWorldToken", token);
+      await writeFile(join(root, "src/deck.ts"), `
+import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, key, page } from "@liquideck/core";
+const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["workerWorldToken"], connect: ({ secrets, emit }) => { emit({ n: secrets.workerWorldToken }); globalThis.__testLogClock.advance(); return new Promise(() => undefined); } });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
+`);
+    },
+  });
+  await until(() => { expect(lines.join("\n")).toContain("dropped"); });
+  expect(lines.join("\n")).not.toContain(token);
+}, 30_000);
 
 it("pushes a changed sample label without an install, restart, page request or slot replacement", async () => {
   const p = await project();

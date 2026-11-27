@@ -6,6 +6,7 @@
  * @see https://ss64.com/mac/open.html `open [file | URL]`
  * @see https://url.spec.whatwg.org/#concept-basic-url-parser how a URL is parsed and serialised
  */
+import { noSecrets } from "../../src/index.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { key, liveWorld, mountDeck, openUrl, type Do } from "../../src/index.js";
@@ -37,7 +38,7 @@ const opens = () => {
 /** Tap a key firing `effect` on a deck mounted on the live world, and return what the deck logged. */
 async function tapLive(effect: Do): Promise<readonly string[]> {
   const logged: string[] = [];
-  const running = mountDeck(oneKey(key({ show: () => label("go"), tap: effect })), { at: MONDAY, world: liveWorld(), log: (line) => logged.push(line) });
+  const running = mountDeck(oneKey(key({ show: () => label("go"), tap: effect })), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), log: (line) => logged.push(line) });
   tap(running, 0, 0);
   // The run imports child_process, then waits on `open`'s callback.
   for (let i = 0; i < 3; i += 1) await flush();
@@ -142,7 +143,7 @@ describe("openUrl(url), refused when it is called (API review of #186: the test 
   it("throws in the press when the URL is built from data at press time: the press is refused, nothing runs and open is never called", () => {
     const logged: string[] = [];
     const id = "not a url";
-    const running = mountDeck(oneKey(key({ show: () => label("Open"), tap: () => openUrl(id) })), { at: MONDAY, world: liveWorld(), log: (line) => logged.push(line) });
+    const running = mountDeck(oneKey(key({ show: () => label("Open"), tap: () => openUrl(id) })), {  at: MONDAY, world: liveWorld({ secrets: noSecrets }), log: (line) => logged.push(line) });
     expect(() => { tap(running, 0, 0); }).toThrow(NOT_A_URL(id));
     expect(execFile).not.toHaveBeenCalled();
     expect(logged).toEqual([]);

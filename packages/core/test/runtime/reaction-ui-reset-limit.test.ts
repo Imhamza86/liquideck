@@ -15,7 +15,7 @@ it.each([false, true])("limit: a push can reenter after Done when UI state resta
   const read = (view: View): "meeting" | undefined => view.data(calendar).value?.on === true && !view.state(dismissed) ? "meeting" : undefined;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", [at(0, 0, done)])], reactions: [reaction({ name: "meeting lights", read, enter: mark })] });
   const aw = recordingWorld();
-  const old = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now });
+  const old = mountDeck(definition, {  at: MONDAY, world: aw.world, now: () => now });
   aw.answer(calendar, { on: false }); await flush();
   now += 60_000; old.advanceTo(new Date(now)); aw.answer(calendar, { on: true }); await flush();
   expect(marks(aw)).toEqual(["meeting"]);
@@ -23,7 +23,7 @@ it.each([false, true])("limit: a push can reenter after Done when UI state resta
   expect(marks(aw)).toEqual(["meeting"]);
   now += 1_000;
   const bw = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   if (!delayed) { bw.answer(calendar, { on: true }); await flush(); }
   now += 1_000; candidate.commit(old.retire()); await flush();
   if (delayed) { now += 1_000; bw.answer(calendar, { on: true }); await flush(); }
@@ -46,11 +46,11 @@ it("limit: the initial page can reenter an item the predecessor left", async () 
   const read = (view: View): "meeting" | undefined => view.page === "work" ? "meeting" : undefined;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", []), page("home", [])], reactions: [reaction({ name: "page lights", read, enter: mark })] });
   const aw = recordingWorld();
-  const old = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now });
+  const old = mountDeck(definition, {  at: MONDAY, world: aw.world, now: () => now });
   now += 1_000; old.perform(showPage("home"));
   const bw = recordingWorld(); const logs: string[] = [];
   now += 1_000;
-  const candidate = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   candidate.commit(old.retire()); await flush();
   try {
     expect(marks(aw)).toEqual([]); expect(marks(bw)).toEqual(["meeting"]);
@@ -64,10 +64,10 @@ it("does not warn for an entry that reads only source data", async () => {
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View): "meeting" | undefined => view.data(source).value?.on === true ? "meeting" : undefined;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", [])], reactions: [reaction({ name: "data lights", read, enter: mark })] });
-  const aw = recordingWorld(); const old = mountDeck(definition, { at: MONDAY, world: aw.world, now: () => now });
+  const aw = recordingWorld(); const old = mountDeck(definition, {  at: MONDAY, world: aw.world, now: () => now });
   aw.answer(source, { on: false }); await flush();
   now += 1_000; const bw = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   bw.answer(source, { on: true }); await flush(); candidate.commit(old.retire()); await flush();
   try { expect(marks(bw)).toEqual(["meeting"]); expect(logs).toEqual([]); }
   finally { old.stop(); candidate.stop(); }
@@ -79,9 +79,9 @@ it("does not warn for an unchanged UI item or an ordinary entry after its compar
   const { mark } = defineActions({ mark: action<string>(() => undefined) });
   const read = (view: View): "meeting" | undefined => view.state(mode) ? "meeting" : undefined;
   const definition = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("work", [])], reactions: [reaction({ name: "local lights", read, enter: mark })] });
-  const old = mountDeck(definition, { at: MONDAY, world: recordingWorld().world, now: () => now });
+  const old = mountDeck(definition, {  at: MONDAY, world: recordingWorld().world, now: () => now });
   now += 1_000; const bw = recordingWorld(); const logs: string[] = [];
-  const candidate = mountDeck(definition, { at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
+  const candidate = mountDeck(definition, {  at: new Date(now), committed: false, world: bw.world, now: () => now, log: line => { logs.push(line); } });
   candidate.commit(old.retire()); now += 1_000; candidate.perform(mode.toggle()); await flush();
   try { expect(marks(bw)).toEqual(["meeting"]); expect(logs).toEqual([]); }
   finally { old.stop(); candidate.stop(); }

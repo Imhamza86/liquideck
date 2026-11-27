@@ -44,7 +44,7 @@ function deferring(recording: RecordingWorld, deferred: ReadonlyMap<KeptSource<u
 interface Mounted { readonly running: MountedDeck; readonly logs: string[] }
 function mount(sources: readonly KeptSource<unknown>[], moment: Date, world: World): Mounted {
   const logs: string[] = [];
-  return { running: mountDeck(deckOf(sources), { at: moment, world, log: line => { logs.push(line); } }), logs };
+  return { running: mountDeck(deckOf(sources), {  at: moment, world, log: line => { logs.push(line); } }), logs };
 }
 /** Lines that would show one piece refusing or cancelling another on ordinary data. */
 const crossPiece = (logs: readonly string[]) => logs.filter(line => line.includes("is changing") || line.includes("cross-piece") || line.includes("was refused"));

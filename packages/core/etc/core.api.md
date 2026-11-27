@@ -501,12 +501,12 @@ export function Lines(props: {
 export type ListShape = readonly [DataShape];
 
 // @public
-export function liveWorld(options?: LiveWorldOptions): World;
+export function liveWorld(options: LiveWorldOptions): World;
 
 // @public
 export interface LiveWorldOptions {
     readonly kept?: KeptStore;
-    readonly secrets?: SecretStore;
+    readonly secrets: SecretStore;
 }
 
 // @public
@@ -580,6 +580,9 @@ export interface MountOptions {
 
 // @public
 export type Node = ElementNode | AnimateNode;
+
+// @public
+export const noSecrets: SecretStore;
 
 // @public
 export interface OneOf<Value extends string> {
@@ -886,6 +889,7 @@ export interface World {
     keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
     load(source: KeptSource<unknown>): Promise<unknown>;
     perform(request: RunRequest): Promise<Effects | undefined>;
+    readonly secrets: SecretStore;
 }
 
 ```

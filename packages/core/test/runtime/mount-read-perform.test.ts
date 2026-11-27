@@ -17,7 +17,7 @@ describe("MountedDeck.read", () => {
     let seen: Reading<{ n: number }> | undefined;
     const running = mountDeck(
       oneKey(key({ read: (view: View) => { seen = view.data(counter); return seen; }, show: () => label("x"), tap: complete() })),
-      { at: MONDAY, world: recording.world },
+      {  at: MONDAY, world: recording.world },
     );
     running.frame();
     recording.answer(counter, { n: 7 });
@@ -31,7 +31,7 @@ describe("MountedDeck.read", () => {
   it("gives the reading a key sees for a stale source", async () => {
     let seen: Reading<{ n: number }> | undefined;
     const failing: World = { ...recordingWorld().world, fetch: () => Promise.reject(new Error("down")) };
-    const running = mountDeck(oneKey(key({ read: (view: View) => { seen = view.data(counter); return seen; }, show: () => label("x") })), { at: MONDAY, world: failing, log: () => undefined });
+    const running = mountDeck(oneKey(key({ read: (view: View) => { seen = view.data(counter); return seen; }, show: () => label("x") })), {  at: MONDAY, world: failing, log: () => undefined });
     running.frame();
     await flush();
     running.frame();
@@ -43,7 +43,7 @@ describe("MountedDeck.read", () => {
     const keyed = defineSource({ name: "keyed", secrets: ["apiKey"], shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 0 }) });
     let seen: Reading<{ n: number }> | undefined;
     const missing: World = { ...recordingWorld().world, fetch: () => Promise.reject(new MissingSecretError("keyed", { name: "apiKey", howToStore: "Store it." })) };
-    const running = mountDeck(oneKey(key({ read: (view: View) => { seen = view.data(keyed); return seen; }, show: () => label("x") })), { at: MONDAY, world: missing, log: () => undefined });
+    const running = mountDeck(oneKey(key({ read: (view: View) => { seen = view.data(keyed); return seen; }, show: () => label("x") })), {  at: MONDAY, world: missing, log: () => undefined });
     running.frame();
     await flush();
     running.frame();
@@ -52,13 +52,13 @@ describe("MountedDeck.read", () => {
   });
 
   it("reads a source no key reads, undefined and not stale before its first report", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     expect(running.read(counter)).toEqual({ value: undefined, stale: false, expected: false, missingSecret: undefined });
   });
 
   it("starts a source no key reads, once, and reads the data it reports", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     running.read(counter);
     running.read(counter);
     await flush();
@@ -70,7 +70,7 @@ describe("MountedDeck.read", () => {
 
   it("starts a source once when a key asks first", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(counter), show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.data(counter), show: () => label("x") })), {  at: MONDAY, world: recording.world });
     running.read(counter);
     await flush();
     expect(recording.fetched).toEqual([counter]);
@@ -81,7 +81,7 @@ describe("MountedDeck.read", () => {
     const reading = state({ initial: false, on: { start: () => true } });
     const running = mountDeck(
       oneKey(key({ read: (view: View) => (view.state(reading) ? view.data(counter) : undefined), show: () => label("x") })),
-      { at: MONDAY, world: recording.world },
+      {  at: MONDAY, world: recording.world },
     );
     running.read(counter);
     await flush();
@@ -96,10 +96,10 @@ describe("MountedDeck.read", () => {
 describe("MountedDeck.perform", () => {
   it("runs an action as a press of the same effect does", () => {
     const pressed = recordingWorld();
-    tap(mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: pressed.world }), 0, 0);
+    tap(mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: pressed.world }), 0, 0);
 
     const performed = recordingWorld();
-    mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: performed.world }).perform(openApp("a"));
+    mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: performed.world }).perform(openApp("a"));
 
     expect(performed.runs.map((run) => [run.request.action, run.request.payload, run.request.hasPayload])).toEqual(
       pressed.runs.map((run) => [run.request.action, run.request.payload, run.request.hasPayload]),
@@ -108,7 +108,7 @@ describe("MountedDeck.perform", () => {
 
   it("runs a list of effects in order and takes nothing as nothing", () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     running.perform(undefined);
     running.perform([openApp("a"), openUrl("https://example.com/inbox")]);
     expect(recording.runs.map((run) => run.request.action)).toEqual(["openApp", "openUrl"]);
@@ -117,7 +117,7 @@ describe("MountedDeck.perform", () => {
   it("shows a page a press would show", () => {
     const running = mountDeck(
       defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, key({ show: () => label("a") }))]), page("second", [at(0, 0, key({ show: () => label("b") }))])] }),
-      { at: MONDAY, world: recordingWorld().world },
+      {  at: MONDAY, world: recordingWorld().world },
     );
     expect(running.page).toBe("first");
     running.perform(showPage("second"));
@@ -126,7 +126,7 @@ describe("MountedDeck.perform", () => {
 
   it("performs a message, changing UI state as a press does", () => {
     const count = state({ initial: 0, on: { up: (n: number) => n + 1 } });
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.state(count), show: (n: number) => label(String(n)) })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.state(count), show: (n: number) => label(String(n)) })), {  at: MONDAY, world: recordingWorld().world });
     expect(running.key(0, 0).texts).toEqual(["0"]);
     running.perform(count.up());
     expect(running.key(0, 0).texts).toEqual(["1"]);
@@ -137,14 +137,14 @@ describe("MountedDeck.perform", () => {
     const recording = recordingWorld();
     const running = mountDeck(
       oneKey(key({ show: () => label("a"), tap: openUrl("omnifocus:///forecast") })),
-      { at: MONDAY, world: recording.world },
+      {  at: MONDAY, world: recording.world },
     );
     expect(() => { running.perform([openApp("x"), own("y")]); }).toThrow("different action with that name");
     expect(recording.runs).toEqual([]);
   });
 
   it("refuses a page no page has, as a press does", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     expect(() => { running.perform(showPage("nowhere")); }).toThrow('shows the page "nowhere", but no page has that name');
   });
 });
@@ -155,7 +155,7 @@ describe("a refused set of effects is refused whole", () => {
   // Bug (#257): the unknown-page check ran when an effect's turn came, so the effects before it had already started.
   it("perform: an action then an unknown page starts no run", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     expect(() => { running.perform([openApp("a"), showPage("nowhere")]); }).toThrow('shows the page "nowhere"');
     await flush();
     expect(recording.runs).toEqual([]);
@@ -164,14 +164,14 @@ describe("a refused set of effects is refused whole", () => {
   });
 
   it("perform: a message then an unknown page leaves UI state unchanged", () => {
-    const running = mountDeck(oneKey(key({ read: (view: View) => view.state(count), show: (n: number) => label(String(n)) })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ read: (view: View) => view.state(count), show: (n: number) => label(String(n)) })), {  at: MONDAY, world: recordingWorld().world });
     expect(() => { running.perform([count.up(), showPage("nowhere")]); }).toThrow('shows the page "nowhere"');
     expect(running.key(0, 0).texts).toEqual(["0"]);
   });
 
   it("a function press: an action then an unknown page starts no run", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: () => [openApp("a"), showPage("nowhere")] })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: () => [openApp("a"), showPage("nowhere")] })), {  at: MONDAY, world: recording.world });
     expect(() => { tap(running, 0, 0); }).toThrow('shows the page "nowhere"');
     await flush();
     expect(recording.runs).toEqual([]);
@@ -180,14 +180,14 @@ describe("a refused set of effects is refused whole", () => {
   it("a function press: a message then an unknown page leaves UI state unchanged", () => {
     const running = mountDeck(
       oneKey(key({ read: (view: View) => view.state(count), show: (n: number) => label(String(n)), tap: () => [count.up(), showPage("nowhere")] })),
-      { at: MONDAY, world: recordingWorld().world },
+      {  at: MONDAY, world: recordingWorld().world },
     );
     expect(() => { tap(running, 0, 0); }).toThrow('shows the page "nowhere"');
     expect(running.key(0, 0).texts).toEqual(["0"]);
   });
 
   it("names who showed the page: the mount's perform, not a press", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     expect(() => { running.perform(showPage("nowhere")); }).toThrow("The mount's perform shows the page");
   });
 });
@@ -199,7 +199,7 @@ describe("effects the deck admits (#257)", () => {
   it("drops what a run resolves to whole when one shows a page no page has, and logs why", async () => {
     const recording = recordingWorld();
     const logged: string[] = [];
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
     tap(running, 0, 0);
     recording.runs[0]?.work([openApp("b"), showPage("nowhere")]);
     await flush();
@@ -211,28 +211,28 @@ describe("effects the deck admits (#257)", () => {
   // Bug: the check loop recorded an action's name before a later page check threw, so a refused set still claimed names.
   it("claims no name for a refused set: a later different action under that name is allowed", () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     expect(() => { running.perform([openApp("a"), showPage("nowhere")]); }).toThrow("no page has that name");
     expect(() => { running.perform(impostor()("b")); }).not.toThrow();
   });
 
   it("claims no name for a refused press: a later different action under that name is allowed", () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: () => [openApp("a"), showPage("nowhere")] })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: () => [openApp("a"), showPage("nowhere")] })), {  at: MONDAY, world: recording.world });
     expect(() => { tap(running, 0, 0); }).toThrow("no page has that name");
     expect(() => { running.perform(impostor()("b")); }).not.toThrow();
   });
 
   it("refuses a press firing a different action under a name perform claimed first", () => {
     const own = impostor();
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): ReturnType<typeof own> => own("p") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): ReturnType<typeof own> => own("p") })), {  at: MONDAY, world: recordingWorld().world });
     running.perform(openApp("a"));
     expect(() => { tap(running, 0, 0); }).toThrow("The mount's perform fires an action named \"openApp\"");
   });
 
   it("starts no run after stop, from perform or from a press, and counts none open", () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: recording.world });
     running.stop();
     expect(() => { running.perform(openApp("b")); }).toThrow("The deck has stopped");
     expect(() => { tap(running, 0, 0); }).toThrow("The deck has stopped");
@@ -242,7 +242,7 @@ describe("effects the deck admits (#257)", () => {
 
   it("refuses a source whose name another source of the deck has, through read", () => {
     const twin = defineSource({ name: "counter", shape: { n: "integer" }, fetch: () => Promise.resolve({ n: 1 }) });
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     running.read(counter);
     expect(() => running.read(twin)).toThrow('Two sources or feeds are named "counter"');
   });
@@ -256,7 +256,7 @@ describe("effects and reads at the edges (#257)", () => {
   it("drops what a run resolves to when it fires a different action under a name the deck already fires", async () => {
     const recording = recordingWorld();
     const logged: string[] = [];
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
     tap(running, 0, 0);
     recording.runs[0]?.work(sameName()("b"));
     await flush();
@@ -266,7 +266,7 @@ describe("effects and reads at the edges (#257)", () => {
 
   it("records a name that what a run resolves to claims: a later different action under it is refused", async () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: recording.world });
     tap(running, 0, 0);
     recording.runs[0]?.work(launch("b"));
     await flush();
@@ -276,7 +276,7 @@ describe("effects and reads at the edges (#257)", () => {
 
   it("refuses two different actions under one name in one set, performing nothing", () => {
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     expect(() => { running.perform([openApp("a"), sameName()("b")]); }).toThrow("different action with that name");
     expect(recording.runs).toEqual([]);
   });
@@ -284,7 +284,7 @@ describe("effects and reads at the edges (#257)", () => {
   it("starts nothing from a run that settles after stop", async () => {
     const recording = recordingWorld();
     const logged: string[] = [];
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), { at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: openApp("a") })), {  at: MONDAY, world: recording.world, log: (line) => logged.push(line) });
     tap(running, 0, 0);
     running.stop();
     recording.runs[0]?.work(launch("b"));
@@ -296,7 +296,7 @@ describe("effects and reads at the edges (#257)", () => {
   it("starts a feed no key reads, once", async () => {
     const quiet = defineFeed({ name: "quiet", shape: { n: "integer" }, keep: 3, connect: () => new Promise(() => undefined) });
     const recording = recordingWorld();
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recording.world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recording.world });
     running.read(quiet);
     running.read(quiet);
     await flush();
@@ -304,13 +304,13 @@ describe("effects and reads at the edges (#257)", () => {
   });
 
   it("throws on read after stop, not an empty reading that looks like a source waiting", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     running.stop();
     expect(() => running.read(counter)).toThrow("The deck has stopped, so it reads nothing");
   });
 
   it("refuses an empty set after stop, as every set", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     running.stop();
     expect(() => { running.perform(undefined); }).toThrow("The deck has stopped, so the mount's perform does nothing");
   });
@@ -318,13 +318,13 @@ describe("effects and reads at the edges (#257)", () => {
 
 describe("a press after stop (#257)", () => {
   it("is silent for a key with no tap", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x") })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x") })), {  at: MONDAY, world: recordingWorld().world });
     running.stop();
     expect(() => { tap(running, 0, 0); }).not.toThrow();
   });
 
   it("throws for a key whose function tap returns undefined", () => {
-    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): undefined => undefined })), { at: MONDAY, world: recordingWorld().world });
+    const running = mountDeck(oneKey(key({ show: () => label("x"), tap: (): undefined => undefined })), {  at: MONDAY, world: recordingWorld().world });
     running.stop();
     expect(() => { tap(running, 0, 0); }).toThrow("The deck has stopped");
   });
@@ -332,7 +332,7 @@ describe("a press after stop (#257)", () => {
   it("leaves pageShown, advanceTo and frame working: the page, the clock and the frame change", () => {
     const running = mountDeck(
       defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("first", [at(0, 0, key({ show: () => label("a") }))]), page("second", [at(0, 0, key({ show: () => label("b") }))])] }),
-      { at: MONDAY, world: recordingWorld().world },
+      {  at: MONDAY, world: recordingWorld().world },
     );
     running.stop();
     running.pageShown("second");
@@ -350,7 +350,7 @@ describe("a press after stop (#257)", () => {
         pages: [page("p", [at(0, 0, key({ show: () => label("k"), down: openApp("d") }))])],
         dials: { 1: dial({ show: () => label("d"), turn: () => openApp("t"), tap: openApp("s") }) },
       }),
-      { at: MONDAY, world: recordingWorld().world },
+      {  at: MONDAY, world: recordingWorld().world },
     );
 
   it("throws on keyDown for a key with a down", () => {
@@ -386,7 +386,7 @@ describe("a run's follow-on message whose handler throws (#257)", () => {
     try {
       running = mountDeck(
         defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, key({ show: () => label("x"), tap: openApp("a") }))]), page("q", [])] }),
-        { at: MONDAY, world: recording.world, log: (line) => logged.push(line), changed: () => { changed += 1; } },
+        {  at: MONDAY, world: recording.world, log: (line) => logged.push(line), changed: () => { changed += 1; } },
       );
       tap(running, 0, 0);
       const before = changed;

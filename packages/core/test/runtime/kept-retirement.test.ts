@@ -17,7 +17,7 @@ async function controlled() {
     saves.push({ data, finish: resolve, fail: () => { reject(new Error("disk full")); } });
   }) };
   const logs: string[] = [];
-  const running = mountDeck(deck, { at: MONDAY, world, log: line => { logs.push(line); } });
+  const running = mountDeck(deck, {  at: MONDAY, world, log: line => { logs.push(line); } });
   await flush();
   return { running, saves, recording, logs };
 }
@@ -120,7 +120,7 @@ it.each([1, 99])("binds a post-drain saved revision only to the JSON actually lo
   const observed = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [])], reactions: [reaction({
     name: "counting", read: view => view.data(count).value?.n, enter: () => undefined,
   })] });
-  const next = mountDeck(observed, { at: MONDAY, committed: false, world: {
+  const next = mountDeck(observed, {  at: MONDAY, committed: false, world: {
     ...recordingWorld().world, load: () => Promise.resolve({ n: loaded }),
   }, log: () => undefined });
   next.receiveKeptReceipt(receipt);
@@ -141,7 +141,7 @@ it("validates loaded kept fields before identity calculation can read an accesso
   let reads = 0;
   const raw = { get n() { reads += 1; return 23; } };
   const logs: string[] = [];
-  const running = mountDeck(deck, { at: MONDAY, world: {
+  const running = mountDeck(deck, {  at: MONDAY, world: {
     ...recordingWorld().world, load: () => Promise.resolve(raw),
   }, log: line => { logs.push(line); } });
   await flush();
@@ -154,7 +154,7 @@ it("validates loaded kept fields before identity calculation can read an accesso
 });
 
 it("gives a refused load no saved identity for the initial value it substitutes", async () => {
-  const running = mountDeck(deck, { at: MONDAY, world: {
+  const running = mountDeck(deck, {  at: MONDAY, world: {
     ...recordingWorld().world, load: () => Promise.resolve({ n: "invalid" }),
   }, log: () => undefined });
   await flush();
@@ -183,8 +183,8 @@ it("uses the same stored identity for a validated date load and a later save", a
 });
 
 it("distinguishes an absent file from initial data until that data is saved", async () => {
-  const absent = mountDeck(deck, { at: MONDAY, world: recordingWorld().world });
-  const stored = mountDeck(deck, { at: MONDAY, world: {
+  const absent = mountDeck(deck, {  at: MONDAY, world: recordingWorld().world });
+  const stored = mountDeck(deck, {  at: MONDAY, world: {
     ...recordingWorld().world, load: () => Promise.resolve({ n: 0 }),
   } });
   await flush();
@@ -206,7 +206,7 @@ it("accepts a replacement storage receipt instead of retaining an earlier delive
   second.running.perform(bump()); second.recording.runs[0]?.work();
   second.saves[0]?.finish(); await flush();
   const receipt = second.running.retirement.receipt;
-  const next = mountDeck(oneKey(key({ show: () => label("other") })), { at: MONDAY, world: recordingWorld().world });
+  const next = mountDeck(oneKey(key({ show: () => label("other") })), {  at: MONDAY, world: recordingWorld().world });
   next.receiveKeptReceipt(first.running.retirement.receipt);
   next.receiveKeptReceipt(receipt);
   expect(decodeKeptReceipt(next.retirement.receipt)).toEqual(decodeKeptReceipt(receipt));
@@ -215,7 +215,7 @@ it("accepts a replacement storage receipt instead of retaining an earlier delive
 
 it("retains names from a receipt delivered after predecessor evidence was invalidated", async () => {
   const { running } = await controlled();
-  const next = mountDeck(oneKey(key({ show: () => label("other") })), { at: MONDAY, world: recordingWorld().world });
+  const next = mountDeck(oneKey(key({ show: () => label("other") })), {  at: MONDAY, world: recordingWorld().world });
   next.invalidateKeptReceipt();
   next.receiveKeptReceipt(running.retirement.receipt);
   const receipts = decodeKeptReceipt(next.retirement.receipt);
@@ -237,7 +237,7 @@ it("delivering unknown predecessor evidence again does not invalidate a successf
 
 it("reports an unloaded inherited source as explicit unknown when no storage receipt was delivered", async () => {
   const { running } = await controlled();
-  const next = mountDeck(oneKey(key({ show: () => label("other") })), { at: MONDAY, committed: false, world: recordingWorld().world });
+  const next = mountDeck(oneKey(key({ show: () => label("other") })), {  at: MONDAY, committed: false, world: recordingWorld().world });
   next.commit(running.retire());
   const receipts = decodeKeptReceipt(next.retirement.receipt);
   expect(receipts).toHaveLength(1);

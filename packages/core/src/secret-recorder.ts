@@ -1,28 +1,44 @@
-/** Carries a mount's secret recorder and diagnostic protection with each world request. */
+/** Connects a world's store reads to mounts that protect output with that store. */
+import type { SecretStore } from "./secret-store.js";
 
-/** A recorder receives each value a request reads, including missing values. */
+/** A recorder receives each value read from a store, including missing values. */
 export type SecretRecorder = (name: string, value: string | undefined) => void;
 
-/** The private key survives a forwarding wrapper's copy of a request context. */
-const recorderKey: unique symbol = Symbol("secret recorder");
-/** The same mount's matcher protects diagnostics before they are shortened. */
-const protectorKey: unique symbol = Symbol("secret protector");
-
-/** Attach the mount's protection without adding public fields to the world contract. */
-export function withSecretRecorder<T extends object>(context: T, record: SecretRecorder, protect: (text: string) => string): T {
-  Object.defineProperty(context, recorderKey, { value: record, enumerable: true });
-  Object.defineProperty(context, protectorKey, { value: protect, enumerable: true });
-  return context;
+/** A mount records reads and supplies its retained values for whole diagnostics. */
+interface SecretObserver {
+  readonly record: SecretRecorder;
+  values(): Readonly<Record<string, string>>;
 }
 
-/** Protect text using the requesting mount's matcher, when one is present. */
-export function protectSecretText(context: object, text: string): string {
-  const protect = (context as { readonly [protectorKey]?: (text: string) => string })[protectorKey];
-  return protect === undefined ? text : protect(text);
+/** Active mounts observe only the store their world was given. */
+const observers = new WeakMap<SecretStore, Set<SecretObserver>>();
+
+/** Subscribe one mount to reads from its world's store until it stops. */
+export function observeSecretStore(store: SecretStore, observer: SecretObserver): () => void {
+  const listeners = observers.get(store) ?? new Set<SecretObserver>();
+  observers.set(store, listeners);
+  listeners.add(observer);
+  return () => { listeners.delete(observer); };
 }
 
-/** Report a read to the runtime that issued this request, if there is one. */
-export function recordSecret(context: object, name: string, value: string | undefined): void {
-  const recorder = (context as { readonly [recorderKey]?: SecretRecorder })[recorderKey];
-  recorder?.(name, value);
+/** Capture the mounts interested when a world operation begins, including if it settles after stop. */
+export function secretStoreRecorder(store: SecretStore): SecretRecorder {
+  const listeners = [...(observers.get(store) ?? [])];
+  return (name, value) => { for (const listener of listeners) listener.record(name, value); };
+}
+
+/** Capture the mounts whose retained values protect a world operation's diagnostics. */
+export function secretStoreValues(store: SecretStore): () => Readonly<Record<string, string>> {
+  const listeners = [...(observers.get(store) ?? [])];
+  return () => {
+    const values: Record<string, string> = Object.create(null) as Record<string, string>;
+    for (const listener of listeners) {
+      for (const [name, value] of Object.entries(listener.values())) {
+        let label = name;
+        while (Object.hasOwn(values, label)) label += "_";
+        values[label] = value;
+      }
+    }
+    return values;
+  };
 }
