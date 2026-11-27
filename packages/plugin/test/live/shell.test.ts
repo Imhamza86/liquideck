@@ -13,6 +13,7 @@ import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type Profil
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
+import { storeSecret } from "../store-secret.js";
 import { useTemporaryHome } from "../temporary-home.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
@@ -794,7 +795,7 @@ it("logs the missing-HOME line once when a push starts a second worker under the
 const SECRET_SENTINEL = "SENTINEL302";
 const SECRET_PROBE = "shellHome302Probe";
 
-/** A one-key deck: the key shows what its source fetched, `stale` while the fetch fails. */
+/** A one-key deck whose label distinguishes missing credentials from other fetch failures. */
 function secretDeck(declares: readonly string[]): string {
   return `import { defineDeck, defineSource, page, at, key } from "@liquideck/core";
     const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
@@ -806,16 +807,19 @@ function secretDeck(declares: readonly string[]): string {
       fetch: async ({ secrets }) => ({ value: ${declares.length > 0 ? `secrets.${SECRET_PROBE}` : '"no secret"'} }),
     });
     export default defineDeck({ device: 13, pages: [page("Home", [
-      at(0, 0, key({ read: view => view.data(probe), show: ({ value, stale }) => text(value === undefined ? (stale ? "stale" : "waiting") : value.value) })),
+      at(0, 0, key({ read: view => view.data(probe), show: ({ value, stale, missingSecret }) => {
+        if (missingSecret) return text(\`store \${missingSecret.name}\`);
+        return text(value === undefined ? (stale ? "stale" : "waiting") : value.value);
+      } })),
     ])] });
 `;
 }
 
 it("a deck's source reads its secret from the HOME the shell starts the worker with", async () => {
   const folder = join(tmpdir(), `shell-home-${String(process.pid)}-${String(Date.now())}`);
-  await mkdir(join(folder, ".config/liquideck/secrets"), { recursive: true });
+  await mkdir(folder);
   cleanup.push(() => rm(folder, { recursive: true, force: true }));
-  await writeFile(join(folder, ".config/liquideck/secrets", SECRET_PROBE), `${SECRET_SENTINEL}\n`);
+  await storeSecret(folder, SECRET_PROBE, SECRET_SENTINEL);
   const p = await project(undefined, {
     liveData: true,
     prepare: root => writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE])),
@@ -823,6 +827,20 @@ it("a deck's source reads its secret from the HOME the shell starts the worker w
   });
   const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
   await until(() => { expect(image(p.app, slot)).toContain(SECRET_SENTINEL); });
+}, 30_000);
+
+it("shows the store prompt on the key when only a legacy secret file exists", async () => {
+  const p = await project(undefined, {
+    liveData: true,
+    prepare: async root => {
+      const folder = join(root, "home", ".config", "liquideck", "secrets");
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, SECRET_PROBE), SECRET_SENTINEL, { mode: 0o600 });
+      await writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE]));
+    },
+  });
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
+  await until(() => { expect(image(p.app, slot)).toContain(`store ${SECRET_PROBE}`); });
 }, 30_000);
 
 it("with no HOME in the worker's environment a deck that declares a secret fails saying so, and one that declares none still mounts", async () => {

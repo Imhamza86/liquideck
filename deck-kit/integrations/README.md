@@ -92,6 +92,18 @@ refresh fails with a message naming the secret and that command, and the
 key shows what it shows without data, never a zero. A test runs no fetch
 and no action, so it never reads the store and needs no value.
 
+If the command is missing, run `pnpm add -D @liquideck/secrets` in the deck's project.
+
+Secret names are case-sensitive. For example, `apiToken` and `ApiToken`
+have separate files even on the default macOS filesystem. Earlier LiquiDeck
+versions could store both names in the same file. Update the deck project's
+LiquiDeck packages first. Verify each credential with its provider and store
+it again with `liquideck-secrets set`, using the exact name the deck declares.
+Then push the deck again (`pnpm run push:deck` in a starter project) and
+restart any running simulator. The installed deck keeps its bundled store
+code until a new build is pushed. The old files stay in the store and the
+new code ignores them.
+
 ## Permissions the user sees
 
 Say which of these a design will trigger before building it:

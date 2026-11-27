@@ -27,6 +27,11 @@ const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 /** A value no file can already hold. */
 const SENTINEL = `sentinel-${randomUUID()}`;
 
+/** Current-format filenames for seeding the readable and unreadable store entries. */
+function filename(name: string): string {
+  return `v1-${Buffer.from(name, "ascii").toString("hex")}`;
+}
+
 /** What a finished or running command has printed and how it ended. */
 interface Run {
   readonly stdout: () => string;
@@ -77,8 +82,10 @@ beforeEach(async () => {
   roots.push(home);
   const store = join(home, ".config", "liquideck", "secrets");
   await mkdir(store, { recursive: true });
-  await writeFile(join(store, "mactsApiKey"), `${SENTINEL}\n`);
-  await mkdir(join(store, "trapped"));
+  await writeFile(join(store, filename("mactsApiKey")), `${SENTINEL}\n`);
+  await mkdir(join(store, filename("trapped")));
+  // Only the legacy filename exists, so the page should receive the normal store instruction.
+  await writeFile(join(store, "legacyKey"), `${SENTINEL}\n`);
   project = await mkdtemp(join(tmpdir(), "liquideck-project-"));
   roots.push(project);
   await writeFile(join(project, "deck.ts"), "export default { kind: \"deck\" };\n");
@@ -114,6 +121,10 @@ describe("liquideck-simulator --no-secrets", () => {
 
     expect(await secretAt(origin, "mactsApiKey")).toEqual({ status: 200, body: SENTINEL });
     expect((await secretAt(origin, "trapped")).status).toBe(500);
+    expect(await secretAt(origin, "legacyKey")).toEqual({
+      status: 404,
+      body: "Copy it, then run `pbpaste | pnpm exec liquideck-secrets set legacyKey` in the deck's project.",
+    });
   }, 30_000);
 });
 
