@@ -18,14 +18,15 @@ import deck from "liquideck:deck";
 import { liveWorld } from "@liquideck/core";
 
 import { mountDeckViewer } from "../deck-viewer.js";
-import { devServerSecrets } from "../dev-secrets.js";
+import { devServerSecrets, previewCredential } from "./secrets.js";
 
 const root = document.getElementById("deck");
 if (root === null) {
   throw new Error("The simulator page has no #deck element to draw into.");
 }
 try {
-  mountDeckViewer(root, deck, { world: liveWorld({ secrets: devServerSecrets() }) });
+  const credential = previewCredential(new URL(location.href), sessionStorage, (url) => { history.replaceState(null, "", url); });
+  mountDeckViewer(root, deck, { world: liveWorld({ secrets: devServerSecrets(credential) }) });
 } catch (error: unknown) {
   const refusal = document.createElement("pre");
   refusal.style.color = "#f2f2f7";

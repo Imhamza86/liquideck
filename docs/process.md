@@ -199,8 +199,14 @@ state.
 
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
 and `liquideck-plugin pack src/deck.ts` to pack it, as its `dev` and
-`build:deck` scripts; deck-kit's starter has both. Install the generated plugin
-in the Stream Deck app only when the user asks to put it on hardware. The pack
+`build:deck` scripts; deck-kit's starter has both. Use the tab the simulator
+opens in the default browser when the deck needs stored secrets. Reloading
+that tab keeps its access. The loopback URL printed in the terminal can open
+the preview in a fresh tab without access to the store. Restart the simulator
+to open a new tab with access.
+
+Install the generated plugin in the Stream Deck app only when the user asks
+to put it on hardware. The pack
 command prints the plugin's path and the one `open` command that installs it.
 The profile installs with the plugin; there is no separate profile to open.
 The plugin can switch the device's pages only in the profile its manifest

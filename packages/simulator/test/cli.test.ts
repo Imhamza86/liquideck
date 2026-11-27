@@ -7,11 +7,10 @@
  * one secret and, under another, a directory where the file should be, which
  * the real store fails to read. A run that opened the store would serve the
  * sentinel or answer 500; the run with the option answers 404 for both and
- * serves no byte of the sentinel. The same home without the option shows
- * the test can see the store. The browser is kept shut with `BROWSER=none`.
+ * serves no byte of the sentinel. A headless run with the real store still
+ * refuses a client without the private launch credential.
  *
  * @see https://nodejs.org/api/util.html#utilparseargsconfig — how the command reads its arguments
- * @see https://vite.dev/config/server-options#server-open — `BROWSER=none` keeps the browser closed
  */
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -53,7 +52,7 @@ function run(args: readonly string[], home: string, cwd: string): Run {
 /** Wait until the command prints the address it serves, and return it. */
 async function served(command: Run): Promise<string> {
   for (let waited = 0; waited < 20_000; waited += 50) {
-    const match = /http:\/\/localhost:\d+/.exec(command.stdout());
+    const match = /http:\/\/127\.0\.0\.1:\d+/.exec(command.stdout());
     if (match !== null) return match[0];
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -108,12 +107,13 @@ describe("liquideck-simulator --no-secrets", () => {
     expect(running.stdout() + running.stderr()).not.toContain(SENTINEL);
   }, 30_000);
 
-  it("is what makes the difference: the same home, without the option, serves the store", async () => {
+  it("without the option, the printed URL leaves the store protected", async () => {
     running = run(["deck.ts"], home, project);
     const origin = await served(running);
 
-    expect(await secretAt(origin, "mactsApiKey")).toEqual({ status: 200, body: SENTINEL });
-    expect((await secretAt(origin, "trapped")).status).toBe(500);
+    expect(await secretAt(origin, "mactsApiKey")).toEqual({ status: 403, body: "The simulator's page alone may ask for a secret." });
+    expect((await secretAt(origin, "trapped")).status).toBe(403);
+    expect(running.stdout() + running.stderr()).not.toContain(SENTINEL);
   }, 30_000);
 });
 

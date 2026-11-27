@@ -14,10 +14,14 @@ import type { AddressInfo } from "node:net";
 import type { SecretStore } from "@liquideck/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { devServerSecrets, secretsRoute } from "../src/dev-secrets.js";
+import { secretsRoute } from "../src/dev-secrets.js";
+import { devServerSecrets } from "../src/page/secrets.js";
 
 /** The value the test stores; no real secret looks like it. */
 const SENTINEL = "sentinel-c41e-not-a-real-key";
+
+/** A launch credential known only to the test server and its simulated tab. */
+const CREDENTIAL = "a".repeat(64);
 
 /** A store written for the test, holding only the sentinel under `mactsApiKey`. */
 const store: SecretStore = {
@@ -29,7 +33,7 @@ let server: Server;
 let origin: string;
 
 beforeEach(async () => {
-  const route = secretsRoute(store);
+  const route = secretsRoute(store, CREDENTIAL);
   server = createServer((request, response) => {
     route(request, response, () => {
       response.statusCode = 418;
@@ -53,7 +57,11 @@ afterEach(async () => {
 
 /** The page's store, asking the server as the page's own script would: the browser marks the request same-origin. */
 function pageStore(site = "same-origin"): SecretStore {
-  return devServerSecrets((path) => fetch(`${origin}${path}`, { headers: { "Sec-Fetch-Site": site } }));
+  return devServerSecrets(CREDENTIAL, (path, options) => {
+    const headers = new Headers(options.headers);
+    headers.set("Sec-Fetch-Site", site);
+    return fetch(`${origin}${path}`, { ...options, headers });
+  });
 }
 
 describe("the dev server's secrets route", () => {
@@ -74,6 +82,7 @@ describe("the dev server's secrets route", () => {
     expect(unmarked.status).toBe(403);
     expect(await unmarked.text()).not.toContain(SENTINEL);
     await expect(pageStore().read("../../.ssh/id_ed25519")).rejects.toThrow("is not a secret's name");
+    await expect(pageStore().read("%broken")).rejects.toThrow("is not a secret's name");
   });
 
   it("leaves every other path to the rest of the dev server", async () => {

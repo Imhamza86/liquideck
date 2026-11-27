@@ -17,14 +17,17 @@
  */
 import { randomUUID } from "node:crypto";
 import { get } from "node:http";
-import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { SecretStore } from "@liquideck/core";
-import { describe, expect, it } from "vitest";
+import { userSecrets } from "@liquideck/secrets";
+import { describe, expect, it, vi } from "vitest";
 
 import { startDevServer } from "../src/dev-server.js";
+import { devServerSecrets, previewCredential } from "../src/page/secrets.js";
+import { PREVIEW_FIELD } from "../src/preview-protocol.js";
 import { withTemporaryProject } from "./temporary-project.js";
 
 /** A value no file can already hold. */
@@ -46,8 +49,8 @@ async function filesUnder(dir: string): Promise<string[]> {
   }
 }
 
-/** Finds files holding the sentinel, so every surviving file is checked. */
-async function filesHoldingSentinel(files: string[], read: (file: string, encoding: "utf8") => Promise<string> = readFile): Promise<string[]> {
+/** Finds files holding a protected marker, checking every surviving file. */
+async function filesHolding(files: readonly string[], marker: string, read: (file: string, encoding: "utf8") => Promise<string> = readFile): Promise<string[]> {
   const holding: string[] = [];
   for (const file of files) {
     let contents: string;
@@ -58,7 +61,7 @@ async function filesHoldingSentinel(files: string[], read: (file: string, encodi
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;
     }
-    if (contents.includes(SENTINEL)) {
+    if (contents.includes(marker)) {
       holding.push(file);
     }
   }
@@ -82,6 +85,21 @@ function getAs(address: AddressInfo, path: string, headers: Readonly<Record<stri
   });
 }
 
+/** Capture the private navigation in place of the desktop browser. */
+function previewLaunch(): { open: (url: URL) => Promise<void>; url: () => URL } {
+  let navigation: URL | undefined;
+  return {
+    open: (url) => {
+      navigation = url;
+      return Promise.resolve();
+    },
+    url: () => {
+      if (navigation === undefined) throw new Error("No private navigation was delivered.");
+      return navigation;
+    },
+  };
+}
+
 describe("the written-file secret check", () => {
   it("ignores a file removed after listing and checks a surviving file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "liquideck-scan-"));
@@ -92,7 +110,7 @@ describe("the written-file secret check", () => {
       await writeFile(survivor, "ordinary");
       const listed = await filesUnder(dir);
       await unlink(removed);
-      expect(await filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)])).toEqual([]);
+      expect(await filesHolding([removed, ...listed.filter((file) => file !== removed)], SENTINEL)).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -107,7 +125,7 @@ describe("the written-file secret check", () => {
       await writeFile(survivor, SENTINEL);
       const listed = await filesUnder(dir);
       await unlink(removed);
-      expect(await filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)])).toEqual([survivor]);
+      expect(await filesHolding([removed, ...listed.filter((file) => file !== removed)], SENTINEL)).toEqual([survivor]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -127,7 +145,7 @@ describe("the written-file secret check", () => {
         if (file === survivor) throw denied;
         return readFile(file, encoding);
       };
-      await expect(filesHoldingSentinel([removed, ...listed.filter((file) => file !== removed)], read)).rejects.toBe(denied);
+      await expect(filesHolding([removed, ...listed.filter((file) => file !== removed)], SENTINEL, read)).rejects.toBe(denied);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -135,32 +153,71 @@ describe("the written-file secret check", () => {
 });
 
 describe("the dev server", () => {
-  it("listens on loopback only and writes no secret's value into anything it serves or stores", async () => {
+  it("refuses a local client that sends the browser's same-origin header without the launch credential", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
       await writeFile(deckModule, "export default { kind: \"deck\" };\n");
       const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
-      const served: string[] = [];
       try {
         const address = server.httpServer?.address() as AddressInfo;
-        expect(["127.0.0.1", "::1"]).toContain(address.address);
-        const origin = `http://localhost:${String(address.port)}`;
+        const answer = await getAs(address, "/__liquideck/secrets/mactsApiKey", { "Sec-Fetch-Site": "same-origin" });
+        expect(answer, "an unauthenticated client must not receive the stored sentinel").toEqual({
+          status: 403,
+          body: "The simulator's page alone may ask for a secret.",
+        });
+        const wrong = await getAs(address, "/__liquideck/secrets/mactsApiKey", { "Sec-Fetch-Site": "same-origin", Authorization: `Bearer ${"0".repeat(64)}` });
+        expect(wrong).toEqual(answer);
+      } finally {
+        await server.close();
+      }
+    });
+  });
 
-        for (const path of ["/", "/main.js", "/@id/liquideck:deck"]) {
-          const response = await fetch(`${origin}${path}`);
+  it("authenticates the privately opened tab and its reload without publishing the credential or the secret", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+      const launch = previewLaunch();
+      const server = await startDevServer({ deckModule, secretStore: store, open: launch.open, port: 0 });
+      const served: string[] = [];
+      const navigation = launch.url();
+      const tab = new Map<string, string>();
+      const storage = {
+        getItem: (key: string) => tab.get(key) ?? null,
+        setItem: (key: string, value: string) => { tab.set(key, value); },
+      };
+      try {
+        const address = server.httpServer?.address() as AddressInfo;
+        expect(address.address).toBe("127.0.0.1");
+        expect(navigation.origin).toBe(`http://127.0.0.1:${String(address.port)}`);
+
+        for (const path of ["/", "/index.html", "/main.js", "/secrets.js", "/@vite/client", "/@id/liquideck:deck"]) {
+          const response = await fetch(`${navigation.origin}${path}`);
           expect(response.status, path).toBe(200);
           served.push(await response.text());
         }
-        const secret = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`, { headers: { "Sec-Fetch-Site": "same-origin" } });
-        expect(await secret.text()).toBe(SENTINEL);
+        const credential = previewCredential(navigation, storage, (clean) => { navigation.hash = clean.hash; });
+        expect(credential).toMatch(/^[a-f0-9]{64}$/);
+        expect(navigation.hash).toBe("");
+        const ask = (path: string, options: RequestInit): Promise<Response> => {
+          const headers = new Headers(options.headers);
+          headers.set("Sec-Fetch-Site", "same-origin");
+          return fetch(`${navigation.origin}${path}`, { ...options, headers });
+        };
+        await expect(devServerSecrets(credential, ask).read("mactsApiKey")).resolves.toBe(SENTINEL);
+        const afterReload = previewCredential(navigation, storage, () => { throw new Error("No fragment to scrub on reload."); });
+        await expect(devServerSecrets(afterReload, ask).read("mactsApiKey")).resolves.toBe(SENTINEL);
+        expect(served.join("\n")).not.toContain(credential);
       } finally {
         await server.close();
       }
 
       const written = [...(await filesUnder(project)), ...(await filesUnder(server.config.root)), ...(await filesUnder(server.config.cacheDir))];
-      const holding = await filesHoldingSentinel(written);
       expect(served.join("\n")).not.toContain(SENTINEL);
-      expect(holding).toEqual([]);
+      expect(await filesHolding(written, SENTINEL)).toEqual([]);
+      const [credential] = tab.values();
+      if (credential === undefined) throw new Error("No credential was saved for reload.");
+      expect(await filesHolding(written, credential)).toEqual([]);
     });
   });
 
@@ -168,21 +225,63 @@ describe("the dev server", () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
       await writeFile(deckModule, "export default { kind: \"deck\" };\n");
-      const server = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
+      const launch = previewLaunch();
+      const server = await startDevServer({ deckModule, secretStore: store, open: launch.open, port: 0 });
       try {
         const address = server.httpServer?.address() as AddressInfo;
         const port = String(address.port);
+        const authorization = `Bearer ${new URLSearchParams(launch.url().hash.slice(1)).get(PREVIEW_FIELD) ?? ""}`;
         const rebound = await getAs(address, "/__liquideck/secrets/mactsApiKey", {
           Host: `attacker.example:${port}`,
           "Sec-Fetch-Site": "same-origin",
+          Authorization: authorization,
         });
         expect(rebound.status).toBe(403);
         expect(rebound.body).not.toContain(SENTINEL);
 
-        const page = await getAs(address, "/__liquideck/secrets/mactsApiKey", { Host: `localhost:${port}`, "Sec-Fetch-Site": "same-origin" });
+        const page = await getAs(address, "/__liquideck/secrets/mactsApiKey", { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "same-origin", Authorization: authorization });
         expect(page).toEqual({ status: 200, body: SENTINEL });
       } finally {
         await server.close();
+      }
+    });
+  });
+
+  it("keeps the store out of Vite's file serving even when the project contains its directory or an alias", async () => {
+    await withTemporaryProject(async (project) => {
+      const directory = join(project, ".config/liquideck");
+      const relocated = join(project, "relocated");
+      const dotenv = join(project, ".env");
+      const name = "mactsApiKey";
+      await mkdir(directory, { recursive: true });
+      await mkdir(relocated, { mode: 0o700 });
+      await writeFile(join(relocated, name), SENTINEL, { mode: 0o600 });
+      await writeFile(dotenv, `TEST_VALUE=${SENTINEL}`, { mode: 0o600 });
+      await symlink(relocated, join(directory, "secrets"));
+      await symlink(join(relocated, name), join(project, "alias"));
+      const deckModule = join(project, "deck.ts");
+      await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+      vi.stubEnv("HOME", project);
+      try {
+        const launch = previewLaunch();
+        const server = await startDevServer({ deckModule, secretStore: userSecrets, open: launch.open, port: 0 });
+        try {
+          const address = server.httpServer?.address() as AddressInfo;
+          for (const file of [join(directory, "secrets", name), join(relocated, name), join(project, "alias"), dotenv]) {
+            for (const query of ["", "?raw&import"]) {
+              const response = await getAs(address, `/@fs${file}${query}`, {});
+              expect(response.status, `${file}${query}`).toBe(403);
+              expect(response.body, file).not.toContain(SENTINEL);
+            }
+          }
+          const authorization = `Bearer ${new URLSearchParams(launch.url().hash.slice(1)).get(PREVIEW_FIELD) ?? ""}`;
+          const answer = await getAs(address, `/__liquideck/secrets/${name}`, { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
+          expect(answer).toEqual({ status: 200, body: SENTINEL });
+        } finally {
+          await server.close();
+        }
+      } finally {
+        vi.unstubAllEnvs();
       }
     });
   });

@@ -20,6 +20,7 @@ import { userSecrets } from "@liquideck/secrets";
 
 import { noSecrets } from "./dev-secrets.js";
 import { startDevServer } from "./dev-server.js";
+import { openPreview } from "./open-preview.js";
 
 /** What `--help` prints, and what a usage mistake is followed by. */
 const USAGE = `Usage: liquideck-simulator [--no-secrets] <deck-module>
@@ -66,6 +67,6 @@ if (extra.length > 0) misuse(`Expected one deck module, got ${String(parsed.posi
 const server = await startDevServer({
   deckModule: resolve(deckPath),
   secretStore: parsed.values["no-secrets"] === true ? noSecrets : userSecrets,
-  open: true,
+  open: openPreview,
 });
 server.printUrls();
