@@ -153,6 +153,28 @@ describe("the written-file secret check", () => {
 });
 
 describe("the dev server", () => {
+  it("opens the preview on its own listener when the requested port is occupied", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      await writeFile(deckModule, "export default { kind: \"deck\" };\n");
+      const earlier = await startDevServer({ deckModule, secretStore: store, open: false, port: 0 });
+      try {
+        const earlierAddress = earlier.httpServer?.address() as AddressInfo;
+        const launch = previewLaunch();
+        const server = await startDevServer({ deckModule, secretStore: store, open: launch.open, port: earlierAddress.port });
+        try {
+          const address = server.httpServer?.address() as AddressInfo;
+          expect(launch.url().origin).toBe(`http://127.0.0.1:${String(address.port)}`);
+          expect(address.port).not.toBe(earlierAddress.port);
+        } finally {
+          await server.close();
+        }
+      } finally {
+        await earlier.close();
+      }
+    });
+  });
+
   it("refuses a local client that sends the browser's same-origin header without the launch credential", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
@@ -196,7 +218,7 @@ describe("the dev server", () => {
           expect(response.status, path).toBe(200);
           served.push(await response.text());
         }
-        const credential = previewCredential(navigation, storage, (clean) => { navigation.hash = clean.hash; });
+        const { credential } = previewCredential(navigation, () => storage, (clean) => { navigation.hash = clean.hash; });
         expect(credential).toMatch(/^[a-f0-9]{64}$/);
         expect(navigation.hash).toBe("");
         const ask = (path: string, options: RequestInit): Promise<Response> => {
@@ -205,7 +227,7 @@ describe("the dev server", () => {
           return fetch(`${navigation.origin}${path}`, { ...options, headers });
         };
         await expect(devServerSecrets(credential, ask).read("mactsApiKey")).resolves.toBe(SENTINEL);
-        const afterReload = previewCredential(navigation, storage, () => { throw new Error("No fragment to scrub on reload."); });
+        const { credential: afterReload } = previewCredential(navigation, () => storage, () => { throw new Error("No fragment to scrub on reload."); });
         await expect(devServerSecrets(afterReload, ask).read("mactsApiKey")).resolves.toBe(SENTINEL);
         expect(served.join("\n")).not.toContain(credential);
       } finally {
@@ -247,18 +269,23 @@ describe("the dev server", () => {
     });
   });
 
-  it("keeps the store out of Vite's file serving even when the project contains its directory or an alias", async () => {
+  it("keeps the store and private launch files out of Vite's file serving even under the project or an alias", async () => {
     await withTemporaryProject(async (project) => {
       const directory = join(project, ".config/liquideck");
       const relocated = join(project, "relocated");
+      const launchDirectory = await mkdtemp(join(project, "liquideck-preview-"));
+      const launcher = join(launchDirectory, "preview.html");
       const dotenv = join(project, ".env");
       const name = "mactsApiKey";
       await mkdir(directory, { recursive: true });
       await mkdir(relocated, { mode: 0o700 });
       await writeFile(join(relocated, name), SENTINEL, { mode: 0o600 });
+      await writeFile(launcher, SENTINEL, { mode: 0o600 });
+      await mkdir(join(relocated, "trapped"));
       await writeFile(dotenv, `TEST_VALUE=${SENTINEL}`, { mode: 0o600 });
       await symlink(relocated, join(directory, "secrets"));
       await symlink(join(relocated, name), join(project, "alias"));
+      await symlink(launcher, join(project, "launch-alias"));
       const deckModule = join(project, "deck.ts");
       await writeFile(deckModule, "export default { kind: \"deck\" };\n");
       vi.stubEnv("HOME", project);
@@ -267,7 +294,7 @@ describe("the dev server", () => {
         const server = await startDevServer({ deckModule, secretStore: userSecrets, open: launch.open, port: 0 });
         try {
           const address = server.httpServer?.address() as AddressInfo;
-          for (const file of [join(directory, "secrets", name), join(relocated, name), join(project, "alias"), dotenv]) {
+          for (const file of [join(directory, "secrets", name), join(relocated, name), join(project, "alias"), launcher, join(project, "launch-alias"), dotenv]) {
             for (const query of ["", "?raw&import"]) {
               const response = await getAs(address, `/@fs${file}${query}`, {});
               expect(response.status, `${file}${query}`).toBe(403);
@@ -277,6 +304,9 @@ describe("the dev server", () => {
           const authorization = `Bearer ${new URLSearchParams(launch.url().hash.slice(1)).get(PREVIEW_FIELD) ?? ""}`;
           const answer = await getAs(address, `/__liquideck/secrets/${name}`, { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
           expect(answer).toEqual({ status: 200, body: SENTINEL });
+          const trapped = await getAs(address, "/__liquideck/secrets/trapped", { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
+          expect(trapped.status).toBe(500);
+          expect(trapped.body).toContain("EISDIR");
         } finally {
           await server.close();
         }

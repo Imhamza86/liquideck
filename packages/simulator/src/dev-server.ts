@@ -8,9 +8,9 @@
  * the page's requests for the secrets the deck's sources declare, from
  * the user's store (see `dev-secrets.ts`).
  *
- * It listens on loopback and privately opens a launch URL for the user.
- * The URL's fragment carries the secret route's credential, which stays
- * out of HTTP URLs and Vite's served page and modules.
+ * It owns the loopback listener before handing a credential to an isolated
+ * browser. The user can also open the printed address for a preview without
+ * stored secrets.
  */
 
 import { randomBytes } from "node:crypto";
@@ -20,7 +20,7 @@ import type { SecretStore } from "@liquideck/core";
 import { createServer, searchForWorkspaceRoot } from "vite";
 import type { ViteDevServer } from "vite";
 
-import { secretsRoute } from "./dev-secrets.js";
+import { disabledSecrets, secretsRoute } from "./dev-secrets.js";
 import { PAGE_HTML } from "./page/html.js";
 import { PREVIEW_FIELD } from "./preview-protocol.js";
 import { privateStoreFiles } from "./private-store-files.js";
@@ -102,18 +102,29 @@ export async function startDevServer(options: DevServerOptions): Promise<ViteDev
 
   try {
     await server.listen();
-    if (options.open !== false) {
-      const local = server.resolvedUrls?.local[0];
-      if (local === undefined) {
-        throw new Error("The simulator has no loopback preview URL.");
-      }
-      const url = new URL(local);
-      url.hash = new URLSearchParams({ [PREVIEW_FIELD]: credential }).toString();
-      await options.open(url);
-    }
-    return server;
   } catch (error: unknown) {
     await server.close();
     throw error;
   }
+
+  if (options.open !== false) {
+    server.printUrls();
+    const local = server.resolvedUrls?.local[0];
+    if (local === undefined) {
+      await server.close();
+      throw new Error("The simulator has no loopback preview URL.");
+    }
+    const url = new URL(local);
+    const usesStoredSecrets = options.secretStore !== disabledSecrets;
+    if (usesStoredSecrets) url.hash = new URLSearchParams({ [PREVIEW_FIELD]: credential }).toString();
+    try {
+      await options.open(url);
+    } catch {
+      // Browser and OS errors may include the private URL. Print our own recovery steps.
+      console.warn(usesStoredSecrets
+        ? `Could not open the simulator in an isolated Google Chrome window. Open ${local} for a preview without stored secrets. To use stored secrets, make sure Google Chrome is installed in /Applications and restart the simulator. Use --no-secrets to run with an empty store.`
+        : `Could not open the simulator in the default browser. Open ${local} in your browser.`);
+    }
+  }
+  return server;
 }

@@ -1,4 +1,4 @@
-/** Keep Vite's file serving separate from the store read through the preview route. */
+/** Keep the secret store and private browser launch files out of Vite's file serving. */
 
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
@@ -8,8 +8,11 @@ import type { Plugin } from "vite";
 /** The same location `@liquideck/secrets` resolves from the launching environment. */
 const STORE_PATH = ".config/liquideck/secrets";
 
-/** Vite must refuse the conventional store path even when it has no canonical target yet. */
-const NAMED_STORE = /(?:^|\/)\.config\/liquideck\/secrets(?:\/|$)/i;
+/** The launcher puts each preview's private browser state under this directory prefix. @internal */
+export const PREVIEW_DIRECTORY_PREFIX = "liquideck-preview-";
+
+/** Refuse private paths by name even before their canonical targets exist. */
+const PRIVATE_PATH = new RegExp(`(?:^|/)(?:\\.config/liquideck/secrets(?:/|$)|${PREVIEW_DIRECTORY_PREFIX}[^/]*(?:/|$))`, "i");
 
 /** Resolve aliases and the on-disk spelling, including on case-insensitive volumes. */
 function canonicalPath(path: string): string | undefined {
@@ -22,8 +25,8 @@ function canonicalPath(path: string): string | undefined {
 }
 
 /**
- * Exclude both the named store directory and its resolved contents, even
- * if an allowed workspace includes the user's home or an alias to it.
+ * Exclude the store and private launch directories even if an allowed
+ * workspace includes the launching user's home, temporary directory, or an alias.
  * Vite's deny glob normally checks the requested path without following
  * symlinks. Extend that same check so both static files and transforms
  * reject aliases, including when the store directory itself is a link.
@@ -41,7 +44,7 @@ export function privateStoreFiles(home: string | undefined): Plugin {
       }
       const deniedByVite = config.fsDenyGlob as (path: string) => boolean;
       // Supplying fs.deny would replace Vite's default protections for private files.
-      const denied = (path: string): boolean => NAMED_STORE.test(path) || deniedByVite(path);
+      const denied = (path: string): boolean => PRIVATE_PATH.test(path) || deniedByVite(path);
       config.fsDenyGlob = (path: string): boolean => {
         if (denied(path)) {
           return true;

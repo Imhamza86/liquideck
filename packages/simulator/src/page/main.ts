@@ -26,7 +26,16 @@ if (root === null) {
   throw new Error("The simulator page has no #deck element to draw into.");
 }
 try {
-  const credential = previewCredential(new URL(location.href), sessionStorage, (url) => { history.replaceState(null, "", url); });
+  const { credential, storageAvailable } = previewCredential(new URL(location.href), () => sessionStorage, (url) => { history.replaceState(null, "", url); });
+  if (!storageAvailable) {
+    const status = document.getElementById("preview-status");
+    if (status !== null) {
+      status.textContent = credential === undefined
+        ? "The browser has blocked preview storage. If you need stored secrets, restart the simulator to open a new preview."
+        : "The simulator can use stored secrets until this page reloads. Restart the simulator to open a preview with stored secrets again.";
+      status.hidden = false;
+    }
+  }
   const secrets = devServerSecrets(credential);
   mountDeckViewer(root, deck, { world: liveWorld({ secrets }) });
 } catch (error: unknown) {

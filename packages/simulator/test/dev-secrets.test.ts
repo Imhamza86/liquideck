@@ -78,9 +78,16 @@ describe("the dev server's secrets route", () => {
   it("refuses a request that is not the page's own, and a name that is not a secret's", async () => {
     await expect(pageStore("cross-site").read("mactsApiKey")).rejects.toThrow("The simulator's page alone may ask for a secret.");
     await expect(pageStore("same-site").read("mactsApiKey")).rejects.toThrow("The simulator's page alone may ask for a secret.");
-    const unmarked = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`);
+    const authorization = { Authorization: `Bearer ${CREDENTIAL}` };
+    const unmarked = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`, { headers: authorization });
     expect(unmarked.status).toBe(403);
     expect(await unmarked.text()).not.toContain(SENTINEL);
+    const post = await fetch(`${origin}/__liquideck/secrets/mactsApiKey`, {
+      method: "POST",
+      headers: { ...authorization, "Sec-Fetch-Site": "same-origin" },
+    });
+    expect(post.status).toBe(403);
+    expect(await post.text()).not.toContain(SENTINEL);
     await expect(pageStore().read("../../.ssh/id_ed25519")).rejects.toThrow("is not a secret's name");
     await expect(pageStore().read("%broken")).rejects.toThrow("is not a secret's name");
   });

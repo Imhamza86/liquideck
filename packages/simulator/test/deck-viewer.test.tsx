@@ -338,7 +338,7 @@ function installed(deck: Deck, width?: number, world?: World) {
 }
 
 describe("the deck viewer", () => {
-  it("authenticates the launched page and keeps a world-read secret out of the log when a wrapper rebuilds the request", async () => {
+  it.each(["available", "getter blocked", "write blocked", "blocked on reload"])("mounts the page with storage %s and uses the launch credential when available", async (storage) => {
     const token = "fixture-simulator-world-read";
     const credential = "a".repeat(64);
     const bundled = await build({
@@ -364,28 +364,42 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [a
       .replace(viewerBinding, "globalThis.__guardViewer = mountDeckViewer(root, deck_default,");
     const doc = new FakeDocument();
     const root = doc.createElement("main");
-    Object.defineProperty(doc, "getElementById", { value: () => root });
+    const status = doc.createElement("aside");
+    Object.defineProperty(doc, "getElementById", { value: (id: string) => id === "deck" ? root : status });
     vi.stubGlobal("document", doc);
     // Run the real page bootstrap with the URL and browser APIs of a privately launched tab.
-    vi.stubGlobal("location", new URL(`http://127.0.0.1:5173/#preview=${credential}`));
-    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() });
+    const launched = storage !== "blocked on reload";
+    vi.stubGlobal("location", new URL(launched ? `http://127.0.0.1:5173/#preview=${credential}` : "http://127.0.0.1:5173/"));
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      setItem: () => { if (storage === "write blocked") throw new DOMException("Storage quota", "QuotaExceededError"); },
+    });
+    if (storage === "getter blocked" || storage === "blocked on reload") {
+      Object.defineProperty(globalThis, "sessionStorage", { configurable: true, get: () => { throw new DOMException("Policy denied storage", "SecurityError"); } });
+    }
     vi.stubGlobal("history", { replaceState: vi.fn() });
     const authorizations: (string | null)[] = [];
     vi.stubGlobal("fetch", (path: string, options: RequestInit) => {
       if (!path.endsWith("simulatorWorldToken")) return Promise.resolve(new Response("missing", { status: 404 }));
       authorizations.push(new Headers(options.headers).get("Authorization"));
+      if (!launched) return Promise.resolve(new Response("Open a new preview.", { status: 404 }));
       // The first read seeds the log scrubber. Keep later reads pending so the test also checks its deadline.
       return authorizations.length === 1 ? Promise.resolve(new Response(token)) : new Promise<Response>(() => undefined);
     });
     const logs = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.useFakeTimers();
     try {
-      await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+      // Each browser state gets a new document even though the bundled code is the same.
+      await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${encodeURIComponent(storage)}`);
       await vi.advanceTimersByTimeAsync(1_001);
+      expect(root.children[0]?.className).toBe("liquideck-fit");
+      expect(status.textContent).toBe(storage === "available" ? "" : launched
+        ? "The simulator can use stored secrets until this page reloads. Restart the simulator to open a preview with stored secrets again."
+        : "The browser has blocked preview storage. If you need stored secrets, restart the simulator to open a new preview.");
       expect(authorizations.length).toBeGreaterThan(0);
-      expect(new Set(authorizations)).toEqual(new Set([`Bearer ${credential}`]));
+      expect(new Set(authorizations)).toEqual(new Set([launched ? `Bearer ${credential}` : null]));
       const lines = logs.mock.calls.map(call => String(call[0])).join("\n");
-      expect(lines).toContain("dropped");
+      if (launched) expect(lines).toContain("dropped");
       expect(lines).not.toContain(token);
     } finally {
       const viewer: unknown = Reflect.get(globalThis, "__guardViewer");

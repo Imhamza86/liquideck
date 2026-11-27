@@ -10,28 +10,42 @@ const STORAGE_KEY = "liquideck:preview";
 /** A 256-bit credential encoded in lowercase hexadecimal. */
 const LAUNCH_CREDENTIAL = /^[a-f0-9]{64}$/;
 
+/** The current page's access and whether the browser permits saving it for reload. */
+interface PreviewAccess {
+  readonly credential: string | undefined;
+  readonly storageAvailable: boolean;
+}
+
 /**
  * Load the credential delivered in the launch URL's fragment, which the
  * browser keeps out of HTTP. Remove it from the address bar and keep it
  * in the tab's session storage so an ordinary or Vite-triggered reload
- * can still read secrets. A preview without a credential can still draw
- * the deck and use the explicitly empty store.
+ * can still read secrets. A browser that denies storage can still use the
+ * credential in this document, and a preview with no credential can still draw.
  *
  * @param url - The current page URL.
- * @param storage - The tab's session storage.
+ * @param storage - Access the tab's session storage, whose getter can itself throw.
  * @param replaceUrl - Replace the current history entry without navigating.
  * @internal
  */
-export function previewCredential(url: URL, storage: Pick<Storage, "getItem" | "setItem">, replaceUrl: (url: URL) => void): string | undefined {
+export function previewCredential(url: URL, storage: () => Pick<Storage, "getItem" | "setItem">, replaceUrl: (url: URL) => void): PreviewAccess {
   const supplied = new URLSearchParams(url.hash.slice(1)).get(PREVIEW_FIELD);
-  if (supplied !== null && LAUNCH_CREDENTIAL.test(supplied)) {
+  const credential = supplied !== null && LAUNCH_CREDENTIAL.test(supplied) ? supplied : undefined;
+  if (credential !== undefined) {
     const clean = new URL(url);
     clean.hash = "";
     replaceUrl(clean);
-    storage.setItem(STORAGE_KEY, supplied);
-    return supplied;
   }
-  return storage.getItem(STORAGE_KEY) ?? undefined;
+  try {
+    const tab = storage();
+    if (credential !== undefined) {
+      tab.setItem(STORAGE_KEY, credential);
+      return { credential, storageAvailable: true };
+    }
+    return { credential: tab.getItem(STORAGE_KEY) ?? undefined, storageAvailable: true };
+  } catch {
+    return { credential, storageAvailable: false };
+  }
 }
 
 /**
