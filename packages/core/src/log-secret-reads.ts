@@ -25,10 +25,14 @@ export function logSecretReads(store: SecretStore, sink: { readonly record: Secr
     };
     holds.add(release);
     const timer = setTimeout(release, LOG_SECRET_READ_DEADLINE_MS);
-    void Promise.resolve().then(() => store.read(name)).then(value => {
+    const current = Promise.resolve().then(() => store.read(name)).then(value => {
       sink.record(name, value);
-      release();
-    }, release);
+    });
+    const additional = Promise.resolve().then(() => store.readAdditionalLogValues?.(name)).then(values => {
+      for (const value of values ?? []) sink.record(name, value);
+    });
+    // Both reads share the existing deadline, and a failure cannot discard the other value.
+    void Promise.allSettled([current, additional]).then(release);
   };
   const subscription = observeSecretNames(name => { names.add(name); read(name); });
   for (const name of subscription.names) names.add(name);

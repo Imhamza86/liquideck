@@ -98,11 +98,12 @@ Secret names are case-sensitive. For example, `apiToken` and `ApiToken`
 have separate files even on the default macOS filesystem. Earlier LiquiDeck
 versions could store both names in the same file. Update the deck project's
 LiquiDeck packages first. Verify each credential with its provider and store
-it again with `liquideck-secrets set`, using the exact name the deck declares.
+it again with `pbpaste | pnpm exec liquideck-secrets set <name>`, using the
+exact name the deck declares.
 Then push the deck again (`pnpm run push:deck` in a starter project) and
 restart any running simulator. The installed deck keeps its bundled store
-code until a new build is pushed. The old files stay in the store and the
-new code ignores them.
+code until a new build is pushed. The old files stay in the store for
+installed deck log redaction.
 
 ## Permissions the user sees
 

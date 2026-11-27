@@ -32,7 +32,7 @@
 
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import type { SecretStore } from "@liquideck/core";
 
@@ -72,16 +72,53 @@ function secretsFolder(): string {
   throw new Error(`The user's home folder cannot be found: ${seen}. Set HOME to the absolute path of the home folder the deck should use, in the environment the deck runs in.`);
 }
 
+/** Validate declared names before using either store layout. */
+function checkName(name: string): void {
+  if (!SECRET_NAME.test(name)) {
+    throw new RangeError(`${JSON.stringify(name)} is not a secret's name: a secret's name is letters and digits, starting with a letter.`);
+  }
+}
+
 /**
  * The file for an exact secret name. Lowercase hex represents each ASCII
  * byte without losing case. The `v1-` prefix keeps this namespace disjoint
  * from every legacy name, which contained only letters and digits.
  */
 function fileOf(name: string): string {
-  if (!SECRET_NAME.test(name)) {
-    throw new RangeError(`${JSON.stringify(name)} is not a secret's name: a secret's name is letters and digits, starting with a letter.`);
-  }
+  checkName(name);
   return join(secretsFolder(), `v1-${Buffer.from(name, "ascii").toString("hex")}`);
+}
+
+/** Read only the selected entry, without following a final symlink or waiting for a FIFO writer. */
+const SECRET_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/** Empty or whitespace-only entries have no credential in either layout. */
+async function readValue(handle: FileHandle): Promise<string | undefined> {
+  const value = (await handle.readFile("utf8")).trim();
+  return value === "" ? undefined : value;
+}
+
+/**
+ * Recover what the old name lookup could read, exclusively for log redaction.
+ * Keep the filesystem's old case matching and accept regular hard-linked
+ * files here. Their bytes need protection even when their name is ambiguous.
+ */
+async function readLegacyLogValue(name: string): Promise<string | undefined> {
+  checkName(name);
+  const file = join(secretsFolder(), name);
+  try {
+    const handle = await open(file, SECRET_READ_FLAGS);
+    try {
+      return (await handle.stat()).isFile() ? await readValue(handle) : undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /** Refuse a destination link rather than replacing it silently. */
@@ -121,6 +158,8 @@ async function removeTemporary(file: string): Promise<void> {
  * with exactly one link, and rejects an invalid name with a `RangeError`.
  * If a replacement unlinks the opened file before validation, `read` reopens
  * the current name once and validates that handle independently.
+ * `readAdditionalLogValues` reads the legacy entry for log redaction only,
+ * even when the exact-name file already has a replacement credential.
  * `howToStore` gives the command that stores the value from the clipboard,
  * `pbpaste | pnpm exec liquideck-secrets set <name>`.
  *
@@ -135,7 +174,7 @@ export const userSecrets: SecretStore = {
     let canReopen = true;
     try {
       for (;;) {
-        const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const handle = await open(file, SECRET_READ_FLAGS);
         try {
           // Validate the inode that will supply the bytes. A replacement can unlink
           // it before validation, so give the newly published file one chance.
@@ -147,8 +186,7 @@ export const userSecrets: SecretStore = {
           if (!entry.isFile() || entry.nlink !== 1) {
             throw new Error(`Secret file must be a regular file with exactly one link: ${file}`);
           }
-          const value = (await handle.readFile("utf8")).trim();
-          return value === "" ? undefined : value;
+          return await readValue(handle);
         } finally {
           await handle.close();
         }
@@ -159,6 +197,11 @@ export const userSecrets: SecretStore = {
       }
       throw error;
     }
+  },
+
+  async readAdditionalLogValues(name) {
+    const value = await readLegacyLogValue(name);
+    return value === undefined ? [] : [value];
   },
 
   howToStore(name) {
