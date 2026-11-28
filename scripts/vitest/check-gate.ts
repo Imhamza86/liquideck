@@ -2,9 +2,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { withLock } from "./build-lock.ts";
+import { withLock, type BuildLock } from "./build-lock.ts";
 import { BUILD_LOCK, buildWorkspace, CHECK_BUILD_ENV, ROOT } from "./ensure-built.ts";
 
 /** Each parallel branch consumes the full build without emitting package output. */
@@ -12,6 +13,9 @@ const CHECKS = [
   "--success", "all", "--names", "packages,workspace,test", "--prefix", "[{name}]",
   "pnpm run check:packages", "pnpm run check:workspace",
 ];
+
+/** Wait on a private pipe before exec preserves the child's PID and foreground group. */
+const START_LAUNCHER = 'IFS= read -r start <&3 && exec 3<&- && exec "$@"';
 
 /** Carry the interrupt across lock acquisition, build and parallel checks. */
 const cancellation = new AbortController();
@@ -41,13 +45,15 @@ async function dispatchSignals(): Promise<void> {
   cancellation.signal.throwIfAborted();
 }
 
-/** Run a gate phase in the foreground group and let its launcher manage its children. */
-async function runCommand(command: string, args: readonly string[]): Promise<void> {
+/** Reserve the output for a foreground launcher before it can start its command. */
+async function runCommand(holder: BuildLock, command: string, args: readonly string[]): Promise<void> {
   await dispatchSignals();
-  const child = spawn(command, args, { cwd: ROOT, stdio: "inherit" });
+  const child = spawn("/bin/sh", ["-c", START_LAUNCHER, "workspace-check", command, ...args], {
+    cwd: ROOT, stdio: ["inherit", "inherit", "inherit", "pipe"],
+  });
   activeChild = child;
   try {
-    await new Promise<void>((resolve, reject) => {
+    const finished = new Promise<void>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) => {
         if (code === 0) {
@@ -57,6 +63,23 @@ async function runCommand(command: string, args: readonly string[]): Promise<voi
         }
       });
     });
+    const start = child.stdio[3];
+    if (child.pid === undefined || !(start instanceof Writable)) {
+      start?.destroy();
+      await finished;
+      throw new Error(`Could not start ${command}.`);
+    }
+    start.on("error", () => { /* The launcher's exit reports an early shutdown. */ });
+    try {
+      holder.recordLauncher(child.pid);
+    } catch (error) {
+      start.destroy();
+      await finished.catch(() => { /* Preserve the owner publication error. */ });
+      throw error;
+    }
+    // EOF before this write leaves the shell without permission to run the command.
+    start.end("\n");
+    await finished;
     cancellation.signal.throwIfAborted();
   } finally {
     activeChild = undefined;
@@ -66,8 +89,8 @@ async function runCommand(command: string, args: readonly string[]): Promise<voi
 try {
   mkdirSync(dirname(BUILD_LOCK), { recursive: true });
   await withLock(BUILD_LOCK, async (holder) => {
-    await buildWorkspace(() => runCommand("pnpm", ["run", "build"]));
-    await runCommand("concurrently", [...CHECKS, `${CHECK_BUILD_ENV}=${holder.token} pnpm run test`]);
+    await buildWorkspace(() => runCommand(holder, "pnpm", ["run", "build"]));
+    await runCommand(holder, "concurrently", [...CHECKS, `${CHECK_BUILD_ENV}=${holder.token} pnpm run test`]);
   }, undefined, cancellation.signal);
   await dispatchSignals();
 } catch (error) {

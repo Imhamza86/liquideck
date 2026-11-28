@@ -1,11 +1,12 @@
 /** Regression coverage for shared build output at the real `pnpm run check` entry point. */
-import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 
+import { withLock } from "./build-lock.ts";
 import { ROOT } from "./ensure-built.ts";
 import { TemporaryDirectories } from "./temp-dirs.ts";
 
@@ -74,6 +75,17 @@ function check(root: string): SpawnSyncReturns<string> {
   return result;
 }
 
+/** Put the disposable gate in its own foreground group, away from the test runner. */
+function startGate(root: string, preload?: string): ChildProcess {
+  const args = preload === undefined ? [] : ["--import", preload];
+  return spawn(process.execPath, [...args, "scripts/vitest/check-gate.ts"], {
+    cwd: root,
+    detached: true,
+    env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
+    stdio: "ignore",
+  });
+}
+
 /** Wait for a subprocess checkpoint without depending on startup ordering. */
 async function waitFor(predicate: () => boolean, checkpoint: string): Promise<void> {
   const deadline = Date.now() + 60_000;
@@ -93,6 +105,19 @@ function stop(pid: number): void {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
       throw error;
     }
+  }
+}
+
+/** A published fixture PID is gone once the OS no longer recognizes it. */
+function hasExited(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      throw error;
+    }
+    return true;
   }
 }
 
@@ -128,6 +153,26 @@ syncBuiltinESMExports();
   return preload;
 }
 
+/** Stop the gate before it can record the PID returned by spawn. */
+function pauseGateAtSpawn(root: string): string {
+  const preload = join(root, "pause-spawn.mjs");
+  writeFileSync(preload, `
+import children from "node:child_process";
+import { renameSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const { spawn } = children;
+children.spawn = (...args) => {
+  const child = spawn(...args);
+  writeFileSync("launcher-pid.tmp", String(child.pid));
+  renameSync("launcher-pid.tmp", "spawned-launcher");
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+  throw new Error("The gate test did not kill the paused process.");
+};
+syncBuiltinESMExports();
+`);
+  return preload;
+}
+
 it("shares the first build without rewriting output while checks are reading it", () => {
   const root = fixture();
   const result = check(root);
@@ -153,12 +198,7 @@ it.each([
 ])("reports an interrupt $phase", async ({ suffix, startsChecks }) => {
   const root = fixture();
   const preload = pauseGateAtRename(root, suffix);
-  const gate = spawn(process.execPath, ["--import", preload, "scripts/vitest/check-gate.ts"], {
-    cwd: root,
-    detached: true,
-    env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
-    stdio: "ignore",
-  });
+  const gate = startGate(root, preload);
   let exited = false;
   gate.once("exit", () => { exited = true; });
   try {
@@ -177,6 +217,74 @@ it.each([
   }
 }, 95_000);
 
+it("keeps the checkout lock protocol safe when the gate dies before publishing the launcher", async () => {
+  const root = fixture();
+  const published = join(root, "spawned-launcher");
+  writeFileSync(join(root, "node_modules/.bin/pnpm"), "#!/bin/sh\nprintf started > build-started\n", { mode: 0o755 });
+  const gate = startGate(root, pauseGateAtSpawn(root));
+  const gateExit = new Promise<NodeJS.Signals | null>((resolve) => gate.once("exit", (_code, signal) => { resolve(signal); }));
+  try {
+    await waitFor(() => gate.exitCode !== null || existsSync(published), "the unpublished launcher PID");
+    expect(gate.exitCode).toBeNull();
+    const launcher = Number(readFileSync(published, "utf8"));
+    expect(launcher).toBeGreaterThan(0);
+    expect(gate.kill("SIGKILL")).toBe(true);
+    expect(await gateExit).toBe("SIGKILL");
+    await waitFor(() => hasExited(launcher), "the unpublished launcher to exit");
+    expect(existsSync(join(root, "build-started")), "The unpublished launcher ran the build").toBe(false);
+    await expect(withLock(join(root, "temp/test-build.lock"), () => "reclaimed", 1000)).resolves.toBe("reclaimed");
+  } finally {
+    if (gate.pid !== undefined) {
+      stop(-gate.pid);
+    }
+  }
+}, 95_000);
+
+it.each([
+  { phase: "build", hold: "hold-build" },
+  { phase: "parallel checks", hold: "hold-reader" },
+])("keeps the checkout lock after the gate is killed during $phase", async ({ hold }) => {
+  const root = fixture();
+  const lock = join(root, "temp/test-build.lock");
+  const ready = join(root, "phase-ready");
+  const release = join(root, "release-phase");
+  writeFileSync(join(root, hold), "");
+  // Only the gate receives SIGKILL. Its launcher and the held leaf can finish normally.
+  const gate = startGate(root);
+  let exited = false;
+  const gateExit = new Promise<NodeJS.Signals | null>((resolve) => gate.once("exit", (_code, signal) => {
+    exited = true;
+    resolve(signal);
+  }));
+  try {
+    await waitFor(() => exited || existsSync(ready), "the held phase");
+    expect(exited, "The gate exited before its phase was held").toBe(false);
+    const leaf = Number(readFileSync(ready, "utf8"));
+    expect(leaf).toBeGreaterThan(0);
+    expect(gate.kill("SIGKILL")).toBe(true);
+    expect(await gateExit).toBe("SIGKILL");
+    expect(process.kill(leaf, 0)).toBe(true);
+
+    // Check the acquisition path shared by gate retries, plain tests, and focused runs.
+    const entries = readdirSync(lock);
+    await expect(withLock(lock, () => "acquired while the old phase was held", 250)).rejects.toThrow("may be stuck");
+    expect(readdirSync(lock)).toEqual(entries);
+
+    writeFileSync(release, "");
+    await expect(withLock(lock, () => "reclaimed", 10_000)).resolves.toBe("reclaimed");
+    expect(existsSync(lock)).toBe(false);
+    if (hold === "hold-reader") {
+      expect(existsSync(join(root, "test-ran")), "Vitest started under the surviving launcher").toBe(true);
+      expect(existsSync(join(root, "reader-finished")), "The old reader finished using unchanged output").toBe(true);
+    }
+  } finally {
+    writeFileSync(release, "");
+    if (gate.pid !== undefined) {
+      stop(-gate.pid);
+    }
+  }
+}, 95_000);
+
 it.each([
   { phase: "build", signal: "SIGTERM", status: 143, target: "gate" },
   { phase: "workspace", signal: "SIGINT", status: 130, target: "group" },
@@ -188,13 +296,7 @@ it.each([
   const received = (): boolean => existsSync(join(root, `received-${signal}`)) || existsSync(join(root, "received-SIGTERM"));
   const release = join(root, "release-phase");
   writeFileSync(join(root, `hold-${phase}`), "");
-  // Isolate the test's foreground group so a terminal-style signal cannot hit Vitest.
-  const gate = spawn(process.execPath, ["scripts/vitest/check-gate.ts"], {
-    cwd: root,
-    detached: true,
-    env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
-    stdio: "ignore",
-  });
+  const gate = startGate(root);
   let exited = false;
   gate.once("exit", () => { exited = true; });
   const group = gate.pid;

@@ -18,7 +18,8 @@ sample and fixture projects' own checks, including their layout checks.
 The build and checks run in the gate's foreground process group, so Ctrl-C
 reaches them directly. The gate replaces pnpm's script shell so it can
 receive and forward SIGTERM to the active launcher. It reports an interrupted
-exit for either signal.
+exit for either signal. If the gate is killed, the active launcher keeps the
+checkout lock until it exits. A waiting run then reclaims the lock.
 
 Linux CI runs a separately defined series of named steps. The local gate also
 runs layout checks for the sample and acceptance decks and `check:sdk-only`.

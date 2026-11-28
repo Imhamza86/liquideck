@@ -1,6 +1,6 @@
 /** Exercise the gate with a build, a sibling reader and a real Vitest startup. */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 
 /** The build output consumed by both Vitest and the sibling check. */
 const DIST = "packages/probe/dist";
@@ -21,11 +21,11 @@ function assertBuildIdentity(message: string): void {
   }
 }
 
-/** A lock acquisition keeps its token even when its recorded process group changes. */
+/** A lock acquisition keeps its token as the gate records each launcher. */
 function buildLockToken(): string {
   if (!existsSync("temp/test-build.lock")) return "no lock";
   const [owner] = readdirSync("temp/test-build.lock");
-  const token = /^owner-\d+-(?:g\d+-)?(.+)$/.exec(owner ?? "")?.[1];
+  const token = /^owner-\d+-(?:[gp]\d+-)?(.+)$/.exec(owner ?? "")?.[1];
   if (token === undefined) {
     throw new Error("The gate has no recorded build lock acquisition.");
   }
@@ -43,22 +43,20 @@ async function waitFor(path: string): Promise<void> {
   }
 }
 
-/** Substitute a phase that waits for the test's shutdown acknowledgement. */
-async function holdForSignal(phase: string): Promise<boolean> {
-  if (!existsSync(`hold-${phase}`)) {
-    return false;
-  }
+/** Keep a phase's launcher busy until the test observes the gate's shutdown. */
+async function holdPhase(): Promise<void> {
   const markSignal = (signal: NodeJS.Signals) => { writeFileSync(`received-${signal}`, ""); };
   process.on("SIGINT", markSignal);
   process.on("SIGTERM", markSignal);
-  writeFileSync("phase-ready", String(process.pid));
+  writeFileSync("phase-pid.tmp", String(process.pid));
+  renameSync("phase-pid.tmp", "phase-ready");
   await waitFor("release-phase");
-  return true;
 }
 
 switch (process.argv[2]) {
   case "build": {
-    if (await holdForSignal("build")) {
+    if (existsSync("hold-build")) {
+      await holdPhase();
       break;
     }
     writeFileSync("build-lock-token", buildLockToken());
@@ -92,14 +90,19 @@ switch (process.argv[2]) {
     break;
   }
   case "workspace": {
-    if (await holdForSignal("workspace")) {
+    if (existsSync("hold-workspace")) {
+      await holdPhase();
       break;
     }
     writeFileSync("reader-lock-token", buildLockToken());
     writeFileSync("reader-build-identity", buildIdentity());
     writeFileSync("reader-ready", "");
+    if (existsSync("hold-reader")) {
+      await holdPhase();
+    }
     await waitFor("test-finished");
     assertBuildIdentity("Package output was mutated while the workspace reader was active.");
+    writeFileSync("reader-finished", "");
     break;
   }
   case "verify-output": {
@@ -109,6 +112,10 @@ switch (process.argv[2]) {
   case "test": {
     await waitFor("reader-ready");
     await waitFor("package-types-finished");
+    // Test startup must still recognize the shared lock after the gate dies.
+    if (existsSync("hold-reader")) {
+      await waitFor("release-phase");
+    }
     try {
       const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run"], { stdio: "inherit" });
       if (result.error !== undefined) {
