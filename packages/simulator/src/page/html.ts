@@ -23,10 +23,20 @@ export const PAGE_HTML = `<!doctype html>
         justify-content: safe center;
         background: #0b0b0c;
       }
+      #preview-status {
+        position: fixed;
+        inset: auto 1rem 1rem;
+        z-index: 1;
+        padding: 0.75rem;
+        background: #242126;
+        color: #f2f2f7;
+        font: 0.875rem system-ui, sans-serif;
+      }
     </style>
   </head>
   <body>
     <main id="deck"></main>
+    <aside id="preview-status" role="status" hidden></aside>
     <script type="module" src="/main.js"></script>
   </body>
 </html>
