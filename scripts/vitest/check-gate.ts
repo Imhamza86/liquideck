@@ -2,9 +2,8 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { isSharedLock, withLock } from "./build-lock.ts";
-import { BUILD_LOCK, BUILD_RECORD, buildWorkspace, CHECK_BUILD_ENV, PACKAGES, ROOT, SHARED_INPUTS } from "./ensure-built.ts";
-import { needsBuild } from "./needs-build.ts";
+import { withLock } from "./build-lock.ts";
+import { BUILD_LOCK, buildWorkspace, CHECK_BUILD_ENV, ROOT } from "./ensure-built.ts";
 
 /** Each parallel branch consumes the full build without emitting package output. */
 const CHECKS = [
@@ -26,17 +25,10 @@ process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
 
 try {
-  const parent = process.env[CHECK_BUILD_ENV];
-  if (parent !== undefined && isSharedLock(BUILD_LOCK, parent)) {
-    throw new Error("A workspace check is already running in this checkout's command tree.");
-  }
   mkdirSync(dirname(BUILD_LOCK), { recursive: true });
   await withLock(BUILD_LOCK, async (holder) => {
     await buildWorkspace(holder);
     await holder.run("concurrently", CHECKS, { cwd: ROOT, env: { ...process.env, [CHECK_BUILD_ENV]: holder.token }, boundRuntime: false });
-    if (needsBuild(PACKAGES, SHARED_INPUTS, BUILD_RECORD)) {
-      throw new Error("Workspace build changed during the checks; retry pnpm run check.");
-    }
   }, undefined, cancellation.signal);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

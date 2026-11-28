@@ -16,8 +16,6 @@ import { fileURLToPath } from "node:url";
 const WAIT_MS = 15 * 60 * 1000;
 /** Delay between ownership checks. */
 const POLL_MS = 100;
-/** Allow commands to shut down before forcing an interrupted group to stop. */
-const STOP_GRACE_MS = 5_000;
 /** A lock can protect readers even after its build has finished. */
 const RECOVERY = "A test run or build may still be running. Delete the lock directory only once no test run or build in this checkout is active, then retry.";
 /** A published owner names its acquisition and, while a command runs, its process group. */
@@ -59,20 +57,12 @@ export interface BuildLock {
   release(): void;
 }
 
-/**
- * Identify a live gate acquisition in this checkout.
- * @internal
- */
-export function isSharedLock(lockDir: string, token: string): boolean {
+/** Verify the gate's readers still have a live process group protecting their output. */
+export function assertSharedLock(lockDir: string, token: string): void {
   const entries = existsSync(lockDir) ? readdirSync(lockDir) : [];
   const match = entries.length === 1 ? OWNER.exec(entries[0] ?? "") : null;
   const group = Number(match?.[2]);
-  return match?.[3] === token && Number.isSafeInteger(group) && group > 0 && isAlive(-group);
-}
-
-/** Verify the gate's readers still have a live process group protecting their output. */
-export function assertSharedLock(lockDir: string, token: string): void {
-  if (!isSharedLock(lockDir, token)) {
+  if (match?.[3] !== token || !Number.isSafeInteger(group) || group <= 0 || !isAlive(-group)) {
     throw new Error("The workspace check does not own the build lock; retry pnpm run check.");
   }
 }
@@ -160,11 +150,8 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: Ab
         throw error;
       }
       let timer: NodeJS.Timeout | undefined;
-      let forceStop: NodeJS.Timeout | undefined;
       const interrupt = (): void => {
-        clearTimeout(timer);
         stopGroup(pgid, signal?.reason === "SIGINT" ? "SIGINT" : "SIGTERM");
-        forceStop = setTimeout(() => { stopGroup(pgid, "SIGKILL"); }, STOP_GRACE_MS);
       };
       signal?.addEventListener("abort", interrupt, { once: true });
       const ended = boundRuntime
@@ -197,7 +184,6 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: Ab
         signal?.throwIfAborted();
       } finally {
         signal?.removeEventListener("abort", interrupt);
-        clearTimeout(forceStop);
       }
     },
     release() {

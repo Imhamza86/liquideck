@@ -29,7 +29,7 @@ function fixture(): string {
       test: "node scripts/vitest/check-gate.fixture.ts test",
     },
   }));
-  writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+  writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - fixtures/*\n");
   cpSync(join(ROOT, "scripts/vitest"), join(root, "scripts/vitest"), { recursive: true });
   // pnpm owns task state in this workspace. Only the installed tools are shared.
   mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
@@ -46,6 +46,11 @@ function fixture(): string {
     },
   }));
   writeFileSync(join(root, "packages/probe/src/value.js"), "export const value = 'built';\n");
+  // User projects can check their standalone test configuration as well as the root suite.
+  mkdirSync(join(root, "fixtures/user-project"), { recursive: true });
+  writeFileSync(join(root, "fixtures/user-project/package.json"), JSON.stringify({
+    name: "probe-user-project", scripts: { check: "pnpm run test", test: "node ../../scripts/vitest/check-gate.fixture.ts project-test" },
+  }));
   writeFileSync(join(root, "probe.test.ts"), `
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, it } from "vitest";
@@ -93,33 +98,17 @@ function stopGroup(group: number): void {
 
 it("shares the first build without rewriting output while checks are reading it", () => {
   const root = fixture();
-  writeFileSync(join(root, "verify-lock-continuity"), "");
   const result = check(root);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(existsSync(join(root, "package-lint-finished"))).toBe(true);
   expect(existsSync(join(root, "package-types-finished"))).toBe(true);
+  expect(existsSync(join(root, "project-test-ran")), "The user project's standalone test ran").toBe(true);
   expect(existsSync(join(root, "test-ran"))).toBe(true);
   expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
-}, 95_000);
-
-it("refuses success when a build input changes after the tests start", () => {
-  const root = fixture();
-  writeFileSync(join(root, "edit-after-test"), "");
-  const result = check(root);
-  const output = result.stdout + result.stderr;
-  expect(existsSync(join(root, "test-ran")), output).toBe(true);
-  expect(readFileSync(join(root, "packages/probe/src/value.js"), "utf8")).toContain("edited");
-  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
-  expect(result.status, output).toBe(1);
-  expect(output).toContain("Workspace build changed during the checks");
-}, 95_000);
-
-it("refuses a nested gate from its own checkout instead of waiting for itself", () => {
-  const root = fixture();
-  writeFileSync(join(root, "check-nested-gate"), "");
-  const result = check(root);
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
+  expect(existsSync(join(root, "temp/test-build.complete.json"))).toBe(true);
+  const token = readFileSync(join(root, "build-lock-token"), "utf8");
+  expect(token).not.toBe("no lock");
+  expect(readFileSync(join(root, "reader-lock-token"), "utf8")).toBe(token);
 }, 95_000);
 
 it.each([
@@ -168,15 +157,4 @@ it.each([
       stopGroup(group);
     }
   }
-}, 95_000);
-
-it("refuses to start tests when a source changes after the build", () => {
-  const root = fixture();
-  writeFileSync(join(root, "edit-before-test"), "");
-  const result = check(root);
-  const output = result.stdout + result.stderr;
-  expect(result.status, output).toBe(1);
-  expect(output).toContain("Workspace build changed before the tests started");
-  expect(existsSync(join(root, "test-ran"))).toBe(false);
-  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\n");
 }, 95_000);

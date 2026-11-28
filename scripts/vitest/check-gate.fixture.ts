@@ -1,12 +1,22 @@
 /** Exercise the gate with a build, a sibling reader and a real Vitest startup. */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
 /** The build output consumed by both Vitest and the sibling check. */
 const DIST = "packages/probe/dist";
 const SOURCE = "packages/probe/src/value.js";
+
+/** Identity and change times expose replacement and rewrites even when bytes match. */
+function buildIdentity(): string {
+  return [DIST, `${DIST}/value.js`, `${DIST}/value.d.ts`].map((path) => {
+    const { ino, ctimeNs } = statSync(path, { bigint: true });
+    return `${String(ino)}:${String(ctimeNs)}`;
+  }).join("\n");
+}
+
 /** A lock acquisition keeps its token even when its recorded process group changes. */
 function buildLockToken(): string {
+  if (!existsSync("temp/test-build.lock")) return "no lock";
   const [owner] = readdirSync("temp/test-build.lock");
   const token = /^owner-\d+-(?:g\d+-)?(.+)$/.exec(owner ?? "")?.[1];
   if (token === undefined) {
@@ -41,12 +51,10 @@ async function holdForSignal(phase: string): Promise<boolean> {
 
 switch (process.argv[2]) {
   case "build": {
-    if (existsSync("verify-lock-continuity")) {
-      writeFileSync("build-lock-token", buildLockToken());
-    }
     if (await holdForSignal("build")) {
       break;
     }
+    writeFileSync("build-lock-token", buildLockToken());
     appendFileSync("builds", "built\n");
     const generation = readFileSync("builds", "utf8").trimEnd().split("\n").length;
     mkdirSync(DIST, { recursive: true });
@@ -56,6 +64,7 @@ switch (process.argv[2]) {
   }
   case "packages": {
     // Model the standalone package check, which reruns the declaration rollup.
+    await waitFor("../../reader-ready");
     appendFileSync("dist/value.d.ts", "// Rewritten by the package check\n");
     writeFileSync("../../package-lint-finished", "");
     writeFileSync("../../package-types-finished", "");
@@ -70,42 +79,33 @@ switch (process.argv[2]) {
     writeFileSync("../../package-types-finished", "");
     break;
   }
+  case "project-test": {
+    readFileSync(`../../${DIST}/value.js`, "utf8");
+    writeFileSync("../../project-test-ran", "");
+    break;
+  }
   case "workspace": {
-    const output = readFileSync(`${DIST}/value.js`, "utf8");
     if (await holdForSignal("workspace")) {
       break;
     }
+    writeFileSync("reader-lock-token", buildLockToken());
+    const before = buildIdentity();
     writeFileSync("reader-ready", "");
-    if (existsSync("verify-lock-continuity") && buildLockToken() !== readFileSync("build-lock-token", "utf8")) {
-      throw new Error("The build and workspace reader had different lock acquisitions.");
-    }
-    if (existsSync("check-nested-gate")) {
-      const nested = spawnSync(process.execPath, ["scripts/vitest/check-gate.ts"], { encoding: "utf8", timeout: 2_000 });
-      if (nested.error !== undefined || nested.status !== 1 || !nested.stderr.includes("already running")) {
-        throw new Error(`The nested gate did not refuse immediately: ${nested.stderr}`, { cause: nested.error });
-      }
-    }
     await waitFor("test-finished");
-    if (readFileSync(`${DIST}/value.js`, "utf8") !== output) {
-      throw new Error("The workspace reader's JavaScript changed during the parallel checks.");
+    if (buildIdentity() !== before) {
+      throw new Error("Package output was mutated while the workspace reader was active.");
     }
     break;
   }
   case "test": {
     await waitFor("reader-ready");
     await waitFor("package-types-finished");
-    if (existsSync("edit-before-test")) {
-      writeFileSync(SOURCE, "export const value = 'edited';\n");
-    }
     try {
       const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run"], { stdio: "inherit" });
       if (result.error !== undefined) {
         throw result.error;
       }
       process.exitCode = result.status ?? 1;
-      if (result.status === 0 && existsSync("edit-after-test")) {
-        writeFileSync(SOURCE, "export const value = 'edited';\n");
-      }
     } finally {
       writeFileSync("test-finished", "");
     }

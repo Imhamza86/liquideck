@@ -71,12 +71,17 @@ export function needsBuild(packagesDir: string, sharedInputs: readonly string[],
 export function writeBuildRecord(packagesDir: string, sharedInputs: readonly string[], record: string, before: readonly PackageRecord[]): void {
   const after = buildInventory(packagesDir, sharedInputs);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error("Build inputs changed during the build; retry the test run.");
-  const missing = after.flatMap((pkg) => pkg.outputs.filter((path) => !existsSync(path)));
+  publishBuildRecord(record, before);
+}
+
+/** Record the inputs a successful build started with, once its promised outputs exist. */
+export function publishBuildRecord(record: string, inputs: readonly PackageRecord[]): void {
+  const missing = inputs.flatMap((pkg) => pkg.outputs.filter((path) => !existsSync(path)));
   if (missing.length > 0) throw new Error(`Build did not produce required outputs: ${missing.join(", ")}`);
   mkdirSync(dirname(record), { recursive: true });
   const temporary = `${record}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify(after));
+    writeFileSync(temporary, JSON.stringify(inputs));
     renameSync(temporary, record);
   } finally {
     rmSync(temporary, { force: true });

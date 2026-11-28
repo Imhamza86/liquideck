@@ -9,16 +9,14 @@ themselves are in `BRIEF.md`; this page is the mechanics.
 pnpm run check
 ```
 
-builds every package once and records its build inputs and required outputs.
-It holds the checkout's test build lock from that build through the concurrent
-package checks, workspace checks and tests. API Extractor checks the committed
-reports and emits the declaration rollups during the build. The parallel package
-checks run lint, type checks and user project layout checks. The gate compares
-the recorded build inputs and checks for required outputs before Vitest runs
-tests and again before reporting success. Retry the gate if either comparison fails.
-These are point-in-time checks. An edit made and reverted between comparisons
-can go undetected. Ctrl-C or SIGTERM stops the active build or checks, and the
-gate keeps the lock until their process group exits.
+builds every package once and writes the test build completion record. It holds
+the checkout's test build lock from the build through the concurrent package
+checks, workspace checks and tests. Vitest uses that same build. API Extractor
+checks the committed reports and emits the declaration rollups during the build.
+The parallel package branch runs framework lint and type checks alongside the
+sample and fixture projects' own checks, including their layout checks.
+On Ctrl-C or SIGTERM the gate forwards the signal to the active command group
+and holds the lock until the group exits.
 
 Linux CI runs a separately defined series of named steps. The local gate also
 runs layout checks for the sample and acceptance decks and `check:sdk-only`.
