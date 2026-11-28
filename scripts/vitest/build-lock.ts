@@ -1,10 +1,9 @@
 /**
- * Serialize test runs and the workspace check in one checkout. A manually
- * started workspace build does not take this lock. Test runs retain ownership
- * through teardown. A lock-owned command runs in its own process group so it
- * keeps ownership after its starter dies. An interrupted gate signals that
- * group and waits for its members before releasing. A reused process or group
- * id can look alive, so a bounded wait reports the owner for manual recovery.
+ * Serialize test runs, their builds, and the workspace check in one checkout.
+ * A manually started workspace build does not take this lock. Test runs retain
+ * ownership until teardown; a build they start runs in its own process group
+ * so it keeps ownership after its starter dies. A reused process or group id
+ * can look alive, so a bounded wait reports the owner for manual recovery.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -12,13 +11,13 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Bound lock contention, build execution, and cleanup of a surviving group. */
+/** Allow a cold build or a test run to finish, but never wait forever. */
 const WAIT_MS = 15 * 60 * 1000;
 /** Delay between ownership checks. */
 const POLL_MS = 100;
-/** A lock can protect readers even after its build has finished. */
+/** A lock can protect a running test even after its build has finished. */
 const RECOVERY = "A test run or build may still be running. Delete the lock directory only once no test run or build in this checkout is active, then retry.";
-/** A published owner names its acquisition and, while a command runs, its process group. */
+/** An owner records its PID and acquisition, plus the group for a supervised build. */
 const OWNER = /^owner-(\d+)-(?:g(\d+)-)?(.+)$/;
 
 /** Only ESRCH proves that a process or process group no longer exists. */
@@ -31,38 +30,22 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** A group may finish before receiving its shutdown signal. */
-function stopGroup(group: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-group, signal);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-      throw error;
-    }
-  }
-}
-
 /** Ownership of the lock, including any build process group it started. */
 export interface BuildLock {
-  /** Identifies this acquisition to readers in a lock-owned command. */
+  /** Identifies this acquisition to the Vitest process launched by the check. */
   readonly token: string;
-  /** Run a command in a recorded process group, waiting for the group to finish. */
-  run(command: string, args: readonly string[], options?: {
-    readonly cwd?: string;
-    readonly env?: NodeJS.ProcessEnv;
-    /** Gate readers retain their own test deadlines while the lock tracks their group. */
-    readonly boundRuntime?: boolean;
-  }): Promise<void>;
+  /** Run a build in a recorded process group, waiting for the group to finish. */
+  run(command: string, args: readonly string[], options?: { cwd?: string; env?: NodeJS.ProcessEnv }): Promise<void>;
   /** Release ownership after the test run and any build process group have ended. */
   release(): void;
 }
 
-/** Verify the gate's readers still have a live process group protecting their output. */
+/** Verify the gate still owns the output its Vitest child is about to use. */
 export function assertSharedLock(lockDir: string, token: string): void {
   const entries = existsSync(lockDir) ? readdirSync(lockDir) : [];
   const match = entries.length === 1 ? OWNER.exec(entries[0] ?? "") : null;
-  const group = Number(match?.[2]);
-  if (match?.[3] !== token || !Number.isSafeInteger(group) || group <= 0 || !isAlive(-group)) {
+  const pid = Number(match?.[1]);
+  if (match?.[3] !== token || !Number.isSafeInteger(pid) || pid <= 0 || !isAlive(pid)) {
     throw new Error("The workspace check does not own the build lock; retry pnpm run check.");
   }
 }
@@ -72,8 +55,8 @@ export function assertSharedLock(lockDir: string, token: string): void {
  * recorded process group also disappears.
  *
  * @param lockDir - Lock location; its parent must already exist.
- * @param waitMs - Maximum time to wait for ownership, a bounded command, or remaining group members.
- * @param signal - Cancellation of lock acquisition and any active command group. An abort reason of SIGINT forwards SIGINT.
+ * @param waitMs - Maximum time to wait for ownership or a build group.
+ * @param signal - Lets an interrupted gate withdraw while waiting for ownership.
  */
 export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: AbortSignal): Promise<BuildLock> {
   const token = randomUUID();
@@ -117,8 +100,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: Ab
 
   return {
     token,
-    async run(command, args, { boundRuntime = true, ...options } = {}) {
-      signal?.throwIfAborted();
+    async run(command, args, options = {}) {
       const runner = fileURLToPath(new URL("./build-process.ts", import.meta.url));
       const child = spawn(process.execPath, [runner, command, ...args], {
         ...options, detached: true, stdio: ["pipe", "inherit", "inherit"],
@@ -136,8 +118,7 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: Ab
         await finished;
         throw new Error(`Could not start ${command}.`);
       }
-      const pgid = child.pid;
-      group = pgid;
+      group = child.pid;
       const nextOwner = `owner-${String(process.pid)}-g${String(group)}-${token}`;
       try {
         renameSync(join(lockDir, owner), join(lockDir, nextOwner));
@@ -150,41 +131,28 @@ export async function acquireLock(lockDir: string, waitMs = WAIT_MS, signal?: Ab
         throw error;
       }
       let timer: NodeJS.Timeout | undefined;
-      const interrupt = (): void => {
-        stopGroup(pgid, signal?.reason === "SIGINT" ? "SIGINT" : "SIGTERM");
-      };
-      signal?.addEventListener("abort", interrupt, { once: true });
-      const ended = boundRuntime
-        ? Promise.race([
+      try {
+        await Promise.race([
           finished,
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               child.unref();
-              reject(new Error(`Build process group ${String(pgid)} exceeded the wait for lock ${lockDir} (${owner}). ${RECOVERY}`));
+              reject(new Error(`Build process group ${String(group)} exceeded the wait for lock ${lockDir} (${owner}). ${RECOVERY}`));
             }, waitMs);
           }),
-        ])
-        : finished;
-      try {
-        await ended.finally(() => { clearTimeout(timer); }).catch((error: unknown) => {
-          // A signalled runner can exit while descendants still use the output.
-          if (signal?.aborted !== true) {
-            throw error;
-          }
-        });
-        const groupDeadline = Date.now() + waitMs;
-        while (isAlive(-pgid)) {
-          if (Date.now() >= groupDeadline) throw new Error(`Build process group ${String(pgid)} is still alive for lock ${lockDir} (${owner}). ${RECOVERY}`);
-          await new Promise((done) => setTimeout(done, POLL_MS));
-        }
-        const idleOwner = `owner-${String(process.pid)}-${token}`;
-        renameSync(join(lockDir, owner), join(lockDir, idleOwner));
-        owner = idleOwner;
-        group = undefined;
-        signal?.throwIfAborted();
+        ]);
       } finally {
-        signal?.removeEventListener("abort", interrupt);
+        clearTimeout(timer);
       }
+      const groupDeadline = Date.now() + waitMs;
+      while (isAlive(-group)) {
+        if (Date.now() >= groupDeadline) throw new Error(`Build process group ${String(group)} is still alive for lock ${lockDir} (${owner}). ${RECOVERY}`);
+        await new Promise((done) => setTimeout(done, POLL_MS));
+      }
+      const idleOwner = `owner-${String(process.pid)}-${token}`;
+      renameSync(join(lockDir, owner), join(lockDir, idleOwner));
+      owner = idleOwner;
+      group = undefined;
     },
     release() {
       if (group !== undefined && isAlive(-group)) {
@@ -211,7 +179,7 @@ export function releaseAfterError(holder: BuildLock, error: unknown): never {
   throw error;
 }
 
-/** Run an action while holding the checkout lock, with optional cancellation of its commands. */
+/** Run an action while holding the checkout lock. */
 export async function withLock<T>(lockDir: string, action: (holder: BuildLock) => T | Promise<T>, waitMs = WAIT_MS, signal?: AbortSignal): Promise<T> {
   const holder = await acquireLock(lockDir, waitMs, signal);
   let result: T;

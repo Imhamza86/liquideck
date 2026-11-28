@@ -85,10 +85,10 @@ async function waitFor(predicate: () => boolean, checkpoint: string): Promise<vo
   }
 }
 
-/** Stop only the disposable gate's group if an assertion prevents normal shutdown. */
-function stopGroup(group: number): void {
+/** Stop only a disposable process or group if an assertion prevents normal shutdown. */
+function stop(pid: number): void {
   try {
-    process.kill(-group, "SIGKILL");
+    process.kill(pid, "SIGKILL");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
       throw error;
@@ -96,10 +96,46 @@ function stopGroup(group: number): void {
   }
 }
 
+/** Pause the owner inside a filesystem boundary so the signal precedes its next decision. */
+function pauseGateAtRename(root: string, suffix: string): string {
+  const preload = join(root, "pause-gate.mjs");
+  writeFileSync(preload, `
+import children from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const { renameSync, existsSync, writeFileSync } = fs;
+const { spawn } = children;
+const delay = new Int32Array(new SharedArrayBuffer(4));
+fs.renameSync = (from, to) => {
+  if (to.endsWith(${JSON.stringify(suffix)})) {
+    writeFileSync("rename-ready", "");
+    const deadline = Date.now() + 10_000;
+    while (!existsSync("resume-rename")) {
+      if (Date.now() >= deadline) throw new Error("The gate test did not release the rename.");
+      Atomics.wait(delay, 0, 0, 10);
+    }
+  }
+  renameSync(from, to);
+};
+children.spawn = (command, args, options) => {
+  if (command === "concurrently" || args.includes("concurrently")) {
+    writeFileSync("parallel-started", "");
+  }
+  return spawn(command, args, options);
+};
+syncBuiltinESMExports();
+`);
+  return preload;
+}
+
 it("shares the first build without rewriting output while checks are reading it", () => {
   const root = fixture();
   const result = check(root);
   expect(result.status, result.stdout + result.stderr).toBe(0);
+  const output = spawnSync(process.execPath, ["scripts/vitest/check-gate.fixture.ts", "verify-output"], {
+    cwd: root, encoding: "utf8",
+  });
+  expect(output.status, output.stderr).toBe(0);
   expect(existsSync(join(root, "package-lint-finished"))).toBe(true);
   expect(existsSync(join(root, "package-types-finished"))).toBe(true);
   expect(existsSync(join(root, "project-test-ran")), "The user project's standalone test ran").toBe(true);
@@ -112,49 +148,84 @@ it("shares the first build without rewriting output while checks are reading it"
 }, 95_000);
 
 it.each([
-  { phase: "build", signal: "SIGTERM", status: 143 },
-  { phase: "workspace", signal: "SIGINT", status: 130 },
-  { phase: "workspace", signal: "SIGTERM", status: 143 },
-] as const)("forwards $signal during $phase and retains the lock through shutdown", async ({ phase, signal, status }) => {
+  { phase: "before the parallel checks", suffix: "/test-build.complete.json", startsChecks: false },
+  { phase: "during lock release", suffix: ".released", startsChecks: true },
+])("reports an interrupt $phase", async ({ suffix, startsChecks }) => {
+  const root = fixture();
+  const preload = pauseGateAtRename(root, suffix);
+  const gate = spawn(process.execPath, ["--import", preload, "scripts/vitest/check-gate.ts"], {
+    cwd: root,
+    detached: true,
+    env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
+    stdio: "ignore",
+  });
+  let exited = false;
+  gate.once("exit", () => { exited = true; });
+  try {
+    await waitFor(() => exited || existsSync(join(root, "rename-ready")), "lock or record rename");
+    expect(exited).toBe(false);
+    expect(gate.kill("SIGTERM")).toBe(true);
+    writeFileSync(join(root, "resume-rename"), "");
+    await waitFor(() => exited, "interrupted gate shutdown");
+    expect(existsSync(join(root, "parallel-started")), "The gate launched the parallel checks").toBe(startsChecks);
+    expect(gate.exitCode).toBe(143);
+    expect(existsSync(join(root, "temp/test-build.lock"))).toBe(false);
+  } finally {
+    if (gate.pid !== undefined) {
+      stop(-gate.pid);
+    }
+  }
+}, 95_000);
+
+it.each([
+  { phase: "build", signal: "SIGTERM", status: 143, target: "gate" },
+  { phase: "workspace", signal: "SIGINT", status: 130, target: "group" },
+  { phase: "workspace", signal: "SIGTERM", status: 143, target: "gate" },
+] as const)("handles $signal to the $target during $phase", async ({ phase, signal, status, target }) => {
   const root = fixture();
   const lock = join(root, "temp/test-build.lock");
   // pnpm may also forward SIGTERM to its children while responding to SIGINT.
   const received = (): boolean => existsSync(join(root, `received-${signal}`)) || existsSync(join(root, "received-SIGTERM"));
   const release = join(root, "release-phase");
   writeFileSync(join(root, `hold-${phase}`), "");
-  // Signal the Node entry point in the pnpm script, which owns the checkout lock.
+  // Isolate the test's foreground group so a terminal-style signal cannot hit Vitest.
   const gate = spawn(process.execPath, ["scripts/vitest/check-gate.ts"], {
     cwd: root,
+    detached: true,
     env: { ...process.env, PATH: `${join(root, "node_modules/.bin")}:${process.env["PATH"] ?? ""}` },
     stdio: "ignore",
   });
   let exited = false;
   gate.once("exit", () => { exited = true; });
-  let group: number | undefined;
+  const group = gate.pid;
+  let leaf: number | undefined;
   try {
+    if (group === undefined) {
+      throw new Error("The fixture gate did not start.");
+    }
     await waitFor(() => exited || existsSync(join(root, "phase-ready")), `${phase} startup`);
     expect(exited, `The gate exited before ${phase} startup`).toBe(false);
-    const [owner] = readdirSync(lock);
-    const activeGroup = Number(/-g(\d+)-/.exec(owner ?? "")?.[1]);
-    expect(activeGroup).toBeGreaterThan(0);
-    group = activeGroup;
-    expect(gate.kill(signal)).toBe(true);
+    leaf = Number(readFileSync(join(root, "phase-ready"), "utf8"));
+    expect(leaf).toBeGreaterThan(0);
+    const owner = readdirSync(lock);
+    process.kill(target === "group" ? -group : group, signal);
     await waitFor(() => exited || received(), `${signal} delivery`);
     expect(received(), `The gate exited without delivering an interrupt to ${phase}`).toBe(true);
     expect(exited).toBe(false);
-    expect(() => process.kill(-activeGroup, 0)).not.toThrow();
-    expect(readdirSync(lock)).toEqual([owner]);
+    expect(readdirSync(lock)).toEqual(owner);
 
     writeFileSync(release, "");
     await waitFor(() => exited, "gate shutdown");
     expect(gate.exitCode).toBe(status);
     expect(existsSync(lock)).toBe(false);
-    expect(() => process.kill(-activeGroup, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
-    group = undefined;
+    expect(() => process.kill(leaf ?? 0, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    leaf = undefined;
   } finally {
-    gate.kill("SIGKILL");
     if (group !== undefined) {
-      stopGroup(group);
+      stop(-group);
+    }
+    if (leaf !== undefined && leaf > 0) {
+      stop(leaf);
     }
   }
 }, 95_000);

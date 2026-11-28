@@ -15,8 +15,10 @@ checks, workspace checks and tests. Vitest uses that same build. API Extractor
 checks the committed reports and emits the declaration rollups during the build.
 The parallel package branch runs framework lint and type checks alongside the
 sample and fixture projects' own checks, including their layout checks.
-On Ctrl-C or SIGTERM the gate forwards the signal to the active command group
-and holds the lock until the group exits.
+The build and checks run in the gate's foreground process group, so Ctrl-C
+reaches them directly. The gate replaces pnpm's script shell so it can
+receive and forward SIGTERM to the active launcher. It reports an interrupted
+exit for either signal.
 
 Linux CI runs a separately defined series of named steps. The local gate also
 runs layout checks for the sample and acceptance decks and `check:sdk-only`.

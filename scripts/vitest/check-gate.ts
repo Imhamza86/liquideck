@@ -1,6 +1,8 @@
 /** Build once and keep that workspace output reserved for all gate readers. */
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 import { withLock } from "./build-lock.ts";
 import { BUILD_LOCK, buildWorkspace, CHECK_BUILD_ENV, ROOT } from "./ensure-built.ts";
@@ -8,33 +10,68 @@ import { BUILD_LOCK, buildWorkspace, CHECK_BUILD_ENV, ROOT } from "./ensure-buil
 /** Each parallel branch consumes the full build without emitting package output. */
 const CHECKS = [
   "--success", "all", "--names", "packages,workspace,test", "--prefix", "[{name}]",
-  "pnpm run check:packages", "pnpm run check:workspace", "pnpm run test",
+  "pnpm run check:packages", "pnpm run check:workspace",
 ];
 
 /** Carry the interrupt across lock acquisition, build and parallel checks. */
 const cancellation = new AbortController();
 
-/** Forward the first terminal interrupt and preserve its conventional exit status. */
+/** The phase's direct child relays signals according to pnpm or concurrently's rules. */
+let activeChild: ChildProcess | undefined;
+
+/** Preserve the first interrupt's status. Ctrl-C reaches the foreground child directly. */
 function interrupt(signal: NodeJS.Signals): void {
   if (!cancellation.signal.aborted) {
     process.exitCode = signal === "SIGINT" ? 130 : 143;
     cancellation.abort(signal);
   }
+  // pnpm can address SIGTERM only to the gate, including after an earlier Ctrl-C.
+  if (signal === "SIGTERM") {
+    activeChild?.kill(signal);
+  }
 }
 process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
 
+/** Let the next poll dispatch signals queued during a synchronous filesystem operation. */
+async function dispatchSignals(): Promise<void> {
+  // The first immediate can run in the same turn as the operation that queued it.
+  await setImmediate();
+  await setImmediate();
+  cancellation.signal.throwIfAborted();
+}
+
+/** Run a gate phase in the foreground group and let its launcher manage its children. */
+async function runCommand(command: string, args: readonly string[]): Promise<void> {
+  await dispatchSignals();
+  const child = spawn(command, args, { cwd: ROOT, stdio: "inherit" });
+  activeChild = child;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => {
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(`${command} failed (exit ${String(code)}, signal ${String(signal)}).`));
+        }
+      });
+    });
+    cancellation.signal.throwIfAborted();
+  } finally {
+    activeChild = undefined;
+  }
+}
+
 try {
   mkdirSync(dirname(BUILD_LOCK), { recursive: true });
   await withLock(BUILD_LOCK, async (holder) => {
-    await buildWorkspace(holder);
-    await holder.run("concurrently", CHECKS, { cwd: ROOT, env: { ...process.env, [CHECK_BUILD_ENV]: holder.token }, boundRuntime: false });
+    await buildWorkspace(() => runCommand("pnpm", ["run", "build"]));
+    await runCommand("concurrently", [...CHECKS, `${CHECK_BUILD_ENV}=${holder.token} pnpm run test`]);
   }, undefined, cancellation.signal);
+  await dispatchSignals();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(error === cancellation.signal.reason ? `Workspace check interrupted by ${message}.` : message);
+  console.error(cancellation.signal.aborted ? `Workspace check interrupted by ${String(cancellation.signal.reason)}.` : message);
   process.exitCode ??= 1;
-} finally {
-  process.off("SIGINT", interrupt);
-  process.off("SIGTERM", interrupt);
 }

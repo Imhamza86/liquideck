@@ -14,6 +14,13 @@ function buildIdentity(): string {
   }).join("\n");
 }
 
+/** Compare with the reader's starting snapshot, including after all branches exit. */
+function assertBuildIdentity(message: string): void {
+  if (buildIdentity() !== readFileSync("reader-build-identity", "utf8")) {
+    throw new Error(message);
+  }
+}
+
 /** A lock acquisition keeps its token even when its recorded process group changes. */
 function buildLockToken(): string {
   if (!existsSync("temp/test-build.lock")) return "no lock";
@@ -44,7 +51,7 @@ async function holdForSignal(phase: string): Promise<boolean> {
   const markSignal = (signal: NodeJS.Signals) => { writeFileSync(`received-${signal}`, ""); };
   process.on("SIGINT", markSignal);
   process.on("SIGTERM", markSignal);
-  writeFileSync("phase-ready", "");
+  writeFileSync("phase-ready", String(process.pid));
   await waitFor("release-phase");
   return true;
 }
@@ -89,12 +96,14 @@ switch (process.argv[2]) {
       break;
     }
     writeFileSync("reader-lock-token", buildLockToken());
-    const before = buildIdentity();
+    writeFileSync("reader-build-identity", buildIdentity());
     writeFileSync("reader-ready", "");
     await waitFor("test-finished");
-    if (buildIdentity() !== before) {
-      throw new Error("Package output was mutated while the workspace reader was active.");
-    }
+    assertBuildIdentity("Package output was mutated while the workspace reader was active.");
+    break;
+  }
+  case "verify-output": {
+    assertBuildIdentity("Package output was mutated before the parallel checks finished.");
     break;
   }
   case "test": {

@@ -79,14 +79,14 @@ export async function prepareTestRun(lock: string, prepare: (holder: BuildLock) 
 
 /** Replace the previous output under the lock and return the inputs the build started with. */
 async function cleanBuild(
-  packagesDir: string, sharedInputs: readonly string[], record: string, holder: BuildLock, build: (holder: BuildLock) => void | Promise<void>,
+  packagesDir: string, sharedInputs: readonly string[], record: string, build: () => void | Promise<void>,
 ): Promise<ReturnType<typeof buildInventory>> {
   rmSync(record, { force: true });
   const before = buildInventory(packagesDir, sharedInputs);
   for (const dir of packageDirectories(packagesDir)) {
     rmSync(join(dir, "dist"), { recursive: true, force: true });
   }
-  await build(holder);
+  await build();
   return before;
 }
 
@@ -95,9 +95,9 @@ async function runBuild(holder: BuildLock): Promise<void> {
   await holder.run("pnpm", ["run", "build"], { cwd: ROOT });
 }
 
-/** Rebuild and record the workspace before its gate starts any readers. */
-export async function buildWorkspace(holder: BuildLock): Promise<void> {
-  const inputs = await cleanBuild(PACKAGES, SHARED_INPUTS, BUILD_RECORD, holder, runBuild);
+/** Rebuild and record the workspace while the gate holds the checkout lock. */
+export async function buildWorkspace(build: () => Promise<void>): Promise<void> {
+  const inputs = await cleanBuild(PACKAGES, SHARED_INPUTS, BUILD_RECORD, build);
   publishBuildRecord(BUILD_RECORD, inputs);
 }
 
@@ -106,7 +106,7 @@ async function buildIfNeeded(
   packagesDir: string, sharedInputs: readonly string[], record: string, holder: BuildLock, build: (holder: BuildLock) => void | Promise<void>,
 ): Promise<void> {
   if (needsBuild(packagesDir, sharedInputs, record)) {
-    const inputs = await cleanBuild(packagesDir, sharedInputs, record, holder, build);
+    const inputs = await cleanBuild(packagesDir, sharedInputs, record, () => build(holder));
     writeBuildRecord(packagesDir, sharedInputs, record, inputs);
   }
 }
