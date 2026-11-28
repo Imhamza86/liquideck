@@ -33,7 +33,7 @@
  * @see https://pnpm.io/settings#overrides for the tarballs standing in for the registry.
  * @see https://pnpm.io/settings#allowbuilds for the install scripts a project allows, read only from `pnpm-workspace.yaml`.
  * @see https://www.typescriptlang.org/tsconfig/#extends for how a base's options merge.
- * @see https://vite.dev/config/server-options#server-open for `BROWSER=none` keeping the browser shut.
+ * @see ../../packages/simulator/src/open-preview.ts for `BROWSER=none` keeping the browser shut.
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
@@ -127,7 +127,7 @@ async function startDev(cwd: string): Promise<{ origin: string; output: () => st
     if (failed !== undefined) {
       throw new Error(`pnpm run dev could not be started: ${failed.message}`);
     }
-    const match = /http:\/\/localhost:\d+/.exec(stripVTControlCharacters(output));
+    const match = /http:\/\/127\.0\.0\.1:\d+/.exec(stripVTControlCharacters(output));
     if (match !== null) {
       return { origin: match[0], output: () => stripVTControlCharacters(output), stop };
     }
