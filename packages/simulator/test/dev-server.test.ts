@@ -306,6 +306,14 @@ describe("the dev server", () => {
           const authorization = `Bearer ${new URLSearchParams(launch.url().hash.slice(1)).get(PREVIEW_FIELD) ?? ""}`;
           const answer = await getAs(address, `/__liquideck/secrets/${name}`, { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
           expect(answer).toEqual({ status: 200, body: SENTINEL });
+          // A file under the old raw-name format is never read, even for the authorized
+          // preview: the page gets the ordinary instruction to store the secret.
+          await writeFile(join(relocated, "legacyKey"), SENTINEL, { mode: 0o600 });
+          const legacy = await getAs(address, "/__liquideck/secrets/legacyKey", { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
+          expect(legacy).toEqual({
+            status: 404,
+            body: "Copy it, then run `pbpaste | pnpm exec liquideck-secrets set legacyKey` in the deck's project.",
+          });
           const trapped = await getAs(address, "/__liquideck/secrets/trapped", { "Sec-Fetch-Site": "same-origin", Authorization: authorization });
           expect(trapped.status).toBe(500);
           expect(trapped.body).toContain("Secret file must be a regular file with exactly one link");
