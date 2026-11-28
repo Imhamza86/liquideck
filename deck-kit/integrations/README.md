@@ -102,8 +102,14 @@ it again with `pbpaste | pnpm exec liquideck-secrets set <name>`, using the
 exact name the deck declares.
 Then push the deck again (`pnpm run push:deck` in a starter project) and
 restart any running simulator. The installed deck keeps its bundled store
-code until a new build is pushed. The old files stay in the store for
-installed deck log redaction.
+code until a new build is pushed.
+
+After storing each secret again, delete the old files from
+`~/.config/liquideck/secrets/`. Old files have the secret name as the entire
+filename, such as `mactsApiKey`. Keep the current files, whose names start
+with `v1-` followed by lowercase hex digits. If a credential may have
+appeared in a log, replace it with its provider and store the replacement
+using the same command.
 
 ## Permissions the user sees
 

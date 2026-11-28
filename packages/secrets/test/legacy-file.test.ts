@@ -1,5 +1,5 @@
-/** Legacy credentials still protect a real mount's diagnostics during an upgrade. */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+/** A mounted deck uses only current-format files, including when it prepares diagnostics. */
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STREAM_DECK_PLUS_XL, at, defineDeck, defineKeptSource, defineSource, key, liveWorld, mountDeck, page } from "@liquideck/core";
@@ -7,9 +7,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { storeSecret, userSecrets } from "../src/user-secrets.js";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open), readFile: vi.fn(actual.readFile) };
+});
+
 let home: string;
 
 beforeEach(async () => {
+  vi.clearAllMocks();
   home = await mkdtemp(join(tmpdir(), "liquideck-log-home-"));
   vi.stubEnv("HOME", home);
 });
@@ -19,20 +25,19 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-it.each(["legacy only", "replaced during upgrade"])("protects a credential in a kept-data diagnostic when %s", async (scenario) => {
+it.each(["legacy only", "replaced during upgrade"])("never reads the legacy file when %s", async (scenario) => {
   const name = "apiToken";
-  const legacy = 'fixture-legacy-"token';
   const current = "fixture-current-token";
   const folder = join(home, ".config", "liquideck", "secrets");
+  const legacyFile = join(folder, name);
   await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, name), legacy, { mode: 0o600 });
-  await storeSecret("ApiToken", "fixture-other-spelling");
+  await writeFile(legacyFile, "fixture-legacy-token", { mode: 0o600 });
   const replaced = scenario === "replaced during upgrade";
   if (replaced) {
     await storeSecret(name, current);
   }
 
-  // A malformed kept record can echo a credential from before this mount.
+  // A malformed kept record exercises the mount's diagnostic path as well as lookup for a fetch.
   const kept = defineKeptSource({ name: "kept", shape: { n: "integer" }, initial: { n: 0 } });
   const received: string[] = [];
   const source = defineSource({ name: "source", cadenceMs: 1_000, secrets: [name], shape: {}, fetch: ({ secrets }) => {
@@ -45,7 +50,7 @@ it.each(["legacy only", "replaced during upgrade"])("protects a credential in a 
     return view.data(kept);
   }, show: () => null });
   const world = liveWorld({ secrets: userSecrets, kept: {
-    read: () => Promise.resolve(JSON.stringify({ n: replaced ? `${legacy} ${current}` : legacy })),
+    read: () => Promise.resolve(JSON.stringify({ n: "not an integer" })),
     write: () => Promise.resolve(),
   } });
   const deck = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, view)])] }), {
@@ -56,13 +61,13 @@ it.each(["legacy only", "replaced during upgrade"])("protects a credential in a 
     if (replaced) {
       await expect.poll(() => received).toEqual([current]);
     } else {
-      await expect.poll(() => lines.join("\n")).toContain('needs the secret "apiToken"');
+      await expect.poll(() => lines.join("\n")).toContain("pbpaste | pnpm exec liquideck-secrets set apiToken");
       expect(received).toEqual([]);
     }
-    expect(lines.join("\n")).toContain("[secret apiToken");
-    expect(lines.join("\n")).not.toContain(legacy);
-    expect(lines.join("\n")).not.toContain(JSON.stringify(legacy).slice(1, -1));
-    expect(lines.join("\n")).not.toContain(current);
+    const opened = vi.mocked(open).mock.calls.map(([path]) => path);
+    expect(opened).toContain(join(folder, "v1-617069546f6b656e"));
+    expect(opened).not.toContain(legacyFile);
+    expect(vi.mocked(readFile).mock.calls.map(([path]) => path)).not.toContain(legacyFile);
   } finally {
     deck.stop();
   }

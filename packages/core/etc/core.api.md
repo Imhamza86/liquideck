@@ -732,7 +732,6 @@ export type ScalarKind = "integer" | "number" | "string" | "boolean";
 export interface SecretStore {
     howToStore(name: string): string;
     read(name: string): Promise<string | undefined>;
-    readAdditionalLogValues?(name: string): Promise<readonly string[]>;
 }
 
 // @public

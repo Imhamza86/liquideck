@@ -34,17 +34,6 @@ export interface SecretStore {
   read(name: string): Promise<string | undefined>;
 
   /**
-   * Additional values a mount must protect in diagnostics for a declared name,
-   * such as a credential kept in an older store format. Core retains these
-   * alongside the current value for redaction and never supplies them to a
-   * fetch, feed or action. A store with only current values can omit this.
-   *
-   * @param name - The same declared name passed to {@link SecretStore.read}.
-   * @returns Values to redact in addition to the current value.
-   */
-  readAdditionalLogValues?(name: string): Promise<readonly string[]>;
-
-  /**
    * How a person stores a secret in this store, as a sentence for the
    * failure a missing one causes: the command to run, never a value.
    *
