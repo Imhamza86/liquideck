@@ -17,10 +17,9 @@
  * other than the scenario's; if either is found, the turn is stopped before
  * the agent does any work. Its shell commands run in Claude Code's sandbox
  * (see `session-sandbox.ts`); a session whose sandbox cannot start exits
- * before the turn. A successful reply requires a clean child exit, and a
- * reported failure remains the outcome even if later results update its
- * accounting. A result must cover all work in the stream and preserve the
- * session's accumulated cost. Stdout remains in the transcript for diagnosis. A turn starts
+ * before the turn. The stream must establish the intended session and account
+ * for all of its work before a successful reply can be published. Stdout
+ * remains in the transcript for diagnosis. A turn starts
  * from the prepared project or a snapshot from the last clean recorded turn.
  * Once a child starts, only clean evidence publication releases its claim on the run.
  */
@@ -28,19 +27,14 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-import { isRecord } from "../fixtures/scenario.ts";
-import { agentArgs, agentSessionEnv, runClaude, sessionProblems } from "./claude.ts";
+import { agentArgs, agentSessionEnv, runClaude } from "./claude.ts";
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
 import type { RunPaths, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import { agentSettings, sandboxPlaces } from "./session-sandbox.ts";
 import { assertPreparedSubject, assertRecordedSubject, freezeSubject, TURN_RECOVERY, withTurnClaim } from "./subject-end.ts";
 import type { TurnClaim } from "./subject-end.ts";
-
-/** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
-function definedOnly(fields: Record<string, string | undefined>): Record<string, string> {
-  return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
-}
+import { turnStream } from "./turn-stream.ts";
 
 /** Report the command's required arguments with its usage exit status. */
 function reportUsage(): void {
@@ -52,11 +46,6 @@ function reportUsage(): void {
 function reportFailedTurn(diagnostic: string): void {
   console.error(`${diagnostic}\n${TURN_RECOVERY}`);
   process.exitCode = 1;
-}
-
-/** The human-readable result, with the full frame as a fallback diagnostic. */
-function resultReply(result: Record<string, unknown>): string {
-  return typeof result["result"] === "string" ? result["result"] : JSON.stringify(result);
 }
 
 /** Admit against the record read under the claim and release it after clean publication. */
@@ -73,10 +62,15 @@ async function runTurn(paths: RunPaths, said: string | undefined, sentence: stri
     await assertPreparedSubject(paths, record);
   } else {
     await assertRecordedSubject(paths, record);
+    if (typeof record.sessionId !== "string" || record.sessionId.trim() === "") {
+      throw new Error(`The recorded turns lack a session identity to resume. ${TURN_RECOVERY}`);
+    }
   }
   const { model } = scenario;
   const startedAt = new Date();
-  const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown>; failure?: Record<string, unknown> } = { problems: [] };
+  // An older record may already include an underreported cost. Keep the highest known total.
+  const before = record.turns.reduce((highest, turn) => Math.max(highest, turn.costUsd), 0);
+  const stream = turnStream(model, record.sessionId, before);
   const env = agentSessionEnv(paths);
   // The temporary root is under /tmp, which the system may have emptied since the run was prepared.
   await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
@@ -87,88 +81,34 @@ async function runTurn(paths: RunPaths, said: string | undefined, sentence: stri
     env,
     input: line,
     onSpawn: claim.markSpawned,
-    onLine: (text) => {
-      const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);
-      if (!isRecord(message)) {
-        return true;
-      }
-      const type = message["type"];
-      const subtype = message["subtype"];
-      if (type === "system" && subtype === "init") {
-        facts.sessionId = String(message["session_id"]);
-        facts.version = String(message["claude_code_version"]);
-        facts.model = String(message["model"]);
-        facts.problems = sessionProblems(message, model);
-        return facts.problems.length === 0;
-      }
-      if (type === "result") {
-        // The latest result carries the final accounting. Only an explicit error can update the failure diagnostic.
-        facts.result = message;
-        if (message["is_error"] === true) {
-          facts.failure = message;
-        }
-      } else if (type !== "rate_limit_event" && !(type === "system" && subtype === "status")) {
-        // Passive status can follow accounting. Further work, including tool and task events,
-        // needs a fresh result before the stream can establish a clean turn.
-        delete facts.result;
-      }
-      return true;
-    },
+    onLine: stream.onLine,
   });
   const endedMs = Date.now();
   await appendFile(paths.transcript, output.stdout.endsWith("\n") || output.stdout === "" ? output.stdout : `${output.stdout}\n`);
-  const refusal = facts.problems.length === 0 ? undefined : `stopped: the session is not the one the scenario measures:\n${facts.problems.map((problem) => `  ${problem}`).join("\n")}`;
-  if (output.streamError !== undefined) {
-    const { lineNumber, cause } = output.streamError;
-    reportFailedTurn(`the turn failed reading stdout line ${String(lineNumber)}: ${String(cause)}\n${output.stderr}`);
+  const { evidence, failure } = stream.finish(output);
+  if (evidence === undefined) {
+    reportFailedTurn(failure);
     return;
   }
-  if (output.inputError !== undefined) {
-    // An incomplete prompt can still have a startup diagnostic on stdout.
-    reportFailedTurn([`the turn failed writing its prompt (exit ${String(output.code)}): ${output.inputError}`, refusal ?? output.stdout.trim(), output.stderr].filter(Boolean).join("\n"));
-    return;
-  }
-  if (refusal !== undefined || output.stopRequested === true) {
-    reportFailedTurn(refusal ?? `the turn was stopped (exit ${String(output.code)}):\n${output.stderr}`);
-    return;
-  }
-  const { failure, result } = facts;
-  const failureDiagnostic = failure === undefined ? undefined : `the turn reported a failure (exit ${String(output.code)}):\n${resultReply(failure)}\n${output.stderr}`;
-  // A reported success is provisional until a normal zero exit. An explicit failure can still carry diagnostic accounting.
-  if (result === undefined || (failure === undefined && (output.code !== 0 || result["is_error"] !== false))) {
-    reportFailedTurn(`the turn ended without a successful result (exit ${String(output.code)}):\n${failureDiagnostic ?? output.stderr}`);
-    return;
-  }
-  const costUsd = result["total_cost_usd"];
-  const modelTurns = result["num_turns"];
-  if (typeof costUsd !== "number" || !Number.isFinite(costUsd) || costUsd < 0 || typeof modelTurns !== "number" || !Number.isSafeInteger(modelTurns) || modelTurns < 0) {
-    const accounting = "the terminal result lacks valid total_cost_usd or num_turns";
-    reportFailedTurn(failureDiagnostic === undefined ? `${accounting}:\n${output.stderr}` : `${failureDiagnostic}\n${accounting}`);
-    return;
-  }
-  // The session cannot undo recorded spend, even if an older runner let a later total regress.
-  const before = record.turns.reduce((highest, turn) => Math.max(highest, turn.costUsd), 0);
-  if (costUsd < before) {
-    const accounting = `the terminal result reports cumulative cost US$${String(costUsd)} below the recorded US$${String(before)}`;
-    reportFailedTurn(failureDiagnostic === undefined ? `${accounting}:\n${output.stderr}` : `${failureDiagnostic}\n${accounting}`);
-    return;
-  }
+  const { sessionId, version, costUsd, modelTurns, reply } = evidence;
   const turn: TurnRecord = { line, startedAt: startedAt.toISOString(), durationMs: endedMs - startedAt.getTime(), costUsd, modelTurns, isError: failure !== undefined };
   const next = {
     ...record,
-    ...definedOnly({ sessionId: record.sessionId ?? facts.sessionId, claudeCodeVersion: record.claudeCodeVersion ?? facts.version, model: record.model ?? facts.model }),
+    sessionId,
+    ...(record.claudeCodeVersion === undefined && version !== undefined ? { claudeCodeVersion: version } : {}),
+    model: record.model ?? model,
     turns: [...record.turns, turn],
   };
-  if (failureDiagnostic !== undefined) {
+  if (failure !== undefined) {
     await writeRunRecord(paths, next);
-    reportFailedTurn(failureDiagnostic);
+    reportFailedTurn(failure);
     return;
   }
   const subjectEnd = await freezeSubject(paths, new Date(endedMs).toISOString());
   const turnNumber = next.turns.length;
   await writeRunRecord(paths, { ...next, subjectEnd: { ...subjectEnd, turnNumber } });
   await claim.release();
-  console.log(resultReply(result));
+  console.log(reply);
   console.error(
     `turn ${String(turnNumber)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${(turn.costUsd - before).toFixed(2)} (US$${turn.costUsd.toFixed(2)} so far)`,
   );
