@@ -138,8 +138,10 @@ const opening = defineActions({
  * parsed: a space in a path made of segments, as in
  * `omnifocus:///perspective/Due Soon`, is sent as `%20`, while a URL whose
  * path is not made of segments, such as a `mailto:` URL, keeps the space.
- * The run fails, and the deck logs `openUrl failed: …`, when macOS cannot
- * open the URL, such as when no app handles its scheme.
+ * The run succeeds when `/usr/bin/open` exits successfully. The app can
+ * still fail to resolve the intended item after macOS accepts the URL.
+ * A failed command, such as when no app handles the scheme, is logged as
+ * `openUrl failed: …`.
  *
  * macOS only, as the deck is. In the simulator nothing opens: the run
  * fails and the deck logs `openUrl failed: …`, in the browser's console.
@@ -168,8 +170,8 @@ const opening = defineActions({
  *
  * // src/keys/rings.tsx: a ring's hold opens Forecast.
  * hold: openForecast(),
- * // src/keys/cascade.tsx: a task's Open key opens the task.
- * tap: ({ task }) => openTask(task.id),
+ * // src/keys/cascade.tsx: close the row after the launch command succeeds.
+ * tap: () => openTask(task.id).whenWorked(cascade.close()),
  * ```
  *
  * @param url - The URL to open: absolute, with a scheme, not `file:`.

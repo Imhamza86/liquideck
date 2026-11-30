@@ -212,9 +212,9 @@ unit is unverified. Otherwise the deck chooses the window.
 **For completing a task.** `completeTask(taskId)` returns the task's id,
 name and `completed`.
 
-**For opening the app.** `openItem(id)` activates OmniFocus and opens one
-task, project, folder or tag by id (it opens an `omnifocus:///` URL for the
-item). That serves the cascade, which knows the task it shows. There is no
+**For opening the app.** `openItem(id)` requests that OmniFocus open one
+task, project, folder or tag by ID using an `omnifocus:///` URL. That serves
+the cascade, which knows the task it shows. There is no
 call that opens a perspective such as Forecast, so opening on a _state_ is
 route 3 here too. `focusOn(name)` narrows the window to a project or
 folder and is not that.
@@ -256,8 +256,9 @@ scheme, named in the source with this paragraph as its reason:
   agree to, never an assumed prerequisite.
 - `omnifocus:///past`, `omnifocus:///today` and `omnifocus:///soon` are
   documented for iOS only; do not rely on them on the Mac.
-- `omnifocus:///task/<id>` opens one task; `@ofocus/sdk`'s `openItem`
-  wraps this.
+- `omnifocus:///task/<id>` targets one task. Refuse `""`, `.` and `..` on
+  press and encode the ID as one path segment with `encodeURIComponent`.
+  `@ofocus/sdk`'s `openItem` wraps the task URL.
 
 `openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
 Services, not an Apple event, so no Automation prompt is expected for it;

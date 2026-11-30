@@ -2,7 +2,8 @@
  * The cascade: a container over row 1 that shows the open list's tasks, one
  * key each, while a ring has it open. Tapping a task chooses it, and the
  * row becomes what can be done to it: Done, Open, Back. Open closes the
- * row once the task has opened in OmniFocus, and keeps it if it cannot.
+ * row after the launch command succeeds. A refused press or failed command
+ * leaves the selected task visible. The command gives no item confirmation.
  *
  * The container is keyed by the open list, and the chosen task is its own
  * UI state, made in `content`: opening another list starts afresh, and the

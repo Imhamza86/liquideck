@@ -417,8 +417,9 @@ they change, with `defineActions`, which names each by its key.
 turn and does not wait for the one before. A step that must wait until an
 action's run has worked, such as ending a mode once the keys that leave a call
 were sent, is that action's follow-on, given by the press with `whenWorked`.
-The cascade's Open closes the row once the task has opened, and keeps it when
-OmniFocus cannot open it:
+The cascade's Open closes the row after the launch command succeeds. A
+refused press or a failed command leaves the selected task visible.
+OmniFocus can still fail to resolve the task after macOS accepts the URL.
 
 From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
 
@@ -494,8 +495,8 @@ knowledge: never import or call `openUrl` or construct an app URL in
 The Open key calls `openTask` in a tap function. An empty id, `.` or `..`
 refuses the press before any action starts, leaving the selected task visible.
 A test sees it as it sees any action, in `fired` with the URL as the
-payload, and nothing opens; a failed open reaches the deck's log as
-`openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
+payload, and nothing opens. A failed launch command reaches the deck's log
+as `openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is
 not a URL with a scheme, or a `file:` URL, so a test catches it. A deck's own action is never named `openUrl`, since a
 test tells actions apart by name. Which gesture opens an app is in
 `build-a-key`, step 3.

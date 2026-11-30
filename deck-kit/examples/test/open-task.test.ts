@@ -25,7 +25,7 @@ test.for([".", "..", ""])("refuses %j on Open without firing an action or closin
   expect(live.key(1, 0).texts).toContain("Send the invoice");
 });
 
-test("opens a task with path delimiters in its id as one encoded segment", async () => {
+test("requests a task URL with path delimiters in its id encoded in one segment", async () => {
   const live = await chooseTask("../../forecast?#%2e");
   await live.key(1, 2).tap();
 

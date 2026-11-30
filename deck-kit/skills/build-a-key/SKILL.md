@@ -79,9 +79,9 @@ is not running`. Write it, usually the export's own word. The deck cannot
   Nobody writes a process for it, and no action of the deck's own is named
   `openUrl`. The app's URL is the source's knowledge, so name it here,
   `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
-  `encodeURIComponent` around each value from data. Encoding leaves `.` and
-  `..` as they are, and the URL resolves them (`omnifocus:///task/..` opens
-  `omnifocus:///`), so refuse a value that can be one of them.
+  `encodeURIComponent` around each value from data. For a task ID, refuse
+  `""`, `.` and `..` before encoding. An empty segment names no task, and
+  URL parsing resolves dot segments even after encoding.
   `openUrl` cannot observe whether the target app opened the intended item
   after macOS accepts the URL. Never promise an automatic fallback for that
   failure; offer a separate gesture for a manual fallback.
@@ -255,9 +255,10 @@ hold, down, up })`:
   step that must wait for an action to have worked is not a later item of the
   list: it is that action's follow-on, given with `whenWorked`, which the
   deck performs once the run has worked and drops if it fails:
-  `openTask(task.id).whenWorked(cascade.close())` closes the cascade once the
-  task has opened (`the-model` says more). It
-  may be a function of what `read` returned and the view: `tap: ({ task }) => task && completeTask(task.id)`.
+  `tap: () => openTask(task.id).whenWorked(cascade.close())` checks the
+  captured task's ID on press and closes the cascade after the launch
+  command succeeds. A press function may also use what `read` returned and
+  the view: `tap: ({ task }) => task && completeTask(task.id)`.
 - `down` and `up` return effects too. `down` happens as the key goes down,
   before the release says whether it is a tap or a hold; `up` happens on
   every release, after the `tap` or `hold`. Every press of one push is handed
@@ -682,8 +683,8 @@ From [`test/cascade.test.ts`](../../examples/test/cascade.test.ts):
  * The cascade, as the design says: a tap on a ring lays its list over
  * row 1; a tap on a task offers Done, Open and Back; Done hides the task at
  * once, because `completeTask` expects it gone, and a refusal brings it
- * back; Open opens the task in OmniFocus and closes the row once it has
- * opened, keeping the task on the row when it cannot. Twenty seconds with no
+ * back. Open closes the row after the launch command succeeds. A failed
+ * launch command leaves the selected task visible. Twenty seconds with no
  * tap closes the row.
  */
 import { openUrl } from "@liquideck/core";
@@ -709,7 +710,7 @@ describe("the cascade", () => {
     expect(words(live.key(1, 0).texts)).toContain("Send the invoice");
   });
 
-  test("opens the task in OmniFocus on Open, and closes the row once it has opened", async ({ live }) => {
+  test("requests the task URL on Open and closes the row after the launch command succeeds", async ({ live }) => {
     await live.key(0, 0).tap();
     await live.key(1, 0).tap();
     await live.key(1, 2).tap();
@@ -720,7 +721,7 @@ describe("the cascade", () => {
     expect(live.key(1, 0).shows).toBeNull();
   });
 
-  test("keeps the task on the row when OmniFocus cannot open it", async ({ live }) => {
+  test("keeps the task on the row when the launch command fails", async ({ live }) => {
     await live.key(0, 0).tap();
     await live.key(1, 0).tap();
     await live.key(1, 2).tap();
