@@ -3,10 +3,8 @@
  * The examples can finish import-time setup, but any operation that would
  * reach the host fails through the deck's usual source or action handling.
  */
-import { realpathSync } from "node:fs";
-import { findPackageJSON } from "node:module";
-import { dirname, isAbsolute, relative, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { createIdResolver, defaultExternalConditions } from "vite";
 import type { Plugin } from "vite";
@@ -138,6 +136,32 @@ function realPath(path: string): string {
   }
 }
 
+/**
+ * The folder of the deck's package, or the deck's own folder without a manifest.
+ * The deck may be named as Vite accepts it, such as without its extension, so
+ * only its folders are looked up.
+ */
+function projectFolder(deckModule: string): string {
+  const own = dirname(deckModule);
+  let folder = own;
+  while (!existsSync(join(folder, "package.json"))) {
+    if (dirname(folder) === folder) {
+      return own;
+    }
+    folder = dirname(folder);
+  }
+  return folder;
+}
+
+/** An SDK that exports nothing for a platform has no entry there; Vite throws instead. */
+async function entryOrNone<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A source file in the deck's package, excluding installed dependencies. */
 function isProjectSource(project: string, importer: string | undefined): boolean {
   if (importer === undefined || !isAbsolute(importer) || importer.split("/").includes("node_modules")) {
@@ -166,10 +190,10 @@ export function previewModules(deckModule: string): Plugin {
     configureServer({ config, environments: { client } }) {
       // Vite reports importers by their real paths, so a symlinked checkout or
       // temporary folder must be compared by its real path too.
-      project = realpathSync(dirname(findPackageJSON(pathToFileURL(deckModule)) ?? deckModule));
+      project = realPath(projectFolder(deckModule));
       // A scan lookup gives the actual entry path before dependency optimization.
       const browserImport = createIdResolver(config, { scan: true });
-      resolveBrowserSdk = (importer) => browserImport(client, OMNIFOCUS_SDK, importer);
+      resolveBrowserSdk = (importer) => entryOrNone(browserImport(client, OMNIFOCUS_SDK, importer));
       // Compare the real client result with the SDK's native entry. Disable
       // browser fields, browser conditions, and TS paths only for the comparison.
       const nodeOptions = { conditions: [...defaultExternalConditions], mainFields: [], scan: true, tsconfigPaths: false };
@@ -179,11 +203,11 @@ export function previewModules(deckModule: string): Plugin {
         if (resolved === undefined) {
           return true;
         }
-        if (await nodeImport(client, OMNIFOCUS_SDK, importer, true) !== undefined) {
+        if (await entryOrNone(nodeImport(client, OMNIFOCUS_SDK, importer, true)) !== undefined) {
           return false;
         }
         const resolveNodeEntry = isRequire ? nodeRequire : nodeImport;
-        return resolved === await resolveNodeEntry(client, OMNIFOCUS_SDK, importer);
+        return resolved === await entryOrNone(resolveNodeEntry(client, OMNIFOCUS_SDK, importer));
       };
     },
     configEnvironment(name) {
@@ -196,7 +220,7 @@ export function previewModules(deckModule: string): Plugin {
           if (id !== OMNIFOCUS_SDK) {
             return undefined;
           }
-          const resolved = await this.resolve(id, importer, { kind, skipSelf: true });
+          const resolved = await entryOrNone(this.resolve(id, importer, { kind, skipSelf: true }));
           // Bundle the fallback at the requesting dependency so both import
           // and require keep the resolution context that selected it.
           return await shouldStandInForSdk(importer, resolved?.id, kind.startsWith("require"))

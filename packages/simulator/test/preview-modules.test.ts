@@ -208,6 +208,19 @@ describe("browser preview modules", () => {
     });
   });
 
+  it("starts when the deck is named without its extension", async () => {
+    await withTemporaryProject(async (project) => {
+      await writeFile(join(project, "deck.ts"), "export const ready = true;");
+      const server = await startDevServer({ deckModule: join(project, "deck"), secretStore: noSecrets, open: false, port: 0 });
+      try {
+        const origin = server.resolvedUrls?.local[0];
+        await expect(servedModule(origin, `/@fs${join(project, "deck.ts")}`)).resolves.toContain("ready");
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
   it("loads an optimized browser export alongside an unused server helper", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
@@ -379,6 +392,25 @@ describe("browser preview modules", () => {
         const sdk = join(project, "node_modules", "@ofocus", "sdk");
         await writeFile(join(sdk, "package.json"), '{"name":"@ofocus/sdk","type":"module","exports":{"browser":"./browser.js","default":"./index.js"}}');
         await writeFile(join(sdk, "browser.js"), 'export const queryTasks = async () => "conditional browser fixture data";');
+      }, route);
+    });
+
+    it.each(["browser", "node"] as const)("handles an SDK exported only under the %s condition", async (condition) => {
+      await withEntry(`
+        import { queryTasks } from "@ofocus/sdk";
+        export const query = () => queryTasks();
+      `, async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{ query(): Promise<unknown> }>(origin, entry);
+        if (condition === "browser") {
+          await expect(fixture.query()).resolves.toBe("browser-only fixture data");
+        } else {
+          await expect(fixture.query()).rejects.toThrow("@ofocus/sdk.queryTasks is unavailable in the simulator preview.");
+        }
+      }, async (project) => {
+        await installOmniFocusSdk(project);
+        const sdk = join(project, "node_modules", "@ofocus", "sdk");
+        await writeFile(join(sdk, "package.json"), JSON.stringify({ name: "@ofocus/sdk", type: "module", exports: { [condition]: "./only.js" } }));
+        await writeFile(join(sdk, "only.js"), "export const queryTasks = async () => \"browser-only fixture data\";");
       }, route);
     });
 
