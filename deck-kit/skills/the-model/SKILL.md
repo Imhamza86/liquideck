@@ -378,7 +378,8 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          key({ show: () => word("Open", GREY), tap: openTask(task.id).whenWorked(cascade.close()) }),
+          // A bad id refuses the Open press while the selected task stays visible.
+          key({ show: () => word("Open", GREY), tap: () => openTask(task.id).whenWorked(cascade.close()) }),
           key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];
       }
@@ -422,7 +423,8 @@ OmniFocus cannot open it:
 From [`src/keys/cascade.tsx`](../../examples/src/keys/cascade.tsx):
 
 ```tsx
-          key({ show: () => word("Open", GREY), tap: openTask(task.id).whenWorked(cascade.close()) }),
+          // A bad id refuses the Open press while the selected task stays visible.
+          key({ show: () => word("Open", GREY), tap: () => openTask(task.id).whenWorked(cascade.close()) }),
 ```
 
 The follow-on is performed once the run has worked, after what the run
@@ -471,8 +473,14 @@ export const { completeTask } = defineActions({
 /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
 export const openForecast = () => openUrl("omnifocus:///forecast");
 
-/** One task, by the id OmniFocus gave it. */
-export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+/** One task, by the id OmniFocus gave it, or a refusal before any action is made. */
+export const openTask = (id: string) => {
+  // An empty segment names no task, and URL parsing resolves dot segments even after encoding.
+  if (id === "" || id === "." || id === "..") {
+    throw new RangeError(`${JSON.stringify(id)} is not a task id.`);
+  }
+  return openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+};
 ```
 
 **Opening a URL** is an action the framework ships, so no deck writes a
@@ -483,6 +491,8 @@ The curator calls `openUrl` in `src/sources/` and exports a named action
 helper that keys import. An app's URL scheme, paths and parameters are app
 knowledge: never import or call `openUrl` or construct an app URL in
 `src/keys/`, even when opening is the key's only job.
+The Open key calls `openTask` in a tap function. An empty id, `.` or `..`
+refuses the press before any action starts, leaving the selected task visible.
 A test sees it as it sees any action, in `fired` with the URL as the
 payload, and nothing opens; a failed open reaches the deck's log as
 `openUrl failed: …`. `openUrl(url)` throws a `TypeError` for a value that is

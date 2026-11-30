@@ -58,7 +58,8 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          key({ show: () => word("Open", GREY), tap: openTask(task.id).whenWorked(cascade.close()) }),
+          // A bad id refuses the Open press while the selected task stays visible.
+          key({ show: () => word("Open", GREY), tap: () => openTask(task.id).whenWorked(cascade.close()) }),
           key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];
       }

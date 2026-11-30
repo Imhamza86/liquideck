@@ -128,8 +128,9 @@ const opening = defineActions({
  * `openTask` does, so a `/`, `?` or `#` in it stays inside one segment of
  * the path. It leaves `.` and `..` as they are, and the URL still resolves
  * them: an id of `..` makes `omnifocus:///task/..`, which opens as
- * `omnifocus:///`. So refuse a value that can be `.` or `..` before writing
- * it in, as `openTask` does.
+ * `omnifocus:///`. An empty id also names no task. Refuse these ids before
+ * writing them in, as `openTask` does. Call the helper in the press function
+ * so an invalid id refuses the press before any action starts.
  *
  * The action does not depend on `PATH`: its run calls `/usr/bin/open` by
  * that absolute path, so it works wherever the `PATH` is minimal, as it is in
@@ -158,8 +159,10 @@ const opening = defineActions({
  * // src/sources/omnifocus.ts
  * export const openForecast = () => openUrl("omnifocus:///forecast");
  * export const openTask = (id: string) => {
- *   // Encoding keeps a `/`, `?` or `#` inside the id; it leaves `.` and `..`, which the URL would resolve.
- *   if (id === "." || id === "..") throw new RangeError(`${JSON.stringify(id)} is not a task id.`);
+ *   // An empty segment names no task, and URL parsing resolves dot segments even after encoding.
+ *   if (id === "" || id === "." || id === "..") {
+ *     throw new RangeError(`${JSON.stringify(id)} is not a task id.`);
+ *   }
  *   return openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
  * };
  *

@@ -108,5 +108,11 @@ export const { completeTask } = defineActions({
 /** Forecast shows past due and due today together; the Mac has no URL for one state alone. */
 export const openForecast = () => openUrl("omnifocus:///forecast");
 
-/** One task, by the id OmniFocus gave it. */
-export const openTask = (id: string) => openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+/** One task, by the id OmniFocus gave it, or a refusal before any action is made. */
+export const openTask = (id: string) => {
+  // An empty segment names no task, and URL parsing resolves dot segments even after encoding.
+  if (id === "" || id === "." || id === "..") {
+    throw new RangeError(`${JSON.stringify(id)} is not a task id.`);
+  }
+  return openUrl(`omnifocus:///task/${encodeURIComponent(id)}`);
+};
