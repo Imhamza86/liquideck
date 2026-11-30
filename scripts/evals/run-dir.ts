@@ -167,6 +167,8 @@ export function runPaths(dir: string): RunPaths {
 export interface SubjectEnd {
   readonly at: string;
   readonly manifestSha256: string;
+  /** One-based position of the turn that published this snapshot, absent in older evidence. */
+  readonly turnNumber?: number;
 }
 
 /** One turn of the agent's session: the user's line and what Claude Code reported for it. */

@@ -96,14 +96,18 @@ export async function assertSubjectUnchanged(paths: RunPaths, end: SubjectEnd | 
 }
 
 /**
- * Admit only the last accounted project state. A fresh run gets a separate
- * baseline so a failed first attempt cannot become grading evidence.
+ * Admit only a snapshot published by the last recorded turn. A fresh run
+ * gets a separate baseline so a failed first attempt cannot become grading evidence.
  *
  * @internal
  */
 export async function assertTurnSubject(paths: RunPaths, record: RunRecord): Promise<void> {
-  if (record.subjectEnd !== undefined || record.turns.length > 0) {
-    await assertSubjectUnchanged(paths, record.subjectEnd);
+  const { subjectEnd, turns } = record;
+  if (subjectEnd !== undefined || turns.length > 0) {
+    if (turns.length === 0 || subjectEnd?.turnNumber !== turns.length) {
+      throw new Error("The subject-end snapshot is not from the last recorded turn.");
+    }
+    await assertSubjectUnchanged(paths, subjectEnd);
     return;
   }
   const file = join(paths.dir, "subject-start.json");

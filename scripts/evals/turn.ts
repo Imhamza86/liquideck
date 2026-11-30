@@ -20,17 +20,17 @@
  * before the turn. A successful reply requires a clean child exit, and a
  * reported failure remains the outcome even if later results update its
  * accounting. Stdout remains in the transcript for diagnosis. A turn starts
- * from the prepared project or the last recorded snapshot. The scoring
- * snapshot advances only with a recorded turn.
+ * from the prepared project or a snapshot from the last recorded turn.
+ * One invocation owns the run from record read through evidence publication.
  */
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
 import { agentArgs, agentSessionEnv, runClaude, sessionProblems } from "./claude.ts";
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
-import type { TurnRecord } from "./run-dir.ts";
+import type { RunPaths, TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
 import { assertTurnSubject, beginScoring, freezeSubject } from "./subject-end.ts";
 import { agentSettings, sandboxPlaces } from "./session-sandbox.ts";
@@ -40,18 +40,22 @@ function definedOnly(fields: Record<string, string | undefined>): Record<string,
   return Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
-const root = new URL("../../", import.meta.url).pathname;
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { sentence: { type: "string" } } });
-const [dir, said] = positionals;
-const paths = dir === undefined ? undefined : runPaths(dir);
-const record = paths === undefined ? undefined : await readRunRecord(paths);
-const scenario = record === undefined ? undefined : await readAgentScenario(join(root, "scenarios", record.scenario));
-const line = values.sentence === undefined ? said : scenario?.sentences[Number(values.sentence) - 1];
-
-if (paths === undefined || record === undefined || scenario === undefined || line === undefined || line === "" || (values.sentence !== undefined && said !== undefined)) {
+/** Report the command's required arguments with its usage exit status. */
+function reportUsage(): void {
   console.error('usage: node scripts/evals/turn.ts <run-dir> "<what the user says>" | --sentence <n, from 1>');
   process.exitCode = 2;
-} else {
+}
+
+/** Admit and publish one turn while the caller owns the run's evidence. */
+async function runTurn(paths: RunPaths, said: string | undefined, sentence: string | undefined): Promise<void> {
+  const root = new URL("../../", import.meta.url).pathname;
+  const record = await readRunRecord(paths);
+  const scenario = await readAgentScenario(join(root, "scenarios", record.scenario));
+  const line = sentence === undefined ? said : scenario.sentences[Number(sentence) - 1];
+  if (line === undefined || line === "") {
+    reportUsage();
+    return;
+  }
   const { model } = scenario;
   const startedAt = new Date();
   const facts: { sessionId?: string; version?: string; model?: string; problems: string[]; result?: Record<string, unknown>; failure?: Record<string, unknown> } = { problems: [] };
@@ -119,13 +123,14 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
       modelTurns: typeof result["num_turns"] === "number" ? result["num_turns"] : 0,
       isError: failure !== undefined,
     };
-    // Grading can use a new snapshot only with the outcome and accounting of the same closed attempt.
+    // The record publishes the snapshot's provenance with the accounting of the same closed attempt.
     const subjectEnd = await freezeSubject(paths, new Date(endedMs).toISOString());
+    const turnNumber = record.turns.length + 1;
     await writeRunRecord(paths, {
       ...record,
       ...definedOnly({ sessionId: record.sessionId ?? facts.sessionId, claudeCodeVersion: record.claudeCodeVersion ?? facts.version, model: record.model ?? facts.model }),
       turns: [...record.turns, turn],
-      subjectEnd,
+      subjectEnd: { ...subjectEnd, turnNumber },
     });
     const reported = failure ?? result;
     const reply = typeof reported["result"] === "string" ? reported["result"] : JSON.stringify(reported);
@@ -137,7 +142,31 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
     }
     const before = record.turns.at(-1)?.costUsd ?? 0;
     console.error(
-      `turn ${String(record.turns.length + 1)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${(turn.costUsd - before).toFixed(2)} (US$${turn.costUsd.toFixed(2)} so far)`,
+      `turn ${String(turnNumber)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${(turn.costUsd - before).toFixed(2)} (US$${turn.costUsd.toFixed(2)} so far)`,
     );
+  }
+}
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { sentence: { type: "string" } } });
+const [dir, said] = positionals;
+if (dir === undefined || (values.sentence !== undefined && said !== undefined)) {
+  reportUsage();
+} else {
+  const paths = runPaths(dir);
+  const lock = join(paths.dir, "turn.lock");
+  // Atomic creation admits one owner on the physical run path. A surviving claim
+  // may still have a child writing to this run, so only its owner can release it.
+  try {
+    await mkdir(lock, { mode: 0o700 });
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error("Refusing turn: another invocation owns this run or left a turn.lock. Let an active turn finish. If it was killed, leave the lock in place, prepare a new run directory with prepare.ts and replay the scenario.", { cause });
+    }
+    throw cause;
+  }
+  try {
+    await runTurn(paths, said, values.sentence);
+  } finally {
+    await rmdir(lock);
   }
 }

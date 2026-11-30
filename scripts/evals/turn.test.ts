@@ -1,13 +1,14 @@
 /** Turn admission preserves prior evidence until launch, and turn finalization owns the child's evidence. */
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { runClaude } from "./claude.ts";
 import { runPaths } from "./run-dir.ts";
-import type { RunPaths } from "./run-dir.ts";
+import type { RunPaths, TurnRecord } from "./run-dir.ts";
 import type { sandboxPlaces } from "./session-sandbox.ts";
 import { assertScored, assertSubjectUnchanged, freezeSubject, OBSERVER_CWD, recordScored } from "./subject-end.ts";
 
@@ -33,8 +34,7 @@ const originalExitCode = process.exitCode;
 
 /** The installed-project boundary of a fresh synthetic run, before any session starts. */
 async function preparedSubject(): Promise<RunPaths> {
-  await mkdir(join(OBSERVER_CWD, "temp"), { recursive: true });
-  const dir = await mkdtemp(join(OBSERVER_CWD, "temp", "turn-prerequisites-"));
+  const dir = await mkdtemp(join(tmpdir(), "turn-prerequisites-"));
   temporary.push(dir);
   const paths = runPaths(dir);
   await mkdir(paths.project);
@@ -50,8 +50,9 @@ async function scoredSubject() {
   const paths = await preparedSubject();
   const { readRunRecord, writeRunRecord } = await import("./run-dir.ts");
   const source = join(paths.project, "source.ts");
-  const end = await freezeSubject(paths, new Date().toISOString());
-  await writeRunRecord(paths, { ...await readRunRecord(paths), subjectEnd: end });
+  const end = { ...await freezeSubject(paths, new Date().toISOString()), turnNumber: 1 };
+  const retainedTurn: TurnRecord = { line: "earlier prompt", startedAt: end.at, durationMs: 0, costUsd: 0, modelTurns: 1, isError: false };
+  await writeRunRecord(paths, { ...await readRunRecord(paths), turns: [retainedTurn], subjectEnd: end });
   await writeFile(paths.transcript, "retained transcript\n");
   const retained = [source, paths.record, paths.transcript, join(paths.dir, "subject-end.json")];
   for (const name of ["results.json", "mechanical-results.json", "window-claims.json"]) {
@@ -63,7 +64,7 @@ async function scoredSubject() {
   await recordScored(paths, end, results);
   retained.push(join(paths.dir, "sealed-scored.json"));
   const bytes = () => Promise.all(retained.map((file) => readFile(file).catch(() => Buffer.from("MISSING RETAINED EVIDENCE"))));
-  return { paths, end, results, bytes };
+  return { paths, end, results, bytes, retainedTurn };
 }
 
 beforeEach(() => {
@@ -138,7 +139,7 @@ it("records only the closed turn's final cumulative result, freezes finished bac
     const recorded = await readRunRecord(paths);
     expect(recorded.turns).toHaveLength(sentence);
     expect(recorded.turns.at(-1)).toMatchObject({ line: scenario.sentences[sentence - 1], costUsd: sentence * 2.5, modelTurns: sentence * 3, isError: false });
-    expect(recorded.subjectEnd).toBeDefined();
+    expect(recorded.subjectEnd?.turnNumber).toBe(sentence);
     if (recorded.subjectEnd !== undefined) { await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined(); }
     expect(await readFile(artifact, "utf8")).toBe(`background finished turn ${String(sentence)}\n`);
     vi.resetModules();
@@ -223,7 +224,7 @@ if (${String(output.closeInput === true)}) {
 }
 
 it("delivers each stdout line once and records a successful result without a final newline", async () => {
-  const { paths } = await scoredSubject();
+  const { paths, retainedTurn } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const first = '{"type":"assistant"}';
   const result = '{"type":"result","result":"stand-in success","total_cost_usd":1.25,"num_turns":2}';
@@ -233,6 +234,7 @@ it("delivers each stdout line once and records a successful result without a fin
 
   expect(delivered).toEqual([first, result]);
   expect((await readRunRecord(paths)).turns).toEqual([
+    retainedTurn,
     expect.objectContaining({ line: "sentinel prompt", costUsd: 1.25, modelTurns: 2, isError: false }),
   ]);
   expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${first}\n${result}\n`);
@@ -240,7 +242,7 @@ it("delivers each stdout line once and records a successful result without a fin
 });
 
 it.each([false, true])("rejects a provisional success and refuses grading its unrecorded project changes (final newline: %s)", async (newline) => {
-  const { paths } = await scoredSubject();
+  const { paths, retainedTurn } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const recordBefore = await readFile(paths.record);
   const manifest = join(paths.dir, "subject-end.json");
@@ -256,7 +258,7 @@ it.each([false, true])("rejects a provisional success and refuses grading its un
     expect(report).toHaveBeenCalledWith(expect.stringContaining("the turn ended without a result (exit 17)"));
     expect(reply).not.toHaveBeenCalled();
     const recorded = await readRunRecord(paths);
-    expect(recorded.turns).toEqual([]);
+    expect(recorded.turns).toEqual([retainedTurn]);
     expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${result}\n`);
     expect(await readFile(join(paths.project, "child-ran.txt"), "utf8")).toBe("stand-in artifact");
     // Exercise the scorer's own admission check against the evidence the CLI left behind.
@@ -331,8 +333,89 @@ it("retries an unrecorded first attempt that left the project unchanged", async 
   await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined();
 });
 
+it.each([0, 1])("refuses a snapshot from an older unrecorded attempt with %s earlier turns", async (earlierTurns) => {
+  const paths = await preparedSubject();
+  const { readRunRecord, writeRunRecord } = await import("./run-dir.ts");
+  // The older runner froze the project before deciding whether it could account for the attempt.
+  const previous = { line: "earlier prompt", startedAt: new Date().toISOString(), durationMs: 0, costUsd: 1, modelTurns: 1, isError: false };
+  await writeFile(join(paths.project, "unaccounted.txt"), "written by the unrecorded attempt");
+  const subjectEnd = await freezeSubject(paths, new Date().toISOString());
+  await writeRunRecord(paths, { ...await readRunRecord(paths), turns: earlierTurns === 0 ? [] : [previous], subjectEnd });
+  await writeFile(paths.transcript, '{"type":"assistant"}\n');
+  const evidence = () => Promise.all([paths.record, paths.transcript, join(paths.dir, "subject-end.json")].map((file) => readFile(file)));
+  const before = await evidence();
+  const result = '{"type":"result","result":"stand-in success","total_cost_usd":2,"num_turns":1}';
+  await standInTurn(paths, result, { noProjectWrites: true });
+
+  await expect(import("./turn.ts")).rejects.toThrow(/Refusing turn[\s\S]*prepare\.ts[\s\S]*replay/i);
+
+  expect(isolated.launch).not.toHaveBeenCalled();
+  expect(await evidence()).toEqual(before);
+});
+
+it("refuses overlap before launching or recording another invocation's project changes", async () => {
+  const paths = await preparedSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const alias = join(paths.dir, "run-alias");
+  await symlink(paths.dir, alias, "dir");
+  const atLauncher = Promise.withResolvers<undefined>();
+  const allowFailure = Promise.withResolvers<undefined>();
+  const firstFrame = '{"type":"assistant"}\n';
+  const secondFrame = '{"type":"result","result":"second invocation","total_cost_usd":1,"num_turns":1}';
+  isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
+  isolated.launch.mockImplementationOnce(async () => {
+    atLauncher.resolve(undefined);
+    await allowFailure.promise;
+    await writeFile(join(paths.project, "unaccounted.txt"), "written by the first invocation");
+    return { code: 17, stdout: firstFrame, stderr: "no result" };
+  });
+  const first = import("./turn.ts");
+  isolated.launch.mockImplementationOnce(async (_args, options) => {
+    allowFailure.resolve(undefined);
+    await first;
+    options.onLine?.(secondFrame);
+    return { code: 0, stdout: secondFrame, stderr: "" };
+  });
+
+  try {
+    await Promise.race([atLauncher.promise, first]);
+    // Ownership belongs to the physical run even when the second caller enters through an alias.
+    process.argv[2] = alias;
+    vi.resetModules();
+    const overlap = await import("./turn.ts").then(() => undefined, (error: unknown) => error);
+    // If the second launcher was admitted, it waited for the first failure and then returned success without editing.
+    const record = await readRunRecord(paths);
+    expect(record.turns, "an unrecorded invocation's output must never acquire another turn's accounting").toEqual([]);
+    expect(overlap).toHaveProperty("message", expect.stringMatching(/Refusing turn[\s\S]*owns this run/i));
+    expect(isolated.launch).toHaveBeenCalledOnce();
+  } finally {
+    allowFailure.resolve(undefined);
+    await first;
+  }
+
+  expect(await readFile(paths.transcript, "utf8")).toBe(firstFrame);
+  await expect(assertSubjectUnchanged(paths, (await readRunRecord(paths)).subjectEnd)).rejects.toThrow(/no subject-end snapshot/);
+  vi.resetModules();
+  await expect(import("./turn.ts")).rejects.toThrow(/project must match[\s\S]*prepare\.ts[\s\S]*replay/i);
+  expect(isolated.launch).toHaveBeenCalledOnce();
+});
+
+it("leaves an abandoned ownership claim in place and directs recovery to a fresh run", async () => {
+  const paths = await preparedSubject();
+  const lock = join(paths.dir, "turn.lock");
+  await mkdir(lock);
+  const recordBefore = await readFile(paths.record);
+  isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
+
+  await expect(import("./turn.ts")).rejects.toThrow(/owns this run[\s\S]*prepare\.ts[\s\S]*replay/i);
+
+  expect(isolated.launch).not.toHaveBeenCalled();
+  expect(await readFile(paths.record)).toEqual(recordBefore);
+  await expect(mkdir(lock)).rejects.toThrow(/EEXIST/);
+});
+
 it.each([false, true])("preserves an initial session refusal when a matching init follows (final newline: %s)", async (newline) => {
-  const { paths } = await scoredSubject();
+  const { paths, retainedTurn } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const { readAgentScenario } = await import("./scenario.ts");
   const { model } = await readAgentScenario(join(OBSERVER_CWD, "scenarios", "omnifocus-counts"));
@@ -349,7 +432,7 @@ it.each([false, true])("preserves an initial session refusal when a matching ini
     expect(process.exitCode).toBe(1);
     expect(report).toHaveBeenCalledWith(expect.stringContaining('the session runs "wrong-stand-in-model"'));
     expect(reply).not.toHaveBeenCalled();
-    expect((await readRunRecord(paths)).turns).toEqual([]);
+    expect((await readRunRecord(paths)).turns).toEqual([retainedTurn]);
     expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${refused}\n${suffix}${newline ? "" : "\n"}`);
     expect(delivered).toEqual([refused]);
   } finally {
@@ -359,7 +442,7 @@ it.each([false, true])("preserves an initial session refusal when a matching ini
 });
 
 it("records the child's unterminated failure result after a provisional success", async () => {
-  const { paths } = await scoredSubject();
+  const { paths, retainedTurn } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const early = '{"type":"result","result":"early success","total_cost_usd":1,"num_turns":1,"is_error":false}';
   const failure = '{"type":"result","result":"terminal failure","total_cost_usd":2,"num_turns":3,"is_error":true}';
@@ -369,7 +452,7 @@ it("records the child's unterminated failure result after a provisional success"
   try {
     await import("./turn.ts");
 
-    expect((await readRunRecord(paths)).turns).toEqual([expect.objectContaining({ costUsd: 2, modelTurns: 3, isError: true })]);
+    expect((await readRunRecord(paths)).turns).toEqual([retainedTurn, expect.objectContaining({ costUsd: 2, modelTurns: 3, isError: true })]);
     expect(process.exitCode).toBe(1);
     expect(report).toHaveBeenCalledWith(expect.stringMatching(/exit 17[\s\S]*terminal failure[\s\S]*stand-in stderr/));
     expect(reply).not.toHaveBeenCalled();
@@ -403,7 +486,7 @@ it("retains a startup failure and both child streams when writing the prompt bre
 });
 
 it("preserves a reported failure and records the closed attempt's final accounting and project", async () => {
-  const { paths } = await scoredSubject();
+  const { paths, retainedTurn } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const reportedError = '{"type":"result","result":"stand-in error","total_cost_usd":1,"num_turns":1,"is_error":true}';
   const result = '{"type":"result","result":"stand-in must not succeed","total_cost_usd":5,"num_turns":3,"is_error":false}';
@@ -414,7 +497,7 @@ it("preserves a reported failure and records the closed attempt's final accounti
     await import("./turn.ts");
 
     const recorded = await readRunRecord(paths);
-    expect(recorded.turns).toEqual([expect.objectContaining({ costUsd: 5, modelTurns: 3, isError: true })]);
+    expect(recorded.turns).toEqual([retainedTurn, expect.objectContaining({ costUsd: 5, modelTurns: 3, isError: true })]);
     expect(process.exitCode).toBe(1);
     expect(report).toHaveBeenCalledWith(expect.stringMatching(/exit 0[\s\S]*stand-in error[\s\S]*stand-in stderr/));
     expect(reply).not.toHaveBeenCalled();

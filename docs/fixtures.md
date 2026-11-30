@@ -320,10 +320,18 @@ The supervisor sees a successful reply only after the child exits with status
 zero. A result that reports a failure sets the recorded outcome and its
 diagnostic. The last result supplies the cumulative cost and model-turn count.
 The scoring snapshot advances only when the turn is recorded. Before launch,
-`turn.ts` checks the project against the last recorded snapshot, or against
-the prepared project captured at the first launch. If an unrecorded attempt
-changes the project, grading and later turns in that run refuse it. Use
-`prepare.ts` with a new run name and replay the scenario.
+`turn.ts` checks the project against the snapshot published by the last
+recorded turn, or against the prepared project captured at the first launch.
+An older snapshot without a recorded turn number cannot be used to resume.
+If an unrecorded attempt changes the project, grading and later turns in that
+run refuse it. Use `prepare.ts` with a new run name and replay the scenario.
+
+One invocation owns the run until it finishes publishing the transcript,
+snapshot and record. If another invocation holds `turn.lock`, let it finish
+before retrying. If the owner was killed, leave `turn.lock` in place and use
+`prepare.ts` with a new run name to replay the scenario. A surviving child can
+still write to the old run.
+
 After a session is refused, the runner still collects stdout for
 `transcript.jsonl`. A prompt write or stdout parsing failure leaves that
 transcript available and reports the failure with the child's stderr.
