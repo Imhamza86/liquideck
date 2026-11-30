@@ -25,7 +25,7 @@ in this document:
 | Current repository contracts and teaching | `origin/main`, `fbd2432b9f74c48dd6dbafeab6e93db501586239`, also this work's starting HEAD |
 | jsx-13–15 kept code and recorded classifications | `origin/baseline-4`, `16b5d119d022a65f02f8bab0b6b96cd8d7b0d6fb`, under `scenarios/omnifocus-counts/results/` ([tree](https://github.com/mike-north/liquideck/tree/16b5d119d022a65f02f8bab0b6b96cd8d7b0d6fb/scenarios/omnifocus-counts/results)) |
 | jsx-16–17 kept code and recorded classifications | `origin/baseline-5`, `11d0fcdc116fba27638abfd6affc3c3f87e98409`, under the same directory ([tree](https://github.com/mike-north/liquideck/tree/11d0fcdc116fba27638abfd6affc3c3f87e98409/scenarios/omnifocus-counts/results)) |
-| Baseline interpretation and limitations | `/Users/mnorth/.herdr/worktrees/liquideck/baseline-5/scratch/report-baseline-5.md`, especially lines 9–35, 117–153, 192–229; local supporting report, not a repository dependency |
+| Baseline interpretation and limitations | Conclusions restated below and checked against kept code and result JSON |
 
 To recover a historical file, use `git show <revision>:<path>`, then number
 its physical lines from 1. Paths in the ledger below are relative to

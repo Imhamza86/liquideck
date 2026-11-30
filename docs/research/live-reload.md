@@ -617,8 +617,8 @@ unknowns (whether `link` needs developer mode, how a relink treats an
 
 ### Owner observation, 2026-11-09; retained-profile repair
 
-Source: the product lead's full `scratch/answers/hw-sitting-2026-11-09.md` in the
-operator worktree. Base: `9dfc307b6b2f2937430418755566027dbb9ffb45`.
+The observations below summarize the hardware sitting. Base:
+`9dfc307b6b2f2937430418755566027dbb9ffb45`.
 App: Stream Deck 7.6.0 (23012); Mike's spare Stream Deck + XL;
 `~/Documents/liquideck-hw-sitting`, label/counter/toggle only. The product lead
 observed the camera and `dist/live/status.json`; the local repair author did not

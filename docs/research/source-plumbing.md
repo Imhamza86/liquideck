@@ -33,8 +33,8 @@ product lead before any ticket.
 
 ## Evidence and method
 
-All evidence is local to the operator's worktree and unpublished. Paths below
-are relative to `/Users/mnorth/.herdr/worktrees/liquideck/operator/scratch/reports/`.
+The evidence listed below is unpublished. Locations identify the supporting
+reports and frozen project used for this analysis.
 Code locations (`src/…`, `test/…`) are relative to the frozen project,
 `whole-deck-032-evidence/project/`.
 
