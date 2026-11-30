@@ -337,31 +337,67 @@ function installed(deck: Deck, width?: number, world?: World) {
   return viewer;
 }
 
+/** Compile the real page with only the supplied, synthetic user deck. */
+async function buildPageFixture(deck: string): Promise<string> {
+  const bundled = await build({
+    entryPoints: [fileURLToPath(new URL("../src/page/main.ts", import.meta.url))],
+    bundle: true, platform: "node", format: "esm", write: false,
+    plugins: [{ name: "deck", setup(builder) {
+      builder.onResolve({ filter: /^liquideck:deck$/ }, () => ({ path: "deck", namespace: "fixture" }));
+      builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ resolveDir: process.cwd(), loader: "js", contents: deck }));
+    } }],
+  });
+  const output = bundled.outputFiles[0];
+  if (output === undefined) throw new Error("The simulator page did not build.");
+  return output.text;
+}
+
+/** Execute a fresh bootstrap for each synthetic browser document. */
+function runPageFixture(source: string, scenario: string): Promise<unknown> {
+  return import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${encodeURIComponent(scenario)}`);
+}
+
+describe("the browser bootstrap", () => {
+  it.each([
+    ["a readable error", 'throw new Error("A preview dependency failed to load.");', "A preview dependency failed to load."],
+    ["a thrown string", 'throw "The deck refused to load.";', "The deck refused to load."],
+    ["an empty error", 'throw new Error("");', "The deck could not start."],
+    ["an unprintable value", "throw Object.create(null);", "The deck could not start."],
+  ])("shows %s during module evaluation in the deck area", async (scenario, failure, message) => {
+    const source = await buildPageFixture(`${failure}\nexport default {};`);
+    const doc = new FakeDocument();
+    const root = doc.createElement("main");
+    Object.defineProperty(doc, "getElementById", { value: (id: string) => id === "deck" ? root : null });
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("location", new URL("http://127.0.0.1:5173/"));
+    vi.stubGlobal("sessionStorage", { getItem: () => null });
+    try {
+      await expect(runPageFixture(source, scenario)).rejects.toBeDefined();
+      expect(root.children[0]?.textContent).toBe(message);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("the deck viewer", () => {
   it.each(["available", "getter blocked", "write blocked", "blocked on reload"])("mounts the page with storage %s and uses the launch credential when available", async (storage) => {
     const token = "fixture-simulator-world-read";
     const credential = "a".repeat(64);
-    const bundled = await build({
-      entryPoints: [fileURLToPath(new URL("../src/page/main.ts", import.meta.url))],
-      bundle: true, platform: "node", format: "esm", write: false,
-      plugins: [{ name: "deck", setup(builder) {
-        builder.onResolve({ filter: /^liquideck:deck$/ }, () => ({ path: "deck", namespace: "fixture" }));
-        builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ resolveDir: process.cwd(), loader: "js", contents: `
+    const output = await buildPageFixture(`
 import { STREAM_DECK_PLUS_XL, at, defineDeck, defineFeed, key, page } from "@liquideck/core";
 const feed = defineFeed({ name: "feed", keep: 1, shape: { n: "integer" }, secrets: ["simulatorWorldToken"], connect: ({ secrets, emit }) => { emit({ n: secrets.simulatorWorldToken }); return new Promise(() => undefined); } });
+// The named export must never be called when the bootstrap loads the deck.
+export function then() { throw new Error("The deck's then export was invoked."); }
 export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
-` }));
-      } }],
-    });
-    const output = bundled.outputFiles[0];
-    if (output === undefined) throw new Error("The simulator page did not build.");
+`);
     const worldBinding = "world: liveWorld({ secrets })";
-    const viewerBinding = "mountDeckViewer(root, deck_default,";
-    expect(output.text).toContain(worldBinding);
-    expect(output.text).toContain(viewerBinding);
-    const source = output.text
+    const viewerBinding = "\n  mountDeckViewer(root, ";
+    expect(output).toContain(worldBinding);
+    expect(output).toContain(viewerBinding);
+    const source = output
       .replace(worldBinding, "world: ((inner) => ({ ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) }))(liveWorld({ secrets }))")
-      .replace(viewerBinding, "globalThis.__guardViewer = mountDeckViewer(root, deck_default,");
+      .replace(viewerBinding, "\n  globalThis.__guardViewer = mountDeckViewer(root, ");
     const doc = new FakeDocument();
     const root = doc.createElement("main");
     const status = doc.createElement("aside");
@@ -390,7 +426,7 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [a
     vi.useFakeTimers();
     try {
       // Each browser state gets a new document even though the bundled code is the same.
-      await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${encodeURIComponent(storage)}`);
+      await runPageFixture(source, storage);
       await vi.advanceTimersByTimeAsync(1_001);
       expect(root.children[0]?.className).toBe("liquideck-fit");
       expect(status.textContent).toBe(storage === "available" ? "" : launched

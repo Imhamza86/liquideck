@@ -213,7 +213,7 @@ describe("the dev server", () => {
         expect(address.address).toBe("127.0.0.1");
         expect(navigation.origin).toBe(`http://127.0.0.1:${String(address.port)}`);
 
-        for (const path of ["/", "/index.html", "/main.js", "/secrets.js", "/@vite/client", "/@id/liquideck:deck"]) {
+        for (const path of ["/", "/index.html", "/main.js", "/secrets.js", "/user-deck.js", "/@vite/client", `/@fs${deckModule}`]) {
           const response = await fetch(`${navigation.origin}${path}`);
           expect(response.status, path).toBe(200);
           served.push(await response.text());
