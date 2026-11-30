@@ -3,8 +3,6 @@
  * The examples can finish import-time setup, but any operation that would
  * reach the host fails through the deck's usual source or action handling.
  */
-import { isBuiltin } from "node:module";
-
 import type { Plugin } from "vite";
 
 /** The virtual module ID keeps the requested specifier visible in browser linking errors. */
@@ -31,19 +29,23 @@ const modules = new Map<string, string>([
       if (typeof callback !== "function") throw error;
       queueMicrotask(() => callback(error, "", ""));
     }
+    export default standIn({ execFile });
   `],
   ["node:fs/promises", `
     // File reads reject and watches cannot connect to a host directory.
     export async function readFile() { throw ${unavailable("node:fs/promises", "readFile")}; }
     export function watch() { throw ${unavailable("node:fs/promises", "watch")}; }
+    export default standIn({ readFile, watch });
   `],
   ["node:os", `
     // Path setup has an inert root and cannot expose the user's home.
     export function homedir() { return "/__liquideck_preview__"; }
+    export default standIn({ homedir });
   `],
   ["node:path", `
     // Assemble the synthetic home and its relative path components.
     export function join(...parts) { return parts.filter(Boolean).join("/"); }
+    export default standIn({ join });
   `],
   ["node:util", `
     // Adapting the callback is harmless at import time and preserves its failure.
@@ -52,25 +54,25 @@ const modules = new Map<string, string>([
         fn(...args, (error, value) => error == null ? resolve(value) : reject(error));
       });
     }
+    export default standIn({ promisify });
   `],
   ["@ofocus/sdk", `
     // Neither read nor mutation reports success or consults an installed SDK.
     export async function queryTasks() { throw ${unavailable("@ofocus/sdk", "queryTasks")}; }
     export async function completeTask() { throw ${unavailable("@ofocus/sdk", "completeTask")}; }
+    export default standIn({ queryTasks, completeTask });
   `],
 ]);
 
-/** Identify requests that can use a fallback if Vite has no browser implementation. */
+/** Match only table entries, including the bare forms of supported Node built-ins. */
 function previewSpecifier(id: string): string | undefined {
-  if (id.startsWith("node:") || modules.has(id)) {
-    return id;
-  }
-  return isBuiltin(id) ? `node:${id}` : undefined;
+  const specifier = modules.has(id) ? id : `node:${id}`;
+  return modules.has(specifier) ? specifier : undefined;
 }
 
 /**
- * Supply browser fallbacks for unresolved native dependencies. Vite owns
- * package resolution, browser mappings, and the optimizer's CommonJS interop.
+ * Supply the listed fallbacks when Vite has no browser implementation. Vite
+ * owns unlisted requests, package mappings, and the optimizer's CommonJS interop.
  * @internal
  */
 export function previewModules(): Plugin {
@@ -113,8 +115,22 @@ export function previewModules(): Plugin {
         return undefined;
       }
       const specifier = id.slice(PREFIX.length);
-      const message = `The simulator preview has no stand-in for "${specifier}".`;
-      return modules.get(specifier) ?? `throw new Error(${JSON.stringify(message)}); export default undefined;`;
+      const source = modules.get(specifier);
+      if (source === undefined) {
+        return undefined;
+      }
+      return `${source}
+        // Default imports share the named functions. Other property reads fail
+        // explicitly, and the fixed target prevents adding apparent operations.
+        function standIn(operations) {
+          return new Proxy(Object.freeze(operations), {
+            get(target, key) {
+              if (Object.hasOwn(target, key)) return target[key];
+              throw new Error(${JSON.stringify(`${specifier}.`)} + String(key) + " is unavailable in the simulator preview.");
+            },
+          });
+        }
+      `;
     },
   };
 }

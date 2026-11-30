@@ -94,6 +94,21 @@ async function evaluatedFixture(origin: string | undefined, source: string): Pro
   return await import(/* @vite-ignore */ moduleUrl(code)) as IFixtureOperations;
 }
 
+/**
+ * Link only the inspected browser module. An optimized unused import may
+ * have been folded into the entry, leaving no import to resolve.
+ */
+async function evaluatedCompatibilityFixture<T>(origin: string | undefined, source: string): Promise<T> {
+  const [statement, specifier] = /^import (?:.* from )?"([^"]+)";$/m.exec(source) ?? [];
+  if (statement === undefined || specifier === undefined) {
+    return await import(/* @vite-ignore */ standInUrl(source)) as T;
+  }
+  expect(specifier).toMatch(/^\/@id\//);
+  standInUrl(source.replace(statement, ""));
+  const dependency = standInUrl(await servedModule(origin, specifier));
+  return await import(/* @vite-ignore */ moduleUrl(source.replace(JSON.stringify(specifier), JSON.stringify(dependency)))) as T;
+}
+
 describe("browser preview modules", () => {
   it.each([
     'import "node:util";',
@@ -270,21 +285,64 @@ describe("browser preview modules", () => {
     });
   });
 
-  it("names an unsupported native import when the browser loads it", async () => {
-    await withTemporaryProject(async (project) => {
-      const deckModule = join(project, "deck.ts");
-      await writeFile(deckModule, 'import "node:dgram";\nexport default {};\n');
-      const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
-      try {
-        const origin = server.resolvedUrls?.local[0];
-        const deck = await servedModule(origin, `/@fs${deckModule}`);
-        const specifier = /import "([^"]+)";/.exec(deck)?.[1];
-        expect(specifier).toContain("node:dgram");
-        const unsupported = await servedModule(origin, specifier ?? "");
-        await expect(import(/* @vite-ignore */ standInUrl(unsupported))).rejects.toThrow('no stand-in for "node:dgram"');
-      } finally {
-        await server.close();
-      }
+  describe.each(["direct", "prebundled"])("%s native imports", (route) => {
+    /** Serve the fixture itself or the optimizer output that the deck would import. */
+    async function withEntry(source: string, check: (entry: string, origin: string | undefined) => Promise<void>): Promise<void> {
+      await withTemporaryProject(async (project) => {
+        const deckModule = join(project, "deck.ts");
+        if (route === "prebundled") {
+          const dependency = join(project, "node_modules", "fixture-native-compatibility");
+          await mkdir(dependency, { recursive: true });
+          await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-compatibility","type":"module","exports":"./index.js"}');
+          await writeFile(join(dependency, "index.js"), source);
+        }
+        await writeFile(deckModule, route === "direct" ? source : 'export * from "fixture-native-compatibility";');
+        const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+        try {
+          const origin = server.resolvedUrls?.local[0];
+          const deck = await servedModule(origin, `/@fs${deckModule}`);
+          if (route === "direct") {
+            await check(deck, origin);
+          } else {
+            const specifier = /from "([^"]+)"/.exec(deck)?.[1] ?? "";
+            expect(specifier).toContain("/.vite/deps/fixture-native-compatibility.js");
+            await check(await servedModule(origin, specifier), origin);
+          }
+        } finally {
+          await server.close();
+        }
+      });
+    }
+
+    it("initializes with an unused unsupported native import", async () => {
+      await withEntry('import "node:dgram";\nexport const ready = "ready";', async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{ ready: string }>(origin, entry);
+        expect(fixture.ready).toBe("ready");
+      });
+    });
+
+    it("initializes with a supported default import and fails deferred native access", async () => {
+      await withEntry(`
+        import fs, { readFile } from "node:fs/promises";
+        export const ready = "ready";
+        export const sameRead = () => fs.readFile === readFile;
+        export const read = () => fs.readFile("/__liquideck_preview__/fixture");
+        export const unsupported = () => fs.stat;
+        export const inherited = () => fs.constructor;
+      `, async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{
+          ready: string;
+          sameRead(): boolean;
+          read(): Promise<unknown>;
+          unsupported(): unknown;
+          inherited(): unknown;
+        }>(origin, entry);
+        expect(fixture.ready).toBe("ready");
+        expect(fixture.sameRead()).toBe(true);
+        await expect(fixture.read()).rejects.toThrow(/node:fs\/promises\.readFile/);
+        expect(() => fixture.unsupported()).toThrow(/node:fs\/promises\.stat/);
+        expect(() => fixture.inherited()).toThrow(/node:fs\/promises\.constructor/);
+      });
     });
   });
 });
