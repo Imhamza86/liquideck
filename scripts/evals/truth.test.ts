@@ -206,6 +206,11 @@ describe("data from a source's shape", () => {
     expect(baseData(shape)).toEqual({ choice: { oneOf: [], total: 0 }, mode: "idle" });
   });
 
+  it("follows a count path through an optional record named like an inherited object property", () => {
+    const shape = { "toString?": { oneOf: [{ label: "string" }] } } as const;
+    expect(withCount(shape, { toString: { oneOf: [] } }, ["toString", "oneOf"], 1)).toEqual({ toString: { oneOf: [{ label: "" }] } });
+  });
+
   it("rejects a count path through a closed string choice", () => {
     const shape = { mode: { oneOf: ["idle", "busy"] } } as const;
     expect(() => withCount(shape, baseData(shape), ["mode", "oneOf"], 0)).toThrow(/mode\.oneOf holds no count/);

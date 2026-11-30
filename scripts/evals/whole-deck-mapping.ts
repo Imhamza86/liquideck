@@ -127,7 +127,8 @@ function reportValue(shape: unknown, data: unknown, where: string): void {
   for (const [key, kind] of Object.entries(shape)) {
     const optional = key.endsWith("?");
     const field = optional ? key.slice(0, -1) : key;
-    if (optional && data[field] === undefined) continue;
+    // An omitted optional field may be named like an inherited object property.
+    if (optional && (!Object.hasOwn(data, field) || data[field] === undefined)) continue;
     reportValue(kind, data[field], `${where}.${field}`);
   }
 }

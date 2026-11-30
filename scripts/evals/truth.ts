@@ -427,7 +427,8 @@ function kindAt(shape: Shape, path: readonly string[]): unknown {
     if (!isRecordKind(kind)) {
       return undefined;
     }
-    kind = name in kind ? kind[name] : kind[`${name}?`];
+    // Own fields only: a field may be named like an inherited object property.
+    kind = Object.hasOwn(kind, name) ? kind[name] : Object.hasOwn(kind, `${name}?`) ? kind[`${name}?`] : undefined;
   }
   return kind;
 }

@@ -50,9 +50,10 @@ describe("checked post-subject whole-deck mapping", () => {
   });
   it("admits the same nested oneOf list report as core and still checks closed string choices", () => {
     const name = "nestedChoice";
-    const shape = { choice: { oneOf: [{ label: "string" }] }, mode: { oneOf: ["on"] } } as const;
+    const shape = { choice: { oneOf: [{ label: "string", "toString?": "string" }] }, mode: { oneOf: ["on"] } } as const;
     const initial = { choice: { oneOf: [{ label: "example" }] }, mode: "on" } as const;
-    const source: unknown = defineKeptSource({ name, shape, initial });
+    // TypeScript reads the omitted "toString" as the inherited method; at run time it is simply absent.
+    const source: unknown = defineKeptSource({ name, shape, initial: initial as never });
     if (!isRuntimeSource(source)) throw new Error("kept source face missing");
     // The mapping reads the same declaration as inert text, with no subject code to execute.
     const quote = `export const memory = defineKeptSource({ name: ${JSON.stringify(name)}, shape: ${JSON.stringify(shape)}, initial: ${JSON.stringify(initial)} });`;
