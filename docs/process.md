@@ -413,7 +413,7 @@ To accept the change:
 pnpm run fix:api-report
 ```
 
-then commit the updated report. Any change to a public API needs Mike's
+then commit the updated report. Any change to a public API needs the project owner's
 approval, or the API reviewer's. The supervisor runs it on the pull request
 before signing off:
 
@@ -421,7 +421,7 @@ before signing off:
 /api-review <n>
 ```
 
-It leaves a pending review on the pull request for Mike and never approves on
+It leaves a pending review on the pull request for the project owner and never approves on
 its own. `docs/api-review.md` has what it checks and why it runs where it
 does.
 
@@ -433,7 +433,7 @@ Every user-visible change to a published package carries a changeset:
 pnpm changeset
 ```
 
-Pick `patch` or `minor`. Never `major`: every package stays in 0.x until Mike
+Pick `patch` or `minor`. Never `major`: every package stays in 0.x until the project owner
 deliberately cuts 1.0, and the `no-1.0` workflow fails any pull request whose
 changesets declare a `major` release.
 
@@ -450,7 +450,7 @@ concept needs a design review. A pull request that does both needs both:
 The [teaching and design review instructions](../.claude/skills/teaching-design-review/SKILL.md)
 select by path, then read research documents for proposal intent. They gather
 committed diffs and leave findings and separate verdicts in one pending review
-for Mike; `--dry-run` saves Markdown without posting. Teaching is checked against
+for the project owner; `--dry-run` saves Markdown without posting. Teaching is checked against
 the framework at that head, while a design is checked for evidence, alternatives,
 fit with data, UI state and the clock, power and lifecycle. These are separate
 from the API review above: a proposal does not approve its future public API.
@@ -512,8 +512,8 @@ per user on a pull request.
 Sign off only when **every applicable reviewer's verdict is clean at the current
 head and CI is green**. Check each raw verdict, not only the merged summary;
 deduplication must not hide a request for changes. Missing or stale verdicts
-prevent sign-off. A review may remain pending at merge: Mike submits drafts when
-he reads them, independently of this gate. Draft submission and posting success
+prevent sign-off. A review may remain pending at merge: the project owner submits drafts after
+reading them, independently of this gate. Draft submission and posting success
 are not extra merge gates. Once these review and CI conditions hold, run:
 
 ```bash
