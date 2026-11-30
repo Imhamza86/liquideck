@@ -171,7 +171,7 @@ export interface SubjectEnd {
   readonly turnNumber?: number;
 }
 
-/** A prepared run uses claims that survive every attempt without a clean publication. @internal */
+/** A prepared run uses claims that survive any launched attempt without a clean publication. @internal */
 export const TURN_CLAIM_PROTOCOL = "clean-publication-v1";
 
 /** One turn of the agent's session: the user's line and what Claude Code reported for it. */

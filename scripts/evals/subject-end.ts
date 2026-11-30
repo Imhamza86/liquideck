@@ -126,14 +126,20 @@ async function assertCurrentRecord(paths: RunPaths, record: RunRecord): Promise<
   }
 }
 
-/** Check the current evidence for either continuation or grading. @internal */
-export async function assertCompletedSubject(paths: RunPaths, record: RunRecord): Promise<SubjectEnd> {
-  await assertRunUnclaimed(paths);
+/** Check the snapshot bound to the admitted record. The caller establishes that record's currency. @internal */
+export async function assertRecordedSubject(paths: RunPaths, record: RunRecord): Promise<SubjectEnd> {
   const { subjectEnd, turns } = record;
   if (record.turnClaimProtocol !== TURN_CLAIM_PROTOCOL || subjectEnd?.turnNumber !== turns.length || turns.at(-1)?.isError !== false) {
     throw new Error(`The run lacks a clean subject-end snapshot from its last recorded turn. ${TURN_RECOVERY}`);
   }
   await assertSubjectUnchanged(paths, subjectEnd);
+  return subjectEnd;
+}
+
+/** Check grading evidence while another invocation could claim and advance the run. @internal */
+export async function assertCompletedSubject(paths: RunPaths, record: RunRecord): Promise<SubjectEnd> {
+  await assertRunUnclaimed(paths);
+  const subjectEnd = await assertRecordedSubject(paths, record);
   await assertCurrentRecord(paths, record);
   await assertRunUnclaimed(paths);
   return subjectEnd;
@@ -147,8 +153,16 @@ export async function assertPreparedSubject(paths: RunPaths, record: RunRecord):
   await entries(paths.project, record.preparedAt);
 }
 
-/** Acquire exclusive ownership after preflight. Its release is reserved for a clean publication. @internal */
-export async function claimTurn(paths: RunPaths, record: RunRecord): Promise<() => Promise<void>> {
+/** Ownership is spent at process spawn. Once spent, only a clean publication releases it. @internal */
+export interface TurnClaim {
+  /** Mark the point at which a child can have started changing the project. */
+  readonly markSpawned: () => void;
+  /** Release after recording the clean turn and its snapshot. */
+  readonly release: () => Promise<void>;
+}
+
+/** Hold exclusive ownership from before preflight through the attempt. Release any unspent claim on exit. @internal */
+export async function withTurnClaim(paths: RunPaths, attempt: (claim: TurnClaim) => Promise<void>): Promise<void> {
   const claim = turnClaim(paths);
   try {
     await mkdir(claim, { mode: 0o700 });
@@ -158,9 +172,15 @@ export async function claimTurn(paths: RunPaths, record: RunRecord): Promise<() 
     }
     throw cause;
   }
-  // A turn may have published between preflight and exclusive creation.
-  await assertCurrentRecord(paths, record);
-  return () => rmdir(claim);
+  const state = { spawned: false };
+  const release = () => rmdir(claim);
+  try {
+    await attempt({ markSpawned: () => { state.spawned = true; }, release });
+  } finally {
+    if (!state.spawned) {
+      await release();
+    }
+  }
 }
 
 /** Publication and final grading must still refer to the snapshot they started on. @internal */

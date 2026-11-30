@@ -324,15 +324,19 @@ export interface ClaudeOutput {
  * a listener for each stdout line, including an unterminated final line.
  * Returning `false` requests termination and ends line delivery. Throwing
  * also marks the stream unreadable. Both paths still collect the raw bytes.
+ * The spawn notification marks successful process creation, before any output is delivered.
  * @returns What it wrote, its exit status and any stream failures, after the child closes.
  */
 export async function runClaude(
   args: readonly string[],
-  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly executable?: ClaudeExecutable; readonly onLine?: (line: string) => boolean },
+  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly executable?: ClaudeExecutable; readonly onSpawn?: () => void; readonly onLine?: (line: string) => boolean },
 ): Promise<ClaudeOutput> {
   if (options.executable !== undefined) await assertClaudeExecutable(options.executable);
   return new Promise((resolvePromise, reject) => {
     const child = spawn(options.executable?.path ?? "claude", [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    if (options.onSpawn !== undefined) {
+      child.once("spawn", options.onSpawn);
+    }
     let stdout = "";
     let stderr = "";
     let pending = "";

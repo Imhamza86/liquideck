@@ -10,7 +10,7 @@ import type { runClaude } from "./claude.ts";
 import { runPaths, TURN_CLAIM_PROTOCOL } from "./run-dir.ts";
 import type { RunPaths, TurnRecord } from "./run-dir.ts";
 import type { sandboxPlaces } from "./session-sandbox.ts";
-import { assertScored, assertSubjectUnchanged, freezeSubject, OBSERVER_CWD, recordScored } from "./subject-end.ts";
+import { assertCompletedSubject, assertScored, assertSubjectUnchanged, freezeSubject, OBSERVER_CWD, recordScored } from "./subject-end.ts";
 
 /** Only synthetic environment values and launcher/sandbox stand-ins enter these tests. */
 const isolated = vi.hoisted(() => {
@@ -46,12 +46,12 @@ async function preparedSubject(): Promise<RunPaths> {
 }
 
 /** Retained evidence and a frozen synthetic project; no session directories are read. */
-async function scoredSubject() {
+async function scoredSubject(costUsd = 0) {
   const paths = await preparedSubject();
   const { readRunRecord, writeRunRecord } = await import("./run-dir.ts");
   const source = join(paths.project, "source.ts");
   const end = { ...await freezeSubject(paths, new Date().toISOString()), turnNumber: 1 };
-  const retainedTurn: TurnRecord = { line: "earlier prompt", startedAt: end.at, durationMs: 0, costUsd: 0, modelTurns: 1, isError: false };
+  const retainedTurn: TurnRecord = { line: "earlier prompt", startedAt: end.at, durationMs: 0, costUsd, modelTurns: 1, isError: false };
   await writeRunRecord(paths, { ...await readRunRecord(paths), turns: [retainedTurn], subjectEnd: end });
   await writeFile(paths.transcript, "retained transcript\n");
   const retained = [source, paths.record, paths.transcript, join(paths.dir, "subject-end.json")];
@@ -99,7 +99,8 @@ it("withholds prior scoring while preserving its bytes when a prepared turn reac
   const { paths, end, results, bytes } = await scoredSubject();
   const before = await bytes();
   isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
-  isolated.launch.mockImplementation(async () => {
+  isolated.launch.mockImplementation(async (_args, options) => {
+    options.onSpawn?.();
     await expect(assertScored(paths, end, results)).rejects.toThrow(/owns this run/);
     throw new Error("sentinel admitted launch boundary");
   });
@@ -118,6 +119,7 @@ it("records only the closed turn's final cumulative result, freezes finished bac
   isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "1" };
   const artifact = join(paths.project, "finished.txt");
   isolated.launch.mockImplementation(async (_args, options) => {
+    options.onSpawn?.();
     expect(options.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]).toBe("0");
     const index = isolated.launch.mock.calls.length;
     const messages = [
@@ -132,9 +134,11 @@ it("records only the closed turn's final cumulative result, freezes finished bac
       expect(await readFile(artifact, "utf8")).toBe("background finished turn 1\n");
     }
     await writeFile(artifact, `background finished turn ${String(index)}\n`);
+    const followUp = { type: "assistant", message: { usage: { input_tokens: 5, output_tokens: 8 } } };
     const final = { type: "result", result: "finished", total_cost_usd: index * 2.5, num_turns: index * 3, is_error: false };
-    expect(options.onLine?.(JSON.stringify(final))).toBe(true);
-    return { code: 0, stdout: [...messages, final].map((message) => JSON.stringify(message)).join("\n") + "\n", stderr: "" };
+    const status = { type: "system", subtype: "status", status: null };
+    for (const message of [followUp, final, status]) { expect(options.onLine?.(JSON.stringify(message))).toBe(true); }
+    return { code: 0, stdout: [...messages, followUp, final, status].map((message) => JSON.stringify(message)).join("\n") + "\n", stderr: "" };
   });
   for (const sentence of [1, 2]) {
     process.argv = [process.execPath, join(OBSERVER_CWD, "scripts/evals/turn.ts"), paths.dir, "--sentence", String(sentence)];
@@ -210,8 +214,7 @@ if (${String(output.closeInput === true)}) {
   isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
   isolated.launch.mockImplementation(async (_args, options) => {
     const captured = await launcher.runClaude([child], {
-      cwd: options.cwd,
-      input: options.input,
+      ...options,
       env: { HOME: paths.dir },
       executable,
       onLine: (line) => {
@@ -243,6 +246,53 @@ it("delivers each stdout line once and records a successful result without a fin
   ]);
   expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${first}\n${result}\n`);
   expect(process.exitCode).toBe(originalExitCode);
+});
+
+it("withholds grading when assistant activity after the last result has no accounting", async () => {
+  const paths = await preparedSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const result = '{"type":"result","result":"early reply","total_cost_usd":1.25,"num_turns":1,"is_error":false}';
+  const followUp = '{"type":"assistant","message":{"usage":{"input_tokens":5,"output_tokens":8}}}';
+  await standInTurn(paths, `${result}\n${followUp}`);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    const recorded = await readRunRecord(paths);
+    expect(await readFile(join(paths.project, "child-ran.txt"), "utf8")).toBe("stand-in artifact");
+    expect(await readFile(paths.transcript, "utf8")).toBe(`${result}\n${followUp}\n`);
+    await expect(assertCompletedSubject(paths, recorded)).rejects.toThrow(/owns this run/);
+    expect(recorded.turns).toEqual([]);
+    expect(process.exitCode).toBe(1);
+    expect(reply).not.toHaveBeenCalled();
+  } finally {
+    reply.mockRestore();
+  }
+});
+
+it.each([false, true])("withholds grading when a resumed session reports less than its recorded cumulative cost (older underreport: %s)", async (olderUnderreport) => {
+  const { paths, end, retainedTurn } = await scoredSubject(2.5);
+  const { readRunRecord, writeRunRecord } = await import("./run-dir.ts");
+  const turns = olderUnderreport ? [retainedTurn, { ...retainedTurn, costUsd: 0.25 }] : [retainedTurn];
+  const subjectEnd = { ...end, turnNumber: turns.length };
+  await writeRunRecord(paths, { ...await readRunRecord(paths), sessionId: "prior-sentinel-session", turns, subjectEnd });
+  const result = '{"type":"result","result":"underreported reply","total_cost_usd":0.5,"num_turns":1,"is_error":false}';
+  await standInTurn(paths, result, { noProjectWrites: true });
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect(isolated.launch.mock.calls[0]?.[0].slice(-2)).toEqual(["--resume", "prior-sentinel-session"]);
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${result}\n`);
+    const recorded = await readRunRecord(paths);
+    await expect(assertCompletedSubject(paths, recorded)).rejects.toThrow(/owns this run/);
+    expect(recorded.turns).toEqual(turns);
+    expect(recorded.subjectEnd).toEqual(subjectEnd);
+    expect(process.exitCode).toBe(1);
+    expect(reply).not.toHaveBeenCalled();
+  } finally {
+    reply.mockRestore();
+  }
 });
 
 it.each([false, true])("rejects a provisional success and refuses grading its unrecorded project changes (final newline: %s)", async (newline) => {
@@ -375,6 +425,7 @@ it("refuses a new turn before a writer left by a force-stopped session makes its
     vi.resetModules();
     const success = '{"type":"result","is_error":false,"result":"stand-in success","total_cost_usd":1,"num_turns":1}';
     isolated.launch.mockImplementation(async (_args, options) => {
+      options.onSpawn?.();
       allowWrite.resolve(undefined);
       await build;
       options.onLine?.(success);
@@ -423,7 +474,8 @@ it("refuses overlap before launching or recording another invocation's project c
   const firstFrame = '{"type":"assistant"}\n';
   const secondFrame = '{"type":"result","result":"second invocation","total_cost_usd":1,"num_turns":1}';
   isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
-  isolated.launch.mockImplementationOnce(async () => {
+  isolated.launch.mockImplementationOnce(async (_args, options) => {
+    options.onSpawn?.();
     atLauncher.resolve(undefined);
     await allowFailure.promise;
     await writeFile(join(paths.project, "unaccounted.txt"), "written by the first invocation");
@@ -431,6 +483,7 @@ it("refuses overlap before launching or recording another invocation's project c
   });
   const first = import("./turn.ts");
   isolated.launch.mockImplementationOnce(async (_args, options) => {
+    options.onSpawn?.();
     allowFailure.resolve(undefined);
     await first;
     options.onLine?.(secondFrame);
@@ -458,6 +511,53 @@ it("refuses overlap before launching or recording another invocation's project c
   vi.resetModules();
   await expect(import("./turn.ts")).rejects.toThrow(/owns this run[\s\S]*prepare\.ts[\s\S]*replay/i);
   expect(isolated.launch).toHaveBeenCalledOnce();
+});
+
+it("keeps the sole completed turn gradable when another invocation races its preflight", async () => {
+  const paths = await preparedSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const places = await isolated.sandbox(paths);
+  const reachedPreflight = Promise.withResolvers<undefined>();
+  const finishPreflight = Promise.withResolvers<undefined>();
+  isolated.sandbox.mockImplementationOnce(async () => {
+    reachedPreflight.resolve(undefined);
+    await finishPreflight.promise;
+    return places;
+  });
+  const result = '{"type":"result","result":"only one turn ran","total_cost_usd":1,"num_turns":1,"is_error":false}';
+  await standInTurn(paths, result, { noProjectWrites: true });
+  const first = import("./turn.ts").then(() => undefined, (error: unknown) => error);
+  let second: unknown;
+  try {
+    await Promise.race([reachedPreflight.promise, first]);
+    vi.resetModules();
+    second = await import("./turn.ts").then(() => undefined, (error: unknown) => error);
+  } finally {
+    finishPreflight.resolve(undefined);
+    await first;
+  }
+
+  expect([await first, second].filter((outcome) => outcome === undefined)).toHaveLength(1);
+  expect(isolated.launch).toHaveBeenCalledOnce();
+  const recorded = await readRunRecord(paths);
+  expect(recorded.turns).toHaveLength(1);
+  await expect(assertCompletedSubject(paths, recorded)).resolves.toEqual(recorded.subjectEnd);
+});
+
+it("releases ownership when the launcher cannot spawn a child", async () => {
+  const { paths, end, results, bytes } = await scoredSubject();
+  const before = await bytes();
+  const launcher = await vi.importActual<typeof import("./claude.ts")>("./claude.ts");
+  const executable = { path: process.execPath, sha256: createHash("sha256").update(await readFile(process.execPath)).digest("hex") };
+  isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
+  isolated.launch.mockImplementation((_args, options) => launcher.runClaude([], {
+    ...options, cwd: join(paths.dir, "missing-cwd"), env: { HOME: paths.dir }, executable,
+  }));
+
+  await expect(import("./turn.ts")).rejects.toThrow(/ENOENT/);
+
+  expect(await bytes()).toEqual(before);
+  await expect(assertScored(paths, end, results)).resolves.toBeUndefined();
 });
 
 it("leaves an abandoned ownership claim in place and directs recovery to a fresh run", async () => {
