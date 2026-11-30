@@ -297,6 +297,8 @@ export async function assertClaudeExecutable(executable: ClaudeExecutable): Prom
 export interface ClaudeOutput {
   /** Its exit code, or `null` if the process was terminated by a signal. */
   readonly code: number | null;
+  /** The line consumer requested a signal before close, even if the child chose to exit zero. */
+  readonly stopRequested?: true;
   /** Everything it wrote to stdout. */
   readonly stdout: string;
   /** Everything it wrote to stderr. */
@@ -336,6 +338,7 @@ export async function runClaude(
     let pending = "";
     let lineNumber = 0;
     let delivering = options.onLine !== undefined;
+    let stopRequested: true | undefined;
     let streamError: ClaudeOutput["streamError"];
     let inputError: string | undefined;
 
@@ -361,6 +364,7 @@ export async function runClaude(
         if (!deliverLine(line)) {
           // A rejected stream can no longer amend the turn. Kill an unreadable child even if it ignores SIGTERM.
           delivering = false;
+          stopRequested = true;
           child.kill(streamError === undefined ? "SIGTERM" : "SIGKILL");
           break;
         }
@@ -378,7 +382,7 @@ export async function runClaude(
       if (delivering && pending !== "") {
         deliverLine(pending);
       }
-      resolvePromise({ code, stdout, stderr, ...(streamError === undefined ? {} : { streamError }), ...(inputError === undefined ? {} : { inputError }) });
+      resolvePromise({ code, stdout, stderr, ...(stopRequested === undefined ? {} : { stopRequested }), ...(streamError === undefined ? {} : { streamError }), ...(inputError === undefined ? {} : { inputError }) });
     });
     child.stdin.end(options.input);
   });

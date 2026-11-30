@@ -316,21 +316,20 @@ shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `turn.ts` takes the user's line in quotes, or `--sentence <n>` to send the
 scenario's `n`th sentence word for word.
 
-The supervisor sees a successful reply only after the child exits with status
-zero. A result that reports a failure sets the recorded outcome and its
-diagnostic. The last result supplies the cumulative cost and model-turn count.
-The scoring snapshot advances only when the turn is recorded. Before launch,
-`turn.ts` checks the project against the snapshot published by the last
-recorded turn, or against the prepared project captured at the first launch.
-An older snapshot without a recorded turn number cannot be used to resume.
-If an unrecorded attempt changes the project, grading and later turns in that
-run refuse it. Use `prepare.ts` with a new run name and replay the scenario.
+An invocation claims the run with `turn.lock` before launch. It releases
+the claim and prints a successful reply only after the child exits zero on
+its own, the final result reports success with a valid cumulative cost and
+model-turn count, and the runner publishes the transcript, project snapshot,
+and turn record. A reported failure remains a failure even when a later
+result updates its accounting.
 
-One invocation owns the run until it finishes publishing the transcript,
-snapshot and record. If another invocation holds `turn.lock`, let it finish
-before retrying. If the owner was killed, leave `turn.lock` in place and use
-`prepare.ts` with a new run name to replay the scenario. A surviving child can
-still write to the old run.
+Continuation and grading both require a released claim and an unchanged
+project snapshot bound to the last recorded turn. Let an active turn finish.
+If it fails, is stopped, or cannot publish its evidence, leave the claim and
+evidence in place. A surviving writer can still change the old project, even
+when no changes are visible yet. For a spent run or a run prepared by an older
+runner without clean publication evidence, use `prepare.ts` with a new run
+name and replay the scenario.
 
 After a session is refused, the runner still collects stdout for
 `transcript.jsonl`. A prompt write or stdout parsing failure leaves that

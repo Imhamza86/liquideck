@@ -1,19 +1,19 @@
 /**
  * The subject's filesystem is evidence. Every entry, including installed
- * and hidden files, is frozen outside the project at first turn admission
- * and after each recorded turn. Turn admission and grading compare contents
- * and mutation metadata, never atime. Links are recorded without following
- * them. Grading requires the snapshot of a recorded turn.
+ * and hidden files, is frozen outside the project after a clean subject turn.
+ * Continuation and grading require that snapshot and a released turn claim.
+ * Identity includes contents and mutation metadata. Reads may change atime,
+ * and links are recorded without following them.
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, readlink, rm, rmdir, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
-import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
+import { readRunRecord, TURN_CLAIM_PROTOCOL } from "./run-dir.ts";
 import type { RunPaths, RunRecord, SubjectEnd } from "./run-dir.ts";
 
 /** The sole cwd for observer commands; study paths are always absolute. */
@@ -95,40 +95,80 @@ export async function assertSubjectUnchanged(paths: RunPaths, end: SubjectEnd | 
   if (!await matchesSnapshot(paths.project, end.at, manifest)) throw new Error("The study project changed after the subject ended.");
 }
 
-/**
- * Admit only a snapshot published by the last recorded turn. A fresh run
- * gets a separate baseline so a failed first attempt cannot become grading evidence.
- *
- * @internal
- */
-export async function assertTurnSubject(paths: RunPaths, record: RunRecord): Promise<void> {
+/** The presence of this claim excludes every other subject turn and all scoring. */
+function turnClaim(paths: RunPaths): string {
+  return join(paths.dir, "turn.lock");
+}
+
+/** Recovery never transfers ownership of a project a failed turn could still write. @internal */
+export const TURN_RECOVERY = "Leave the run in place. Prepare a new run directory with prepare.ts and replay the scenario.";
+
+/** A retained claim does not distinguish a live owner from one that failed. */
+const CLAIMED_RUN = `Another invocation owns this run or left a turn.lock. Let an active turn finish. ${TURN_RECOVERY}`;
+
+/** An active and an abandoned claim both withhold access to the project's evidence. @internal */
+export async function assertRunUnclaimed(paths: RunPaths): Promise<void> {
+  try {
+    await lstat(turnClaim(paths));
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+    throw cause;
+  }
+  throw new Error(CLAIMED_RUN);
+}
+
+/** Bind a reader to the record it admitted, even if another turn made no project edits. */
+async function assertCurrentRecord(paths: RunPaths, record: RunRecord): Promise<void> {
+  if (!isDeepStrictEqual(await readRunRecord(paths), record)) {
+    throw new Error(`The recorded run changed during admission. ${TURN_RECOVERY}`);
+  }
+}
+
+/** Check the current evidence for either continuation or grading. @internal */
+export async function assertCompletedSubject(paths: RunPaths, record: RunRecord): Promise<SubjectEnd> {
+  await assertRunUnclaimed(paths);
   const { subjectEnd, turns } = record;
-  if (subjectEnd !== undefined || turns.length > 0) {
-    if (turns.length === 0 || subjectEnd?.turnNumber !== turns.length) {
-      throw new Error("The subject-end snapshot is not from the last recorded turn.");
-    }
-    await assertSubjectUnchanged(paths, subjectEnd);
-    return;
+  if (record.turnClaimProtocol !== TURN_CLAIM_PROTOCOL || subjectEnd?.turnNumber !== turns.length || turns.at(-1)?.isError !== false) {
+    throw new Error(`The run lacks a clean subject-end snapshot from its last recorded turn. ${TURN_RECOVERY}`);
   }
-  const file = join(paths.dir, "subject-start.json");
-  const manifest = await readPublicationFile(file);
-  if (manifest !== null) {
-    if (!await matchesSnapshot(paths.project, new Date().toISOString(), manifest)) {
-      throw new Error("The project changed after its first turn was admitted.");
-    }
-    return;
+  await assertSubjectUnchanged(paths, subjectEnd);
+  await assertCurrentRecord(paths, record);
+  await assertRunUnclaimed(paths);
+  return subjectEnd;
+}
+
+/** A first launch has preparation evidence and no earlier subject snapshot to compare. @internal */
+export async function assertPreparedSubject(paths: RunPaths, record: RunRecord): Promise<void> {
+  if (record.turnClaimProtocol !== TURN_CLAIM_PROTOCOL) {
+    throw new Error(`The run lacks clean turn preparation evidence. ${TURN_RECOVERY}`);
   }
-  const transcript = await lstat(paths.transcript).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return undefined;
+  await entries(paths.project, record.preparedAt);
+}
+
+/** Acquire exclusive ownership after preflight. Its release is reserved for a clean publication. @internal */
+export async function claimTurn(paths: RunPaths, record: RunRecord): Promise<() => Promise<void>> {
+  const claim = turnClaim(paths);
+  try {
+    await mkdir(claim, { mode: 0o700 });
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(CLAIMED_RUN, { cause });
     }
-    throw error;
-  });
-  // Existing runs without a starting snapshot can establish one only before any attempt.
-  if (transcript !== undefined) {
-    throw new Error("An earlier attempt has a transcript and no starting snapshot.");
+    throw cause;
   }
-  await installPublicationFile(file, JSON.stringify(await entries(paths.project, record.preparedAt)));
+  // A turn may have published between preflight and exclusive creation.
+  await assertCurrentRecord(paths, record);
+  return () => rmdir(claim);
+}
+
+/** Publication and final grading must still refer to the snapshot they started on. @internal */
+export async function assertScoringSubject(paths: RunPaths, end: SubjectEnd | undefined): Promise<void> {
+  const current = await assertCompletedSubject(paths, await readRunRecord(paths));
+  if (!isDeepStrictEqual(current, end)) {
+    throw new Error(`The current subject end differs from the admitted scoring evidence. ${TURN_RECOVERY}`);
+  }
 }
 
 /** Invalidate previous scoring only once a new subject turn or scoring pass is admitted. */
@@ -147,19 +187,19 @@ async function scoredIdentity(paths: RunPaths, end: SubjectEnd | undefined) {
 
 /** Prepare the same receipt binding for exact bytes before publishing any artifact. */
 export async function prepareScored(paths: RunPaths, end: SubjectEnd, resultsFile: string, mechanical: string, claims: string): Promise<string> {
-  await assertSubjectUnchanged(paths, end);
+  await assertScoringSubject(paths, end);
   return JSON.stringify({ subjectEnd: end, runRecordSha256: digest(await readFile(paths.record)), mechanicalSha256: digest(mechanical), claimsSha256: digest(claims), resultsFile: resolve(resultsFile) });
 }
 
 /** Retain proof that sealed scoring completed on precisely this subject end. */
 export async function recordScored(paths: RunPaths, end: SubjectEnd, resultsFile?: string): Promise<void> {
-  await assertSubjectUnchanged(paths, end);
+  await assertScoringSubject(paths, end);
   await writeFile(join(paths.dir, "sealed-scored.json"), JSON.stringify({ ...await scoredIdentity(paths, end), resultsFile: resultsFile === undefined ? null : resolve(resultsFile) }));
 }
 
 /** Final hand grading follows sealed scoring, never the other way round. */
 export async function assertScored(paths: RunPaths, end: SubjectEnd | undefined, resultsFile?: string): Promise<void> {
-  await assertSubjectUnchanged(paths, end);
+  await assertScoringSubject(paths, end);
   const receipt: unknown = JSON.parse(await readFile(join(paths.dir, "sealed-scored.json"), "utf8").catch(() => "null"));
   if (!isRecord(receipt)) throw new Error("Refusing final grading: sealed scoring must finish on the current subject end first.");
   const { resultsFile: recordedFile, ...identity } = receipt;
