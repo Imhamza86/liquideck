@@ -55,6 +55,9 @@ under [`grading/history/`](grading/history/) for historical validation only.
 Do not relabel, rerun or regrade historical results. Old X tags do not
 establish a current framework limitation.
 
+Published grade records replace the local paths in `buildDir` and
+`closingReport` with `<local path, not published>`.
+
 ### Instrument change: 2026-11-08
 
 Adds the approved prospective protocol, exact research-note paths, RT23,

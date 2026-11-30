@@ -189,6 +189,7 @@ as data; UI state never owes the world anything."
   - The builder's mic key kept "its own idea of muted"
     (`builder-closing-report.md:63`). That is what this removes.
 - **Night mode: UI state** (`deck/src/state/night.ts`).
+  - Losing it on unplug is acceptable, and it changes nothing in the world.
   - It expires at 08:00.
   - As data, it would be a Focus mode that the toggle sets through a Shortcut
     and a source reads back. It would then survive a replug and follow the

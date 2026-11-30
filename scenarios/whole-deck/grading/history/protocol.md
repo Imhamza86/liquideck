@@ -159,8 +159,6 @@ cross layers.
 
 Write `scratch/grades/<build>.json`:
 
-Published records replace both local paths with `<local path, not published>`.
-
 ```json
 {
   "build": "scale-01",
