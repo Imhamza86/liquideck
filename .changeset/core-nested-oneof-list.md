@@ -3,5 +3,6 @@
 ---
 
 Kept sources, polled sources, and feeds now accept data for a nested list
-field named `oneOf`. The `oneOf(...)` shorthand still declares a closed set of
-string choices.
+field named `oneOf`, including when the list item is declared in another
+JavaScript realm. Whole-deck eval mapping uses the same distinction between
+nested lists and the closed string choices declared with `oneOf(...)`.
