@@ -48,12 +48,15 @@ observer/integrity implementation, sealed no-model rehearsal and frozen-
 input audit. Current prospective scoring refuses before execution or reader
 calls rather than manufacturing static prediction truth. Once the accepted
 prerequisites pass, the one-subject/one-reader run is authorized under the
-protocol's soft US$25 allowance; publication remains Mike's decision.
+protocol's soft US$25 allowance; publication requires owner approval.
 
 The exact earlier scenario, reading instrument and protocol are retained
 under [`grading/history/`](grading/history/) for historical validation only.
 Do not relabel, rerun or regrade historical results. Old X tags do not
 establish a current framework limitation.
+
+Published grade records replace the local paths in `buildDir` and
+`closingReport` with `<local path, not published>`.
 
 ### Instrument change: 2026-11-08
 

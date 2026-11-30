@@ -395,11 +395,11 @@ edited later in the app; the SDK offers no installed-page-count query here.
 With no slots shown, select the LiquiDeck profile before expecting a running
 acknowledgement. A successful current mount replaces the earlier startup refusal.
 
-Software outcomes are tested through emulated app and SDK boundaries. The product
-lead's 2026-11-09 sitting established project access under `~/Documents`, watching,
+Software outcomes are tested through emulated app and SDK boundaries. The
+2026-11-09 hardware sitting established project access under `~/Documents`, watching,
 alerts and recovery, and bounded physical label latency at about three seconds
-(the acknowledgement was 0.43 s). These are attributed owner observations, not a
-hardware run by the repair author; remaining limits and the full record are in
+(the acknowledgement was 0.43 s). These are observations from that sitting;
+the repair itself was not run on hardware. Remaining limits and the record are in
 [the live-reload design, section 5](research/live-reload.md#5-what-can-be-proved-without-hardware-and-what-cant).
 
 ## Changing a public API

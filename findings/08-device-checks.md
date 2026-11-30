@@ -183,7 +183,7 @@ Everything is in `experiments/08-device-checks/`.
 - **Ground rules.** Nothing under `~/Library/Application Support` was read or written by the agent. No secret store was read: both builds used a sentinel store. Only the + XL was touched.
 
 ## After #170: install path and page switching
-Run on 2026-11-03, 12:28–13:13, against main at 81ea79b (PR #170). Mike approved it, did the taps and swipes, and clicked the app's dialogs. Same app, SDK, CLI, camera and ground rules as above.
+Run on 2026-11-03, 12:28–13:13, against main at 81ea79b (PR #170). The run was approved; a person performed the taps and swipes and answered the app's dialogs. Same app, SDK, CLI, camera and ground rules as above.
 
 **Verdict:** confirmed. The plugin installs its profile itself, and the + XL moves onto it at install. The first switch after install honours its page index, and swipes and deck-side page changes keep the device and the runtime on the same page.
 
