@@ -92,7 +92,7 @@ import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedCh
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
-import { pollSignal, type World } from "./world.js";
+import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
 
 /**
@@ -752,7 +752,7 @@ export interface MountedDeck {
    * @returns The moment of its next fetch. From the read that starts the
    * source until the caller next awaits, this is the clock itself: the
    * first fetch is due now and goes out on its own, and `advanceTo` that
-   * moment does nothing. `undefined` while the deck is waiting for a fetch, for
+   * moment does nothing. `undefined` while a fetch of it is in flight, for
    * a source no read has started, for a feed, and after `stop`.
    */
   nextFetch(source: Source<unknown>): Date | undefined;
@@ -765,10 +765,9 @@ export interface MountedDeck {
   frame(): Frame;
 
   /**
-   * Signal abort to every open run, close every connection and release the
-   * deadlines for pending live polls. Does not wait for action executions
-   * to settle: `openRuns` continues to count them until the world reports
-   * their outcomes.
+   * Signal abort to every open run and close every connection. Does not
+   * wait for action executions to settle: `openRuns` continues to count
+   * them until the world reports their outcomes.
    *
    * Once stopped, the deck refuses `read`, every `perform` (an empty one
    * too) and every input that reaches a press, even one that gives
@@ -913,11 +912,12 @@ interface SourceState {
   /** For a polled source: when the next fetch is due; `undefined` while one is in flight. */
   nextPollAt: number | undefined;
   /**
-   * For a polled source: the wait whose answer counts, the newest one out.
-   * Stopping or superseding the wait releases the live deadline. Only the
-   * current wait can schedule the next poll. `undefined` between polls.
+   * For a polled source: the fetch whose answer counts, the newest one out.
+   * A replug fetches again while an older fetch may be out; that older fetch
+   * is superseded and its answer is dropped, so one answer never schedules
+   * the next fetch while another is open. `undefined` while none is out.
    */
-  openFetch: AbortController | undefined;
+  openFetch: object | undefined;
   /** For a feed: the connection the world holds open. */
   connection: AbortController | undefined;
   nextConnectAt: number | undefined;
@@ -2712,8 +2712,9 @@ class Running {
 
   /**
    * Fetch a polled source once through the world. The next fetch is due one
-   * cadence after this wait settles. A replug can replace the wait sooner.
-   * Only the newest fetch's answer counts and schedules. Data
+   * cadence after this one answers, so a slow fetch is never doubled. A
+   * fetch superseded by a newer one of the same source (a replug) answers to
+   * nobody: only the newest fetch's answer counts and schedules. Data
    * outside the source's shape is a failed fetch: the source keeps its last
    * data, marked stale, and the log says what was outside. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
@@ -2725,15 +2726,12 @@ class Running {
     if (internals.kind !== "polled") return;
     this.refreshLogSecrets();
     state.nextPollAt = undefined;
-    const superseded = state.openFetch;
-    const thisFetch = new AbortController();
+    const thisFetch = {};
     state.openFetch = thisFetch;
-    superseded?.abort();
     const startedAt = this.nextInOrder();
     const cadence = internals.definition.cadenceMs;
     const failed = (why: string | Diagnostic, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
-    const reads = { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data>, [pollSignal]: thisFetch.signal };
-    this.world.fetch(state.source, reads).then(
+    this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
@@ -4689,7 +4687,6 @@ class Running {
       this.dropDueEffects(run.operation.due, run.followOn, `the remaining work was cancelled after ${run.action}'s stop`);
     }
     this.stopped = true;
-    for (const state of this.sourceStates.values()) state.openFetch?.abort();
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
     for (const held of this.heldWrites.splice(0)) {
       const { signal } = held.run.controller;

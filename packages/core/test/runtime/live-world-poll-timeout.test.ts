@@ -1,10 +1,10 @@
-/** A live poll's elapsed-time limit lets polling recover while its mount needs the result. */
+/** A live poll's elapsed-time limit preserves the last usable reading and lets polling recover. */
 import { getActiveResourcesInfo } from "node:process";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { defineSource, key, liveWorld, mountDeck, noSecrets, type Source } from "../../src/index.js";
-import { MONDAY, label, later, oneKey } from "./helpers.js";
+import { defineSource, key, liveWorld, mountDeck, noSecrets, type Source, type World } from "../../src/index.js";
+import { MONDAY, flush, label, later, oneKey } from "./helpers.js";
 
 /** A mounted key exposes the reading and every notification the surface would receive. */
 function mountCounter(source: Source<{ n: number }>, world = liveWorld({ secrets: noSecrets })) {
@@ -17,28 +17,31 @@ function mountCounter(source: Source<{ n: number }>, world = liveWorld({ secrets
   return { running, logged, changed };
 }
 
-it("releases the stopped mount's live poll deadlines without touching another mount", () => {
-  // Only referenced native timers keep a Node host alive.
-  const activeTimers = () => getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
-  const beforeMount = activeTimers();
-  const fetch = vi.fn(() => Promise.withResolvers<{ n: number }>().promise);
+/** Only referenced native timers keep a Node host alive. */
+function activeTimers(): number {
+  return getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
+}
+
+it.each(["direct", "delegated"])("keeps no Node host alive with a stalled %s live poll's deadline", async (kind) => {
+  const before = activeTimers();
+  const pending = Promise.withResolvers<{ n: number }>();
+  const fetch = vi.fn(() => pending.promise);
   const source = defineSource({ name: "counter", shape: { n: "integer" }, fetch });
-  const world = liveWorld({ secrets: noSecrets });
-  const { running: first } = mountCounter(source, world);
-  const { running: second } = mountCounter(source, world);
+  const inner = liveWorld({ secrets: noSecrets });
+  // A wrapper may rebuild the public fetch context from what it declares.
+  const world: World = kind === "direct" ? inner : { ...inner, fetch: (each, context) => inner.fetch(each, { read: context.read }) };
+  const { running } = mountCounter(source, world);
   try {
-    expect(activeTimers()).toBe(beforeMount + 2);
-    first.replugged();
-    expect(fetch).toHaveBeenCalledTimes(3);
-
-    first.stop();
-    expect(activeTimers()).toBe(beforeMount + 1);
-
-    second.stop();
-    expect(activeTimers()).toBe(beforeMount);
+    await flush();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(activeTimers()).toBe(before);
+    running.replugged();
+    await flush();
+    running.stop();
+    expect(activeTimers()).toBe(before);
   } finally {
-    first.stop();
-    second.stop();
+    running.stop();
+    pending.resolve({ n: 0 });
   }
 });
 
