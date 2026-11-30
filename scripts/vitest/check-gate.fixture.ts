@@ -62,6 +62,10 @@ switch (process.argv[2]) {
     writeFileSync("build-lock-token", buildLockToken());
     appendFileSync("builds", "built\n");
     const generation = readFileSync("builds", "utf8").trimEnd().split("\n").length;
+    // Model a checkout edit after the gate inventories inputs but before compilation reads them.
+    if (existsSync("edit-during-build")) {
+      writeFileSync(SOURCE, readFileSync("edit-during-build"));
+    }
     mkdirSync(DIST, { recursive: true });
     writeFileSync(`${DIST}/value.js`, `${readFileSync(SOURCE, "utf8")}\n// Build ${String(generation)}\n`);
     writeFileSync(`${DIST}/value.d.ts`, "export declare const value: string;\n");

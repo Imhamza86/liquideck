@@ -11,8 +11,11 @@ pnpm run check
 
 builds every package once and writes the test build completion record. It holds
 the checkout's test build lock from the build through the concurrent package
-checks, workspace checks and tests. Vitest uses that same build. API Extractor
-checks the committed reports and emits the declaration rollups during the build.
+checks, workspace checks and tests. The gate compares the build input inventories
+from before and after compilation. If they differ, it exits before writing the
+completion record or starting any parallel checks. Vitest uses the recorded build.
+API Extractor checks the committed reports and emits the declaration rollups during
+the build.
 The parallel package branch runs framework lint and type checks alongside the
 sample and fixture projects' own checks, including their layout checks.
 The build and checks run in the gate's foreground process group, so Ctrl-C
@@ -72,8 +75,10 @@ package as a consumer does, from its `exports` and `bin` at `dist/`: the
 command-line tools as subprocesses, the pack command, the simulator's page.
 Vitest's global setup (`scripts/vitest/ensure-built.ts`) runs `pnpm run build`
 before the tests when the completion record is missing, the build inputs
-differ from the record, or a required output is missing. A package's `test` script
-passes `--root ../.. --project <name>` so it runs the same root configuration.
+differ from the record, or a required output is missing. It also rebuilds once
+for older records that may have been written without comparing the inventories
+from before and after compilation. A package's `test` script passes
+`--root ../.. --project <name>` so it runs the same root configuration.
 Runs that start together, such as `pnpm -r --filter "./packages/*" test`, take a lock
 through teardown, so one builds and the others wait. `pnpm run check` shares
 this lock. Run standalone build and API report commands separately from readers

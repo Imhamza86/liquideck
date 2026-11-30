@@ -9,8 +9,9 @@
  * no separate step and startup can detect output older than its source.
  *
  * It builds with the workspace's own `build` script when the recorded input
- * inventory or required outputs no longer match. Startup checks and builds
- * share a lock with focused builds.
+ * inventory or required outputs no longer match. Both full-workspace build
+ * paths validate the inputs again before recording completion. Startup checks
+ * and builds share a lock with focused builds.
  *
  * The workspace check holds that lock across its build and parallel readers.
  * Its Vitest child shares that acquisition and uses the completed build,
@@ -30,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import type { TestProject } from "vitest/node";
 
 import { acquireLock, assertSharedLock, releaseAfterError, withLock, type BuildLock } from "./build-lock.ts";
-import { buildInventory, needsBuild, publishBuildRecord, writeBuildRecord } from "./needs-build.ts";
+import { buildInventory, needsBuild, writeBuildRecord } from "./needs-build.ts";
 import { packageDirectories } from "./package-directories.ts";
 import { assertPrebuilt, PREBUILT_ENV } from "./prebuilt.ts";
 
@@ -77,17 +78,17 @@ export async function prepareTestRun(lock: string, prepare: (holder: BuildLock) 
   }
 }
 
-/** Replace the previous output under the lock and return the inputs the build started with. */
-async function cleanBuild(
+/** Replace output under the lock and record it only after validating the build's inputs and outputs. */
+async function rebuild(
   packagesDir: string, sharedInputs: readonly string[], record: string, build: () => void | Promise<void>,
-): Promise<ReturnType<typeof buildInventory>> {
+): Promise<void> {
   rmSync(record, { force: true });
   const before = buildInventory(packagesDir, sharedInputs);
   for (const dir of packageDirectories(packagesDir)) {
     rmSync(join(dir, "dist"), { recursive: true, force: true });
   }
   await build();
-  return before;
+  writeBuildRecord(packagesDir, sharedInputs, record, before);
 }
 
 /** Run the ordinary workspace build under checkout ownership. */
@@ -97,8 +98,7 @@ async function runBuild(holder: BuildLock): Promise<void> {
 
 /** Rebuild and record the workspace while the gate holds the checkout lock. */
 export async function buildWorkspace(build: () => Promise<void>): Promise<void> {
-  const inputs = await cleanBuild(PACKAGES, SHARED_INPUTS, BUILD_RECORD, build);
-  publishBuildRecord(BUILD_RECORD, inputs);
+  await rebuild(PACKAGES, SHARED_INPUTS, BUILD_RECORD, build);
 }
 
 /** Preserve a successful build while its inputs and required outputs still match. */
@@ -106,8 +106,7 @@ async function buildIfNeeded(
   packagesDir: string, sharedInputs: readonly string[], record: string, holder: BuildLock, build: (holder: BuildLock) => void | Promise<void>,
 ): Promise<void> {
   if (needsBuild(packagesDir, sharedInputs, record)) {
-    const inputs = await cleanBuild(packagesDir, sharedInputs, record, () => build(holder));
-    writeBuildRecord(packagesDir, sharedInputs, record, inputs);
+    await rebuild(packagesDir, sharedInputs, record, () => build(holder));
   }
 }
 

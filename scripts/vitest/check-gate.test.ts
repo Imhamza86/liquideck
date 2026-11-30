@@ -1,13 +1,13 @@
 /** Regression coverage for shared build output at the real `pnpm run check` entry point. */
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 
 import { withLock } from "./build-lock.ts";
-import { ROOT } from "./ensure-built.ts";
+import { CHECK_BUILD_ENV, ROOT } from "./ensure-built.ts";
 import { TemporaryDirectories } from "./temp-dirs.ts";
 
 /** Each gate has its own workspace, build record and checkout lock. */
@@ -190,6 +190,39 @@ it("shares the first build without rewriting output while checks are reading it"
   const token = readFileSync(join(root, "build-lock-token"), "utf8");
   expect(token).not.toBe("no lock");
   expect(readFileSync(join(root, "reader-lock-token"), "utf8")).toBe(token);
+}, 95_000);
+
+it("rejects a build made from edited inputs before readers can reuse it", () => {
+  const root = fixture();
+  const source = join(root, "packages/probe/src/value.js");
+  const original = readFileSync(source);
+  const edit = join(root, "edit-during-build");
+  writeFileSync(edit, "export const value = 'edited';\n");
+  // Both gate and plain Vitest readers must see output from the current source.
+  writeFileSync(join(root, "probe.test.ts"), `
+import { expect, it } from "vitest";
+import { value as built } from "./packages/probe/dist/value.js";
+import { value as source } from "./packages/probe/src/value.js";
+it("uses output built from the current source", () => { expect(built).toBe(source); });
+`);
+
+  const gate = check(root);
+  expect(readFileSync(join(root, "packages/probe/dist/value.js"), "utf8")).toContain("'edited'");
+  const published = existsSync(join(root, "temp/test-build.complete.json"));
+  const startedReaders = existsSync(join(root, "reader-ready"));
+
+  // Restoring the pre-build source must not make the rejected output reusable.
+  writeFileSync(source, original);
+  rmSync(edit);
+  // A plain run holds no gate's lock, even when this suite itself runs under the gate.
+  const plain = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run"], {
+    cwd: root, encoding: "utf8", timeout: 30_000, env: { ...process.env, [CHECK_BUILD_ENV]: undefined },
+  });
+  expect(plain.error).toBeUndefined();
+  expect({ gateStatus: gate.status, published, startedReaders, plainStatus: plain.status }, gate.stdout + gate.stderr + plain.stdout + plain.stderr)
+    .toEqual({ gateStatus: 1, published: false, startedReaders: false, plainStatus: 0 });
+  expect(gate.stderr).toContain("Build inputs changed during the build");
+  expect(readFileSync(join(root, "builds"), "utf8")).toBe("built\nbuilt\n");
 }, 95_000);
 
 it.each([
