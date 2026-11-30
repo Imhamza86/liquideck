@@ -31,17 +31,27 @@ const temporary: string[] = [];
 const originalArgv = process.argv;
 const originalExitCode = process.exitCode;
 
-/** Retained evidence and a frozen synthetic project; no session directories are read. */
-async function scoredSubject() {
+/** The installed-project boundary of a fresh synthetic run, before any session starts. */
+async function preparedSubject(): Promise<RunPaths> {
   await mkdir(join(OBSERVER_CWD, "temp"), { recursive: true });
   const dir = await mkdtemp(join(OBSERVER_CWD, "temp", "turn-prerequisites-"));
   temporary.push(dir);
   const paths = runPaths(dir);
   await mkdir(paths.project);
+  await writeFile(join(paths.project, "source.ts"), "// frozen synthetic project\n");
+  await writeFile(paths.record, JSON.stringify({ scenario: "omnifocus-counts", arm: "jsx", commit: "sentinel-source", preparedAt: new Date().toISOString(), turns: [] }));
+  isolated.sandbox.mockResolvedValue({ realHome: "/synthetic/no-account", runReads: [paths.project], agentHome: paths.agentHome, tmpRoot: paths.agentTmp, pnpmLocks: join(paths.dir, "locks"), toolchain: [process.execPath] });
+  process.argv = [process.execPath, join(OBSERVER_CWD, "scripts/evals/turn.ts"), paths.dir, "sentinel prompt"];
+  return paths;
+}
+
+/** Retained evidence and a frozen synthetic project; no session directories are read. */
+async function scoredSubject() {
+  const paths = await preparedSubject();
+  const { readRunRecord, writeRunRecord } = await import("./run-dir.ts");
   const source = join(paths.project, "source.ts");
-  await writeFile(source, "// frozen synthetic project\n");
   const end = await freezeSubject(paths, new Date().toISOString());
-  await writeFile(paths.record, JSON.stringify({ scenario: "omnifocus-counts", arm: "jsx", commit: "sentinel-source", turns: [], subjectEnd: end }));
+  await writeRunRecord(paths, { ...await readRunRecord(paths), subjectEnd: end });
   await writeFile(paths.transcript, "retained transcript\n");
   const retained = [source, paths.record, paths.transcript, join(paths.dir, "subject-end.json")];
   for (const name of ["results.json", "mechanical-results.json", "window-claims.json"]) {
@@ -53,8 +63,6 @@ async function scoredSubject() {
   await recordScored(paths, end, results);
   retained.push(join(paths.dir, "sealed-scored.json"));
   const bytes = () => Promise.all(retained.map((file) => readFile(file).catch(() => Buffer.from("MISSING RETAINED EVIDENCE"))));
-  isolated.sandbox.mockResolvedValue({ realHome: "/synthetic/no-account", runReads: [paths.project], agentHome: paths.agentHome, tmpRoot: paths.agentTmp, pnpmLocks: join(paths.dir, "locks"), toolchain: [process.execPath] });
-  process.argv = [process.execPath, join(OBSERVER_CWD, "scripts/evals/turn.ts"), paths.dir, "sentinel prompt"];
   return { paths, end, results, bytes };
 }
 
@@ -99,7 +107,7 @@ it("invalidates prior scoring when a fully prepared turn reaches its launcher", 
 });
 
 it("records only the closed turn's final cumulative result, freezes finished background output, and resumes the same session for sentence two", async () => {
-  const { paths } = await scoredSubject();
+  const paths = await preparedSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const { readAgentScenario } = await import("./scenario.ts");
   const scenario = await readAgentScenario(join(OBSERVER_CWD, "scenarios", "omnifocus-counts"));
@@ -114,7 +122,11 @@ it("records only the closed turn's final cumulative result, freezes finished bac
     ];
     for (const message of messages) { expect(options.onLine?.(JSON.stringify(message))).toBe(true); }
     // A result event is not process close: the source boundary must still describe the earlier project.
-    await expect(readFile(artifact)).rejects.toThrow(/ENOENT/);
+    if (index === 1) {
+      await expect(readFile(artifact)).rejects.toThrow(/ENOENT/);
+    } else {
+      expect(await readFile(artifact, "utf8")).toBe("background finished turn 1\n");
+    }
     await writeFile(artifact, `background finished turn ${String(index)}\n`);
     const final = { type: "result", result: "finished", total_cost_usd: index * 2.5, num_turns: index * 3, is_error: false };
     expect(options.onLine?.(JSON.stringify(final))).toBe(true);
@@ -129,7 +141,7 @@ it("records only the closed turn's final cumulative result, freezes finished bac
     expect(recorded.subjectEnd).toBeDefined();
     if (recorded.subjectEnd !== undefined) { await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined(); }
     expect(await readFile(artifact, "utf8")).toBe(`background finished turn ${String(sentence)}\n`);
-    if (sentence === 1) { await rm(artifact); vi.resetModules(); }
+    vi.resetModules();
   }
   const [first, second] = isolated.launch.mock.calls;
   expect(first?.[1].input).toBe(scenario.sentences[0]);
@@ -137,7 +149,6 @@ it("records only the closed turn's final cumulative result, freezes finished bac
   expect(first?.[0]).not.toContain("--resume");
   expect(second?.[0]).toEqual([...(first?.[0] ?? []), "--resume", "same-sentinel-session"]);
   const transcript = await readFile(paths.transcript, "utf8");
-  expect(transcript.startsWith("retained transcript\n")).toBe(true);
   expect(transcript).toContain('"total_cost_usd":2.5');
   expect(transcript).toContain('"total_cost_usd":5');
 });
@@ -147,6 +158,8 @@ interface StandInOutput {
   readonly exitCode?: number;
   readonly stayOpen?: boolean;
   readonly afterRefusal?: string;
+  /** An otherwise successful retry can leave the project's files alone. */
+  readonly noProjectWrites?: boolean;
   /** The child fails at startup before it can consume the prompt. */
   readonly closeInput?: boolean;
 }
@@ -159,7 +172,9 @@ import { closeSync, writeFileSync } from "node:fs";
 const afterRefusal = ${JSON.stringify(output.afterRefusal ?? null)};
 process.exitCode = ${String(output.exitCode ?? 0)};
 const emit = () => {
-  writeFileSync("child-ran.txt", "stand-in artifact");
+  if (!${String(output.noProjectWrites === true)}) {
+    writeFileSync("child-ran.txt", "stand-in artifact");
+  }
   process.stderr.write("stand-in stderr\\n", () => process.stdout.write(${JSON.stringify(stdout)}));
 };
 if (afterRefusal !== null) {
@@ -252,6 +267,68 @@ it.each([false, true])("rejects a provisional success and refuses grading its un
     report.mockRestore();
     reply.mockRestore();
   }
+});
+
+it.each([false, true])("refuses a retry over unrecorded project changes (earlier recorded turn: %s)", async (earlierTurn) => {
+  const paths = await preparedSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const result = '{"type":"result","result":"stand-in success","total_cost_usd":1,"num_turns":1}';
+  if (earlierTurn) {
+    await standInTurn(paths, result, { noProjectWrites: true });
+    await import("./turn.ts");
+    vi.resetModules();
+  }
+  const before = await readRunRecord(paths);
+  expect(before.turns).toHaveLength(earlierTurn ? 1 : 0);
+  const gradingRefusal = earlierTurn ? /after the subject ended/ : /no subject-end snapshot/;
+  const recordBefore = await readFile(paths.record);
+  const manifest = join(paths.dir, "subject-end.json");
+  const manifestBefore = earlierTurn ? await readFile(manifest) : undefined;
+  await standInTurn(paths, result, { exitCode: 17 });
+  await import("./turn.ts");
+  expect(process.exitCode).toBe(1);
+  expect(await readFile(join(paths.project, "child-ran.txt"), "utf8")).toBe("stand-in artifact");
+  const failedTranscript = await readFile(paths.transcript, "utf8");
+  expect(failedTranscript).toBe(`${result}\n`.repeat(earlierTurn ? 2 : 1));
+  await expect(assertSubjectUnchanged(paths, (await readRunRecord(paths)).subjectEnd)).rejects.toThrow(gradingRefusal);
+
+  // A zero-exit child that makes no project edits must not claim the failed child's file.
+  vi.resetModules();
+  isolated.launch.mockClear();
+  await standInTurn(paths, result, { noProjectWrites: true });
+  const refusal = await import("./turn.ts").then(() => undefined, (error: unknown) => error);
+
+  await expect(assertSubjectUnchanged(paths, (await readRunRecord(paths)).subjectEnd)).rejects.toThrow(gradingRefusal);
+  expect(refusal).toHaveProperty("message", expect.stringMatching(/Refusing turn[\s\S]*prepare\.ts[\s\S]*replay/i));
+  expect(isolated.launch).not.toHaveBeenCalled();
+  expect(await readFile(paths.record)).toEqual(recordBefore);
+  expect(await readFile(paths.transcript, "utf8")).toBe(failedTranscript);
+  if (earlierTurn) {
+    expect(await readFile(manifest)).toEqual(manifestBefore);
+  } else {
+    await expect(readFile(manifest)).rejects.toThrow(/ENOENT/);
+  }
+});
+
+it("retries an unrecorded first attempt that left the project unchanged", async () => {
+  const paths = await preparedSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const result = '{"type":"result","result":"stand-in success","total_cost_usd":1,"num_turns":1}';
+  await standInTurn(paths, result, { exitCode: 17, noProjectWrites: true });
+  await import("./turn.ts");
+  expect(process.exitCode).toBe(1);
+  expect((await readRunRecord(paths)).turns).toEqual([]);
+
+  vi.resetModules();
+  process.exitCode = originalExitCode;
+  await standInTurn(paths, result);
+  await import("./turn.ts");
+
+  const recorded = await readRunRecord(paths);
+  expect(process.exitCode).toBe(originalExitCode);
+  expect(recorded.turns).toEqual([expect.objectContaining({ costUsd: 1, modelTurns: 1, isError: false })]);
+  expect(await readFile(paths.transcript, "utf8")).toBe(`${result}\n`.repeat(2));
+  await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined();
 });
 
 it.each([false, true])("preserves an initial session refusal when a matching init follows (final newline: %s)", async (newline) => {

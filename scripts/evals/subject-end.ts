@@ -1,9 +1,9 @@
 /**
- * The observer's integrity boundary: the subject's final filesystem is
- * evidence. Every entry, including installed and hidden files, is frozen
- * outside the project at turn end. Graders compare contents and mutation
- * metadata, never atime, before and after observing. Links are recorded,
- * never followed outside the project. Missing evidence refuses grading.
+ * The subject's filesystem is evidence. Every entry, including installed
+ * and hidden files, is frozen outside the project at first turn admission
+ * and after each recorded turn. Turn admission and grading compare contents
+ * and mutation metadata, never atime. Links are recorded without following
+ * them. Grading requires the snapshot of a recorded turn.
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -13,7 +13,8 @@ import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../fixtures/scenario.ts";
-import type { RunPaths, SubjectEnd } from "./run-dir.ts";
+import { installPublicationFile, readPublicationFile } from "./immutable-file.ts";
+import type { RunPaths, RunRecord, SubjectEnd } from "./run-dir.ts";
 
 /** The sole cwd for observer commands; study paths are always absolute. */
 export const OBSERVER_CWD = realpathSync(new URL("../../", import.meta.url));
@@ -81,13 +82,49 @@ export async function freezeSubject(paths: RunPaths, at: string): Promise<Subjec
   return { at, manifestSha256: digest(manifest) };
 }
 
+/** Compare exact filesystem identity, including mutations within the snapshot's timestamp. */
+async function matchesSnapshot(project: string, at: string, manifest: string): Promise<boolean> {
+  return isDeepStrictEqual(await entries(project, at), JSON.parse(manifest));
+}
+
 /** Refuse contaminated or missing evidence before publishing any grading. */
 export async function assertSubjectUnchanged(paths: RunPaths, end: SubjectEnd | undefined): Promise<void> {
   if (end === undefined) throw new Error("Refusing grading: no subject-end snapshot; historical runs remain unchanged.");
   const manifest = await readFile(join(paths.dir, "subject-end.json"), "utf8");
   if (digest(manifest) !== end.manifestSha256) throw new Error("The subject-end snapshot has changed.");
-  const current = await entries(paths.project, end.at);
-  if (!isDeepStrictEqual(current, JSON.parse(manifest))) throw new Error("The study project changed after the subject ended.");
+  if (!await matchesSnapshot(paths.project, end.at, manifest)) throw new Error("The study project changed after the subject ended.");
+}
+
+/**
+ * Admit only the last accounted project state. A fresh run gets a separate
+ * baseline so a failed first attempt cannot become grading evidence.
+ *
+ * @internal
+ */
+export async function assertTurnSubject(paths: RunPaths, record: RunRecord): Promise<void> {
+  if (record.subjectEnd !== undefined || record.turns.length > 0) {
+    await assertSubjectUnchanged(paths, record.subjectEnd);
+    return;
+  }
+  const file = join(paths.dir, "subject-start.json");
+  const manifest = await readPublicationFile(file);
+  if (manifest !== null) {
+    if (!await matchesSnapshot(paths.project, new Date().toISOString(), manifest)) {
+      throw new Error("The project changed after its first turn was admitted.");
+    }
+    return;
+  }
+  const transcript = await lstat(paths.transcript).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  });
+  // Existing runs without a starting snapshot can establish one only before any attempt.
+  if (transcript !== undefined) {
+    throw new Error("An earlier attempt has a transcript and no starting snapshot.");
+  }
+  await installPublicationFile(file, JSON.stringify(await entries(paths.project, record.preparedAt)));
 }
 
 /** Invalidate previous scoring only once a new subject turn or scoring pass is admitted. */

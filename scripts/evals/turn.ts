@@ -19,7 +19,8 @@
  * (see `session-sandbox.ts`); a session whose sandbox cannot start exits
  * before the turn. A successful reply requires a clean child exit, and a
  * reported failure remains the outcome even if later results update its
- * accounting. Stdout remains in the transcript for diagnosis. The scoring
+ * accounting. Stdout remains in the transcript for diagnosis. A turn starts
+ * from the prepared project or the last recorded snapshot. The scoring
  * snapshot advances only with a recorded turn.
  */
 import { appendFile, mkdir } from "node:fs/promises";
@@ -31,7 +32,7 @@ import { agentArgs, agentSessionEnv, runClaude, sessionProblems } from "./claude
 import { readRunRecord, runPaths, writeRunRecord } from "./run-dir.ts";
 import type { TurnRecord } from "./run-dir.ts";
 import { readAgentScenario } from "./scenario.ts";
-import { beginScoring, freezeSubject } from "./subject-end.ts";
+import { assertTurnSubject, beginScoring, freezeSubject } from "./subject-end.ts";
 import { agentSettings, sandboxPlaces } from "./session-sandbox.ts";
 
 /** The fields of a record that hold a value, so an unknown fact stays absent rather than `undefined`. */
@@ -59,6 +60,11 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
   await mkdir(paths.agentTmp, { recursive: true, mode: 0o700 });
   const settings = agentSettings(await sandboxPlaces(paths));
   const args = agentArgs(paths, model, record.sessionId, settings);
+  try {
+    await assertTurnSubject(paths, record);
+  } catch (cause) {
+    throw new Error("Refusing turn: the project must match its prepared or last recorded state. Prepare a new run directory with prepare.ts and replay the scenario.", { cause });
+  }
   // Failed launch prerequisites leave earlier scoring valid. Once a prepared
   // turn reaches its launcher, its possible writes retire that old receipt.
   await beginScoring(paths);

@@ -319,8 +319,11 @@ scenario's `n`th sentence word for word.
 The supervisor sees a successful reply only after the child exits with status
 zero. A result that reports a failure sets the recorded outcome and its
 diagnostic. The last result supplies the cumulative cost and model-turn count.
-The scoring snapshot advances only when the turn is recorded. Changes from an
-unrecorded attempt fail the grader's check against the previous snapshot.
+The scoring snapshot advances only when the turn is recorded. Before launch,
+`turn.ts` checks the project against the last recorded snapshot, or against
+the prepared project captured at the first launch. If an unrecorded attempt
+changes the project, grading and later turns in that run refuse it. Use
+`prepare.ts` with a new run name and replay the scenario.
 After a session is refused, the runner still collects stdout for
 `transcript.jsonl`. A prompt write or stdout parsing failure leaves that
 transcript available and reports the failure with the child's stderr.
