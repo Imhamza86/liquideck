@@ -3,14 +3,16 @@ import type { OneOf } from "./shape.js";
 
 /**
  * A plain object from any JavaScript realm, or a null-prototype dictionary.
- * Every realm's Object.prototype ends the chain, so no realm identity is needed.
+ * Every realm's Object.prototype ends the chain and has its own isPrototypeOf, so
+ * no realm identity is needed.
  */
 function isListItemShape(value: unknown): boolean {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const prototype = Object.getPrototypeOf(value) as object | null;
-  return prototype === null || Object.getPrototypeOf(prototype) === null;
+  // A class that extends null also ends the chain, without Object.prototype's methods.
+  return prototype === null || (Object.getPrototypeOf(prototype) === null && Object.hasOwn(prototype, "isPrototypeOf"));
 }
 
 /**

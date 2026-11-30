@@ -43,8 +43,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     return false;
   }
   const prototype = Object.getPrototypeOf(value) as object | null;
-  // Every realm's Object.prototype ends the chain; a class instance's prototype does not.
-  return (prototype === null || Object.getPrototypeOf(prototype) === null) && Object.getOwnPropertySymbols(value).length === 0;
+  // Every realm's Object.prototype ends the chain and has its own isPrototypeOf;
+  // the prototype of a class, even one that extends null, does not.
+  const plain = prototype === null || (Object.getPrototypeOf(prototype) === null && Object.hasOwn(prototype, "isPrototypeOf"));
+  return plain && Object.getOwnPropertySymbols(value).length === 0;
 }
 
 /**

@@ -67,6 +67,12 @@ describe("the wire's value form", () => {
     expect(() => encodeValue({ seen: new Map() })).toThrow(/value\.seen is a class instance/);
     const foreignInstance: unknown = runInNewContext("({ seen: new (class Seen {})() })");
     expect(() => encodeValue(foreignInstance)).toThrow(/value\.seen is a class instance/);
+    // A class whose prototype has none, as with `extends null`, is as deep as a plain object.
+    class Bare {
+      get oneOf(): string[] { return ["on"]; }
+    }
+    Object.setPrototypeOf(Bare.prototype, null);
+    expect(() => encodeValue({ mode: new Bare() })).toThrow(/value\.mode is a class instance/);
     expect(() => encodeValue([() => 1])).toThrow(/value\[0\] is a function/);
     expect(() => encodeValue(1n)).toThrow(/bigint/);
   });
