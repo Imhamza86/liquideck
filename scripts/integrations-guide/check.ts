@@ -46,7 +46,7 @@ if (reportOk(report)) {
   const verified = report.verdicts.length - skipped;
   const summary = skipped === 0
     ? `${String(verified)} route(s) checked, every route is installable.`
-    : `${String(verified)} route(s) verified, ${String(skipped)} skipped (see above).`;
+    : `not every route was verified: ${String(verified)} dependency check(s) passed, ${String(skipped)} skipped (see above).`;
   console.log(`integrations-guide: ${summary}`);
 } else {
   const failed = report.verdicts.filter((verdict) => verdict.status === "failed").length;

@@ -25,7 +25,7 @@ describe("integrations guide check summary", () => {
   it.each([
     { registryStatus: 200, coverage: "some" },
     { registryStatus: 503, coverage: "none" },
-  ] as const)("reports how many routes were verified when $coverage of them pass", ({ registryStatus, coverage }) => {
+  ] as const)("counts dependency checks, not whole routes, when $coverage of them pass", ({ registryStatus, coverage }) => {
     const result = runCheck(registryStatus);
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
@@ -41,7 +41,7 @@ describe("integrations guide check summary", () => {
       expect(verified).toBe(0);
     }
     expect(result.stdout.trimEnd().split("\n").at(-1)).toBe(
-      `integrations-guide: ${String(verified)} route(s) verified, ${String(skipped)} skipped (see above).`,
+      `integrations-guide: not every route was verified: ${String(verified)} dependency check(s) passed, ${String(skipped)} skipped (see above).`,
     );
   });
 });
