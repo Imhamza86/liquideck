@@ -3,6 +3,11 @@
  * The examples can finish import-time setup, but any operation that would
  * reach the host fails through the deck's usual source or action handling.
  */
+import { findPackageJSON } from "node:module";
+import { dirname, isAbsolute, relative, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { createIdResolver, defaultExternalConditions } from "vite";
 import type { Plugin } from "vite";
 
 /** The virtual module ID keeps the requested specifier visible in browser linking errors. */
@@ -11,10 +16,7 @@ const PREFIX = "\0liquideck-preview:";
 /** Vite uses this client ID when a built-in has no browser implementation. */
 const BROWSER_EXTERNAL = "__vite-browser-external:";
 
-/** The prebundler's equivalent ID represents a missing native implementation. */
-const OPTIMIZED_BROWSER_EXTERNAL = "browser-external:";
-
-/** The installed SDK also requires Node, so the browser always uses its stand-in. */
+/** The package whose native entry requires the host OmniFocus installation. */
 const OMNIFOCUS_SDK = "@ofocus/sdk";
 
 /** Build a browser-side error without embedding anything from the user's machine. */
@@ -22,7 +24,7 @@ function unavailable(module: string, operation: string): string {
   return `new Error(${JSON.stringify(`${module}.${operation} is unavailable in the simulator preview.`)})`;
 }
 
-/** The exports used by the examples and the framework's URL-opening action. */
+/** Browser implementations for the imports used by the deck-kit examples. */
 const modules = new Map<string, string>([
   ["node:child_process", `
     // A caller receives a failure, never a child or successful output.
@@ -73,7 +75,7 @@ function previewSpecifier(id: string): string | undefined {
   return modules.has(specifier) ? specifier : undefined;
 }
 
-/** Provide the same inert operations in the client graph and in bundled CommonJS. */
+/** Provide inert operations to the client graph and to prebundled SDK consumers. */
 function loadStandIn(id: string): string | undefined {
   if (!id.startsWith(PREFIX)) {
     return undefined;
@@ -123,52 +125,80 @@ function loadStandIn(id: string): string | undefined {
   `;
 }
 
+/** A source file in the deck's package, excluding installed dependencies. */
+function isProjectSource(project: string, importer: string | undefined): boolean {
+  if (importer === undefined || !isAbsolute(importer) || importer.split("/").includes("node_modules")) {
+    return false;
+  }
+  const fromProject = relative(project, importer);
+  return fromProject !== ".." && !fromProject.startsWith(`..${sep}`) && !isAbsolute(fromProject);
+}
+
 /**
- * Replace the Node-only SDK and supply the other listed fallbacks when Vite
- * has no browser implementation. Vite retains resolution and CommonJS interop
- * for requests outside the SDK and the existing ESM fallbacks.
+ * Fill gaps in the deck's client module graph. Vite handles built-ins inside
+ * dependencies, including their prebundled ESM and CommonJS interop.
  * @internal
  */
-export function previewModules(): Plugin {
+export function previewModules(deckModule: string): Plugin {
+  const sdkStandIn = `${PREFIX}${OMNIFOCUS_SDK}`;
+  let project = dirname(deckModule);
+  let resolveBrowserSdk: (importer: string | undefined) => Promise<string | undefined>;
+  let shouldStandInForSdk: (importer: string | undefined, resolved: string | undefined, isRequire: boolean) => Promise<boolean>;
+
   return {
     name: "liquideck-preview-native-fallbacks",
+    apply: "serve",
     enforce: "pre",
     applyToEnvironment: (environment) => environment.name === "client",
+    configureServer({ config, environments: { client } }) {
+      project = dirname(findPackageJSON(pathToFileURL(deckModule)) ?? deckModule);
+      // A scan lookup gives the actual entry path before dependency optimization.
+      const browserImport = createIdResolver(config, { scan: true });
+      resolveBrowserSdk = (importer) => browserImport(client, OMNIFOCUS_SDK, importer);
+      // Compare the real client result with the SDK's native entry. Disable
+      // browser fields, browser conditions, and TS paths only for the comparison.
+      const nodeOptions = { conditions: [...defaultExternalConditions], mainFields: [], scan: true, tsconfigPaths: false };
+      const nodeImport = createIdResolver(config, nodeOptions);
+      const nodeRequire = createIdResolver(config, { ...nodeOptions, isRequire: true });
+      shouldStandInForSdk = async (importer, resolved, isRequire) => {
+        if (resolved === undefined) {
+          return true;
+        }
+        if (await nodeImport(client, OMNIFOCUS_SDK, importer, true) !== undefined) {
+          return false;
+        }
+        const resolveNodeEntry = isRequire ? nodeRequire : nodeImport;
+        return resolved === await resolveNodeEntry(client, OMNIFOCUS_SDK, importer);
+      };
+    },
     configEnvironment(name) {
       if (name !== "client") {
         return undefined;
       }
       return { optimizeDeps: { rolldownOptions: { plugins: [{
-        name: "liquideck-preview-esm-fallbacks",
+        name: "liquideck-preview-sdk-fallback",
         async resolveId(id, importer, { kind }) {
-          const specifier = previewSpecifier(id);
-          if (specifier === OMNIFOCUS_SDK) {
-            // ESM uses the client stand-in. A require must be bundled so
-            // it has no browser-side require or dependency on the real SDK.
-            return kind.startsWith("require") ? `${PREFIX}${specifier}` : { id: specifier, external: true };
-          }
-          // Vite's browser proxy lets a CommonJS dependency require a native
-          // module during initialization without a browser-side require.
-          if (specifier === undefined || kind.startsWith("require")) {
+          if (id !== OMNIFOCUS_SDK) {
             return undefined;
           }
           const resolved = await this.resolve(id, importer, { kind, skipSelf: true });
-          if (resolved && resolved.id !== `${OPTIMIZED_BROWSER_EXTERNAL}${id}`) {
-            return resolved;
-          }
-          // Keep a fallback as an ESM import so the client graph loads it.
-          return { id: specifier, external: true };
+          // Bundle the fallback at the requesting dependency so both import
+          // and require keep the resolution context that selected it.
+          return await shouldStandInForSdk(importer, resolved?.id, kind.startsWith("require"))
+            ? sdkStandIn : resolved;
         },
         load: loadStandIn,
       }] } } };
     },
     async resolveId(id, importer, options) {
-      const specifier = previewSpecifier(id);
-      if (specifier === undefined) {
-        return undefined;
+      if (id === OMNIFOCUS_SDK) {
+        const resolved = await resolveBrowserSdk(importer);
+        return await shouldStandInForSdk(importer, resolved, false)
+          ? sdkStandIn : undefined;
       }
-      if (specifier === OMNIFOCUS_SDK) {
-        return `${PREFIX}${specifier}`;
+      const specifier = previewSpecifier(id);
+      if (specifier === undefined || !isProjectSource(project, importer)) {
+        return undefined;
       }
       const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
       return resolved && resolved.id !== `${BROWSER_EXTERNAL}${id}` ? resolved : `${PREFIX}${specifier}`;

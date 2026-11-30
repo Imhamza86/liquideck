@@ -111,10 +111,44 @@ async function evaluatedCompatibilityFixture<T>(origin: string | undefined, sour
   if (statement === undefined || specifier === undefined) {
     return await import(/* @vite-ignore */ standInUrl(source)) as T;
   }
-  expect(specifier).toMatch(/^\/@id\//);
+  expect(specifier).toMatch(/^\/@(?:id|fs)\//);
   standInUrl(source.replace(statement, ""));
   const dependency = standInUrl(await servedModule(origin, specifier));
   return await import(/* @vite-ignore */ moduleUrl(source.replace(JSON.stringify(specifier), JSON.stringify(dependency)))) as T;
+}
+
+/** Serve a synthetic source file directly or through Vite's dependency optimizer. */
+async function withEntry(
+  source: string,
+  check: (entry: string, origin: string | undefined) => Promise<void>,
+  setup?: (project: string) => Promise<void>,
+  route: "direct" | "prebundled" = "direct",
+): Promise<void> {
+  await withTemporaryProject(async (project) => {
+    const deckModule = join(project, "deck.ts");
+    if (route === "prebundled") {
+      const dependency = join(project, "node_modules", "fixture-native-compatibility");
+      await mkdir(dependency, { recursive: true });
+      await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-compatibility","type":"module","exports":"./index.js"}');
+      await writeFile(join(dependency, "index.js"), source);
+    }
+    await setup?.(project);
+    await writeFile(deckModule, route === "direct" ? source : 'export * from "fixture-native-compatibility";');
+    const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+    try {
+      const origin = server.resolvedUrls?.local[0];
+      const deck = await servedModule(origin, `/@fs${deckModule}`);
+      if (route === "direct") {
+        await check(deck, origin);
+      } else {
+        const specifier = /from "([^"]+)"/.exec(deck)?.[1] ?? "";
+        expect(specifier).toContain("/.vite/deps/fixture-native-compatibility.js");
+        await check(await servedModule(origin, specifier), origin);
+      }
+    } finally {
+      await server.close();
+    }
+  });
 }
 
 describe("browser preview modules", () => {
@@ -174,23 +208,48 @@ describe("browser preview modules", () => {
     });
   });
 
-  it("keeps the same stand-ins inside an npm dependency optimized for the preview", async () => {
+  it("loads an optimized browser export alongside an unused server helper", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
-      const dependency = join(project, "node_modules", "fixture-native-dependency");
+      const dependency = join(project, "node_modules", "fixture-shared-dependency");
       await mkdir(dependency, { recursive: true });
-      await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-dependency","type":"module","exports":"./index.js"}');
-      await writeFile(join(dependency, "index.js"), SYNTHETIC_NATIVE);
-      await writeFile(deckModule, 'export * from "fixture-native-dependency";\n');
+      await writeFile(join(dependency, "package.json"), '{"name":"fixture-shared-dependency","type":"module","exports":"./index.js"}');
+      // Vite must be able to link the whole dependency even though the deck
+      // uses only the browser export and never calls the server helper.
+      await writeFile(join(dependency, "index.js"), `
+        import { stat } from "node:fs/promises";
+        export const ready = "Ready";
+        export const inspectFile = () => stat("fixture");
+      `);
+      await writeFile(deckModule, 'export { ready } from "fixture-shared-dependency";');
       const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
       try {
         const origin = server.resolvedUrls?.local[0];
         const deck = await servedModule(origin, `/@fs${deckModule}`);
-        const specifier = /from "([^"]+)"/.exec(deck)?.[1];
-        expect(specifier).toContain("/.vite/deps/");
-        const preview = await evaluatedFixture(origin, await servedModule(origin, specifier ?? ""));
-        await expect(preview.command()).rejects.toThrow(/node:child_process/);
-        await expect(preview.query()).rejects.toThrow("@ofocus/sdk");
+        const specifier = /from "([^"]+)"/.exec(deck)?.[1] ?? "";
+        expect(specifier).toContain("/.vite/deps/fixture-shared-dependency.js");
+        const fixture = await evaluatedCompatibilityFixture<{ ready: string }>(origin, await servedModule(origin, specifier));
+        expect(fixture.ready).toBe("Ready");
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
+  it("uses the project's browser mapping for OmniFocus during initialization", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      // The adapter is a deliberate browser implementation, even when the
+      // Node package is installed alongside it.
+      await installOmniFocusSdk(project);
+      await writeFile(join(project, "package.json"), '{"type":"module","browser":{"@ofocus/sdk":"./browser-sdk.js"}}');
+      await writeFile(join(project, "browser-sdk.js"), 'export const queryTasks = async () => "browser fixture data";');
+      await writeFile(deckModule, 'import { queryTasks } from "@ofocus/sdk";\nexport const tasks = await queryTasks();');
+      const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+      try {
+        const origin = server.resolvedUrls?.local[0];
+        const fixture = await evaluatedCompatibilityFixture<{ tasks: string }>(origin, await servedModule(origin, `/@fs${deckModule}`));
+        expect(fixture.tasks).toBe("browser fixture data");
       } finally {
         await server.close();
       }
@@ -297,59 +356,41 @@ describe("browser preview modules", () => {
     });
   });
 
-  describe.each(["direct", "prebundled"])("%s native imports", (route) => {
-    /** Serve the fixture itself or the optimizer output that the deck would import. */
-    async function withEntry(
-      source: string,
-      check: (entry: string, origin: string | undefined) => Promise<void>,
-      setup?: (project: string) => Promise<void>,
-    ): Promise<void> {
-      await withTemporaryProject(async (project) => {
-        const deckModule = join(project, "deck.ts");
-        if (route === "prebundled") {
-          const dependency = join(project, "node_modules", "fixture-native-compatibility");
-          await mkdir(dependency, { recursive: true });
-          await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-compatibility","type":"module","exports":"./index.js"}');
-          await writeFile(join(dependency, "index.js"), source);
-        }
-        await setup?.(project);
-        await writeFile(deckModule, route === "direct" ? source : 'export * from "fixture-native-compatibility";');
-        const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
-        try {
-          const origin = server.resolvedUrls?.local[0];
-          const deck = await servedModule(origin, `/@fs${deckModule}`);
-          if (route === "direct") {
-            await check(deck, origin);
-          } else {
-            const specifier = /from "([^"]+)"/.exec(deck)?.[1] ?? "";
-            expect(specifier).toContain("/.vite/deps/fixture-native-compatibility.js");
-            await check(await servedModule(origin, specifier), origin);
-          }
-        } finally {
-          await server.close();
-        }
-      });
-    }
-
-    it("stands in for the installed Node-only OmniFocus SDK", async () => {
+  describe.each(["direct", "prebundled"] as const)("%s imports", (route) => {
+    it.each([false, true])("stands in for the OmniFocus SDK without a browser entry (installed: %s)", async (installed) => {
       await withEntry(`
         import { queryTasks } from "@ofocus/sdk";
         export const query = () => queryTasks({});
       `, async (entry, origin) => {
-        const specifier = /from "([^"]+)"/.exec(entry)?.[1] ?? "";
-        expect(specifier).toBe("/@id/__x00__liquideck-preview:@ofocus/sdk");
         const fixture = await evaluatedCompatibilityFixture<{ query(): Promise<unknown> }>(origin, entry);
         await expect(fixture.query()).rejects.toThrow("@ofocus/sdk.queryTasks is unavailable in the simulator preview.");
-      }, installOmniFocusSdk);
+      }, installed ? installOmniFocusSdk : undefined, route);
+    });
+
+    it("uses the installed SDK's browser export condition", async () => {
+      await withEntry(`
+        import { queryTasks } from "@ofocus/sdk";
+        export const tasks = await queryTasks();
+      `, async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{ tasks: string }>(origin, entry);
+        expect(fixture.tasks).toBe("conditional browser fixture data");
+      }, async (project) => {
+        await installOmniFocusSdk(project);
+        const sdk = join(project, "node_modules", "@ofocus", "sdk");
+        await writeFile(join(sdk, "package.json"), '{"name":"@ofocus/sdk","type":"module","exports":{"browser":"./browser.js","default":"./index.js"}}');
+        await writeFile(join(sdk, "browser.js"), 'export const queryTasks = async () => "conditional browser fixture data";');
+      }, route);
     });
 
     it("initializes with an unused unsupported native import", async () => {
       await withEntry('import "node:dgram";\nexport const ready = "ready";', async (entry, origin) => {
         const fixture = await evaluatedCompatibilityFixture<{ ready: string }>(origin, entry);
         expect(fixture.ready).toBe("ready");
-      });
+      }, undefined, route);
     });
+  });
 
+  describe("project built-in stand-ins", () => {
     it("can resolve a default stand-in during initialization and defer its native read", async () => {
       await withEntry(`
         import fs from "node:fs/promises";

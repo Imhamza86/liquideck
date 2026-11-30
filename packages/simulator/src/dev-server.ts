@@ -69,7 +69,7 @@ export async function startDevServer(options: DevServerOptions): Promise<ViteDev
     appType: "custom",
     publicDir: false,
     logLevel: options.open ? "info" : "silent",
-    plugins: [privateStoreFiles(process.env["HOME"]), previewModules()],
+    plugins: [privateStoreFiles(process.env["HOME"]), previewModules(options.deckModule)],
     resolve: { alias: { "liquideck:deck": options.deckModule } },
     server: {
       // Loopback only, with Vite's host check left on (no `allowedHosts: true`,
