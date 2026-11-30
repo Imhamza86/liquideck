@@ -16,7 +16,7 @@
  * @see ../../docs/fixtures.md for the scenario format and the four checks.
  */
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,7 +28,7 @@ import type { LoadedDeck } from "./deck.ts";
 import { applyScenarioChange, formatReport, prepareScenarioWorkdir, runScenario, workdirFor } from "./run.ts";
 import { isAllowedPath, readScenario } from "./scenario.ts";
 import type { ExpectedKey } from "./scenario.ts";
-import { applyChange, changedPaths, prepareWorkdir } from "./workdir.ts";
+import { applyChange, changedScopePaths, prepareWorkdir } from "./workdir.ts";
 import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -187,11 +187,106 @@ describe("work copies", () => {
 
     const workdir = join(dir, "work");
     await prepareWorkdir(fixture, workdir);
-    expect(await changedPaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
     expect((await lstat(join(workdir, "node_modules"))).isDirectory()).toBe(true);
 
     await applyChange(workdir, change, ["src/old.ts"]);
-    expect(await changedPaths(fixture, workdir)).toEqual({ added: ["src/new.ts"], modified: ["README.md"], deleted: ["src/old.ts"] });
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: ["src/new.ts"], modified: ["README.md"], deleted: ["src/old.ts"] });
+  });
+
+  it("keeps a recorded symbolic link's target relative to the work copy", async () => {
+    const changeDir = join(dir, "link-change");
+    const workdir = join(dir, "link-work");
+    await mkdir(changeDir);
+    await mkdir(workdir);
+    await writeFile(join(workdir, "target.ts"), "from the work copy");
+    await symlink("./target.ts", join(changeDir, "alias.ts"));
+
+    await applyChange(workdir, changeDir, []);
+
+    expect(await readlink(join(workdir, "alias.ts"))).toBe("./target.ts");
+  });
+
+  it("applies a recorded symbolic link retarget to a dangling link", async () => {
+    const changeDir = join(dir, "retarget-change");
+    const workdir = join(dir, "retarget-work");
+    await mkdir(changeDir);
+    await mkdir(workdir);
+    await symlink("old-target", join(workdir, "alias.ts"));
+    await symlink("./new-target", join(changeDir, "alias.ts"));
+
+    await applyChange(workdir, changeDir, []);
+
+    expect(await readlink(join(workdir, "alias.ts"))).toBe("./new-target");
+  });
+
+  it("applies a recorded symbolic link over a regular file in a nested directory", async () => {
+    const changeDir = join(dir, "replace-change");
+    const workdir = join(dir, "replace-work");
+    await mkdir(join(changeDir, "src"), { recursive: true });
+    await mkdir(join(workdir, "src"), { recursive: true });
+    await writeFile(join(workdir, "src", "alias.ts"), "old regular file");
+    await symlink("./new-target", join(changeDir, "src", "alias.ts"));
+
+    await applyChange(workdir, changeDir, []);
+
+    expect(await readlink(join(workdir, "src", "alias.ts"))).toBe("./new-target");
+  });
+
+  it("refuses a removal through a recorded link and allows removal of the link itself", async () => {
+    const changeDir = join(dir, "remove-link-change");
+    const workdir = join(dir, "remove-link-work");
+    const outside = join(dir, "remove-link-target");
+    const outsideFile = join(outside, "keep.ts");
+    await mkdir(join(changeDir, "src"), { recursive: true });
+    await mkdir(workdir);
+    await mkdir(outside);
+    await writeFile(outsideFile, "outside the work copy");
+    await symlink(outside, join(changeDir, "src", "alias"));
+
+    await expect(applyChange(workdir, changeDir, ["src/alias/keep.ts"])).rejects.toThrow(/removal.*symbolic link/);
+    expect(await readFile(outsideFile, "utf8")).toBe("outside the work copy");
+
+    await applyChange(workdir, changeDir, ["src/alias"]);
+    await expect(lstat(join(workdir, "src", "alias"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(outsideFile, "utf8")).toBe("outside the work copy");
+  });
+
+  it("diffs symbolic links by their own paths, stored targets and entry kinds", async () => {
+    const fixture = join(dir, "links-fixture");
+    const workdir = join(dir, "links-work");
+    const outside = join(dir, "link-target-directory");
+    await mkdir(outside);
+    await writeFile(join(outside, "child"), "outside the project");
+    await mkdir(join(fixture, "src"), { recursive: true });
+    await writeFile(join(fixture, "src", "target.ts"), "src/target.ts");
+    await writeFile(join(fixture, "to-link"), "src/target.ts");
+    for (const name of ["stable-link", "retargeted", "to-file"]) {
+      await symlink("src/target.ts", join(fixture, name));
+    }
+    await symlink("missing", join(fixture, "removed"));
+    await prepareWorkdir(fixture, workdir);
+
+    // A directory target has children, but the new link is one changed path.
+    await symlink(outside, join(workdir, "added"));
+    for (const name of ["removed", "retargeted", "to-file", "to-link"]) {
+      await rm(join(workdir, name));
+    }
+    // This spelling resolves to the same file and still changes the link.
+    await symlink("./src/target.ts", join(workdir, "retargeted"));
+    await symlink("src/target.ts", join(workdir, "to-link"));
+    await writeFile(join(workdir, "to-file"), "src/target.ts");
+
+    await mkdir(join(workdir, "empty"));
+    for (const ignored of ["node_modules", "dist"]) {
+      await mkdir(join(workdir, ignored));
+      await symlink(outside, join(workdir, ignored, "ignored-link"));
+    }
+    expect(await changedScopePaths(fixture, workdir)).toEqual({
+      added: ["added"],
+      modified: ["retargeted", "to-file", "to-link"],
+      deleted: ["removed"],
+    });
   });
 
   /**
@@ -386,6 +481,19 @@ describe("runScenario", () => {
     ]);
     expect(report.results[0]?.message).toBe('diff-in-scope: the change touched "README.md", outside the allowed paths "src/", "test/".');
     expect(formatReport(report)).toContain("  FAIL  diff-in-scope:");
+  }, 60_000);
+
+  it("fails the diff-in-scope check for an added symbolic link outside the allowed paths", async () => {
+    const scenarioDir = await tampered("add-toggle-link-out-of-scope", (raw) => raw);
+    await symlink("README.md", join(scenarioDir, "change", "readme-link"));
+    const report = await runOwnedScenario(scenarioDir);
+    expect(report.results.map((result) => [result.check, result.ok])).toEqual([
+      ["diff-in-scope", false],
+      ["places", true],
+      ["keys", true],
+      ["tests", true],
+    ]);
+    expect(report.results[0]?.message).toContain('the change touched "readme-link"');
   }, 60_000);
 
   it("fails the keys check, and only that one, when the deck does not show what the scenario expects", async () => {

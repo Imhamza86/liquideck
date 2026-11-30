@@ -18,9 +18,12 @@
  * Work directories live directly under the workspace's `temp/`, two levels
  * below the root like the fixture itself, so a fixture's relative
  * `tsconfig.json` `extends` resolves the same way from the copy.
+ *
+ * Scope checks compare links as project entries. Consumers that open changed
+ * paths as regular files use a separate diff over the regular-file inventory.
  */
 
-import { cp, mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, readlink, rm, symlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
 /**
@@ -34,11 +37,11 @@ export const IGNORED_DIRS: readonly string[] = ["node_modules", "dist"];
  * separators, each list sorted.
  */
 export interface ChangedPaths {
-  /** Files present in the copy but not in the fixture. */
+  /** Entries present only in the copy. */
   readonly added: readonly string[];
-  /** Files present in both whose contents differ. */
+  /** Entries present in both whose kind, file contents or link target differs. */
   readonly modified: readonly string[];
-  /** Files present in the fixture but not in the copy. */
+  /** Entries present only in the fixture. */
   readonly deleted: readonly string[];
 }
 
@@ -49,7 +52,8 @@ export interface ChangedPaths {
  * the fixture's packages and `.bin`, so the packages resolve while the directory itself is the
  * copy's own. A fixture without a `node_modules` gets a copy without one.
  *
- * Any previous copy at `workdir` is removed first.
+ * Any previous copy at `workdir` is removed first. Project links keep their
+ * stored target text so scope comparisons start from the same entries.
  *
  * @param fixtureDir - The fixture's directory, an installed workspace package.
  * @param workdir - Where the copy goes.
@@ -59,6 +63,7 @@ export async function prepareWorkdir(fixtureDir: string, workdir: string): Promi
   await mkdir(dirname(workdir), { recursive: true });
   await cp(fixtureDir, workdir, {
     recursive: true,
+    verbatimSymlinks: true,
     filter: (source) => !IGNORED_DIRS.includes(relative(fixtureDir, source).split(sep)[0] ?? ""),
   });
   const installed = await readdir(join(fixtureDir, "node_modules")).catch(() => undefined);
@@ -86,31 +91,87 @@ function isInstalledPath(path: string): boolean {
   return path.split(/[\\/]/)[0] === "node_modules";
 }
 
+/** Remove a work-copy entry by name, allowing a link only at the final component. */
+async function removeWorkEntry(workdir: string, path: string): Promise<void> {
+  let parent = workdir;
+  for (const segment of path.split("/").slice(0, -1)) {
+    parent = join(parent, segment);
+    // Check each parent before inspecting its children, even for dangling links.
+    const entry = await lstat(parent).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    });
+    if (entry === undefined) {
+      return;
+    }
+    if (entry.isSymbolicLink()) {
+      throw new Error(`recorded removal ${JSON.stringify(path)} passes through symbolic link ${JSON.stringify(relative(workdir, parent))}`);
+    }
+  }
+  await rm(join(workdir, path), { force: true });
+}
+
 /**
  * Apply a recorded change to a work copy: copy the overlay over it, then
- * delete the removed files.
+ * delete the removed entries. Recorded links replace files and links at the
+ * same path and keep their stored targets. Removals may name a link itself.
  *
  * @param workdir - The work copy.
  * @param changeDir - The overlay: a directory mirroring the project.
  * @param remove - Files to delete, relative to the project root.
  * @throws When the overlay has a `node_modules` entry or `remove` names a path
  *   inside `node_modules`: those paths lead through links into what the
- *   fixture has installed. Nothing is applied in that case.
+ *   fixture has installed. Nothing is applied in that case. Also throws if
+ *   a removal would traverse a symbolic link after the overlay is copied.
  */
 export async function applyChange(workdir: string, changeDir: string, remove: readonly string[]): Promise<void> {
   const touching = [...(await readdir(changeDir).catch(() => [])).filter(isInstalledPath), ...remove.filter(isInstalledPath)];
   if (touching.length > 0) {
     throw new Error(`a recorded change may not touch node_modules, which holds what the fixture has installed: ${touching.join(", ")}`);
   }
-  await cp(changeDir, workdir, { recursive: true, force: true });
+  await cp(changeDir, workdir, {
+    recursive: true,
+    force: true,
+    verbatimSymlinks: true,
+    async filter(source, destination) {
+      if ((await lstat(source)).isSymbolicLink()) {
+        // With the destination absent, cp copies the link without resolving its target.
+        await rm(destination, { force: true });
+      }
+      return true;
+    },
+  });
   for (const path of remove) {
-    await rm(join(workdir, path), { force: true });
+    await removeWorkEntry(workdir, path);
   }
 }
 
-/** Every file under a directory, as `/`-separated paths relative to it, skipping ignored directories. */
-async function filesUnder(dir: string): Promise<Map<string, string>> {
-  const files = new Map<string, string>();
+/** A regular file whose bytes are used for comparison. */
+interface FileEntry {
+  /** Filesystem path to the file. */
+  readonly file: string;
+}
+
+/** A symbolic link compared by its stored target. */
+interface LinkEntry {
+  /** Filesystem path to the link itself. */
+  readonly link: string;
+}
+
+/** Selected project entries, keyed by `/`-separated paths relative to the root. */
+interface Inventory {
+  /** Entries eligible for regular-file content comparisons. */
+  readonly files: ReadonlyMap<string, FileEntry>;
+  /** Link entries that can contribute to scope changes. */
+  readonly links: ReadonlyMap<string, LinkEntry>;
+}
+
+/** Inventory regular files and link paths, descending only into included directories. */
+async function entriesUnder(dir: string): Promise<Inventory> {
+  const files = new Map<string, FileEntry>();
+  const links = new Map<string, LinkEntry>();
   async function walk(current: string): Promise<void> {
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
@@ -119,32 +180,37 @@ async function filesUnder(dir: string): Promise<Map<string, string>> {
           await walk(path);
         }
       } else if (entry.isFile()) {
-        files.set(relative(dir, path).split(sep).join("/"), path);
+        files.set(relative(dir, path).split(sep).join("/"), { file: path });
+      } else if (entry.isSymbolicLink()) {
+        links.set(relative(dir, path).split(sep).join("/"), { link: path });
       }
     }
   }
   await walk(dir);
-  return files;
+  return { files, links };
 }
 
-/**
- * What differs between a fixture and a work copy, file by file.
- *
- * @param fixtureDir - The fixture.
- * @param workdir - The work copy.
- * @returns The added, modified and deleted paths.
- */
-export async function changedPaths(fixtureDir: string, workdir: string): Promise<ChangedPaths> {
-  const before = await filesUnder(fixtureDir);
-  const after = await filesUnder(workdir);
+/** An entry that can contribute to the scope diff. */
+type ScopeEntry = FileEntry | LinkEntry;
+
+/** Compare file bytes or the link's stored bytes, with a kind replacement counted as a change. */
+async function entriesMatch(before: ScopeEntry, after: ScopeEntry): Promise<boolean> {
+  if ("link" in before) {
+    return "link" in after && (await readlink(before.link, { encoding: "buffer" })).equals(await readlink(after.link, { encoding: "buffer" }));
+  }
+  return "file" in after && (await readFile(before.file)).equals(await readFile(after.file));
+}
+
+/** Classify each changed path once and sort each list for stable diagnostics. */
+async function diffEntries(before: ReadonlyMap<string, ScopeEntry>, after: ReadonlyMap<string, ScopeEntry>): Promise<ChangedPaths> {
   const added: string[] = [];
   const modified: string[] = [];
   const deleted: string[] = [];
-  for (const [path, afterFile] of after) {
-    const beforeFile = before.get(path);
-    if (beforeFile === undefined) {
+  for (const [path, afterEntry] of after) {
+    const beforeEntry = before.get(path);
+    if (beforeEntry === undefined) {
       added.push(path);
-    } else if (!(await readFile(beforeFile)).equals(await readFile(afterFile))) {
+    } else if (!(await entriesMatch(beforeEntry, afterEntry))) {
       modified.push(path);
     }
   }
@@ -155,4 +221,18 @@ export async function changedPaths(fixtureDir: string, workdir: string): Promise
   }
   const byName = (a: string, b: string): number => a.localeCompare(b);
   return { added: added.sort(byName), modified: modified.sort(byName), deleted: deleted.sort(byName) };
+}
+
+/** What the change touched for allowlist checks, including symbolic links as entries. */
+export async function changedScopePaths(baselineDir: string, projectDir: string): Promise<ChangedPaths> {
+  const before = await entriesUnder(baselineDir);
+  const after = await entriesUnder(projectDir);
+  return diffEntries(new Map<string, ScopeEntry>([...before.files, ...before.links]), new Map<string, ScopeEntry>([...after.files, ...after.links]));
+}
+
+/** What changed in the regular-file inventories used by intent-share analysis. */
+export async function changedRegularFilePaths(baselineDir: string, projectDir: string): Promise<ChangedPaths> {
+  const before = await entriesUnder(baselineDir);
+  const after = await entriesUnder(projectDir);
+  return diffEntries(before.files, after.files);
 }

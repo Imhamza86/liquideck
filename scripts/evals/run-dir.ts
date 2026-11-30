@@ -370,9 +370,9 @@ ${overrides}
 ${own ?? ""}`;
 }
 
-/** Copy a project directory, leaving out installed dependencies and build output. */
+/** Copy the prepared project into the scope baseline, excluding dependencies and build output. */
 async function copyProject(from: string, to: string): Promise<void> {
-  await cp(from, to, { recursive: true, filter: (source) => !IGNORED_DIRS.includes(relative(from, source).split(sep)[0] ?? "") });
+  await cp(from, to, { recursive: true, verbatimSymlinks: true, filter: (source) => !IGNORED_DIRS.includes(relative(from, source).split(sep)[0] ?? "") });
 }
 
 /**

@@ -150,10 +150,12 @@ was made, so the same checks can judge either.
 
 Each verdict's message starts with the check's name.
 
-- **diff-in-scope.** The copy is diffed against the fixture file by file
-  (`node_modules/` and `dist/` ignored), before anything is bundled or
-  built. Every added, modified or deleted path must be allowed by
-  `allowedPaths`; the message lists the paths outside.
+- **diff-in-scope.** The copy's regular files and symbolic links are compared
+  with the fixture before anything is bundled or built. Links are compared
+  by their stored targets without following them. A replacement between a
+  file and a link is a modification. The `node_modules/` and `dist/`
+  directories are ignored. Every added, modified or deleted path must be
+  covered by `allowedPaths`. The message lists paths outside the allowlist.
 - **places.** The copy's `src/` is checked against the model's places by
   `checkPlaces` from `@liquideck/testing`, the check the project's own
   `check:places` script runs (`liquideck-testing places`). Every module
@@ -303,6 +305,9 @@ settings, and its `tsconfig.json`
 holds the base options its `extends` reached inside the workspace. So the
 agent can install packages, and `pnpm run check` runs with no word about
 installs.
+
+Making the fixture into a standalone project omits its symbolic links, so
+they are absent from both the prepared project and its baseline.
 
 `turn.ts` sends one line to the agent's session, starting it on the first
 turn and resuming it after, and prints the reply for the supervisor to
