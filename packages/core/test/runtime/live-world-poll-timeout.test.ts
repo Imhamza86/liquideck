@@ -1,19 +1,46 @@
-/** A live poll's elapsed-time limit preserves the last usable reading and lets polling recover. */
+/** A live poll's elapsed-time limit lets polling recover while its mount needs the result. */
+import { getActiveResourcesInfo } from "node:process";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineSource, key, liveWorld, mountDeck, noSecrets, type Source } from "../../src/index.js";
 import { MONDAY, label, later, oneKey } from "./helpers.js";
 
 /** A mounted key exposes the reading and every notification the surface would receive. */
-function mountCounter(source: Source<{ n: number }>) {
+function mountCounter(source: Source<{ n: number }>, world = liveWorld({ secrets: noSecrets })) {
   const logged: string[] = [];
   const changed = vi.fn();
   const running = mountDeck(oneKey(key({
     read: view => view.data(source),
     show: ({ value, stale }) => label(`${String(value?.n ?? "empty")}${stale ? " stale" : ""}`),
-  })), { at: MONDAY, world: liveWorld({ secrets: noSecrets }), log: line => logged.push(line), changed });
+  })), { at: MONDAY, world, log: line => logged.push(line), changed });
   return { running, logged, changed };
 }
+
+it("releases the stopped mount's live poll deadlines without touching another mount", () => {
+  // Only referenced native timers keep a Node host alive.
+  const activeTimers = () => getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
+  const beforeMount = activeTimers();
+  const fetch = vi.fn(() => Promise.withResolvers<{ n: number }>().promise);
+  const source = defineSource({ name: "counter", shape: { n: "integer" }, fetch });
+  const world = liveWorld({ secrets: noSecrets });
+  const { running: first } = mountCounter(source, world);
+  const { running: second } = mountCounter(source, world);
+  try {
+    expect(activeTimers()).toBe(beforeMount + 2);
+    first.replugged();
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    first.stop();
+    expect(activeTimers()).toBe(beforeMount + 1);
+
+    second.stop();
+    expect(activeTimers()).toBe(beforeMount);
+  } finally {
+    first.stop();
+    second.stop();
+  }
+});
 
 describe("the live world's polled fetch deadline", () => {
   beforeEach(() => {

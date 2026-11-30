@@ -131,6 +131,8 @@ export interface World {
    *
    * @param source - The polled source.
    * @param reads - The deck's `read` of kept sources, for the fetch's context.
+   * Forward this context when delegating to {@link liveWorld} so the mount
+   * can release the live deadline.
    * @returns The data, which the deck checks against the source's shape.
    * Rejects when the fetch fails, with a {@link MissingSecretError} when a
    * secret the source declares is not stored, which the deck reports on
@@ -300,6 +302,15 @@ async function secretsFor(store: SecretStore, names: readonly string[], who: str
 const LIVE_FETCH_TIMEOUT_MS = 60_000;
 
 /**
+ * The mount's signal that a poll's answer is no longer wanted. It ends the live wait only.
+ * @internal
+ */
+export const pollSignal = Symbol("poll signal");
+
+/** The live world also understands the mount's lifetime for this particular wait. */
+type PollReads = Parameters<World["fetch"]>[1] & { readonly [pollSignal]?: AbortSignal };
+
+/**
  * The world as it is: runs are performed, polled sources are fetched and
  * feeds connected, each with the secrets it declares read from the
  * store, and kept sources' data is kept in the options' `KeptStore`, or in
@@ -308,9 +319,10 @@ const LIVE_FETCH_TIMEOUT_MS = 60_000;
  * The live world starts a 60-second timer for each polled fetch. If the
  * timer fires first, the deck keeps its last value marked stale and polls
  * again on the source's cadence. The timer runs independently of the deck
- * clock and the event loop can delay it. The refresh can continue and
- * overlap a later poll. Its outcome is discarded, and secret reads still
- * contribute to log redaction.
+ * clock and the event loop can delay it. Stopping the mount or superseding
+ * the poll on replug releases its timer. When the wait ends early, the
+ * refresh can continue and overlap a later poll. Its outcome is discarded,
+ * and secret reads still contribute to log redaction.
  * The deck logs the first failure, changes in its reason, and recovery.
  *
  * @param options - The secret store, and where kept sources' data is kept.
@@ -344,9 +356,11 @@ export function liveWorld(options: LiveWorldOptions): World {
         throw scrub.cause(error);
       }
     },
-    async fetch(source, reads) {
+    async fetch(source, reads: PollReads) {
       const internals = sourceInternals(source);
       if (internals.kind !== "polled") throw new TypeError(`${source.name} is a feed; only a polled source is fetched.`);
+      const signal = reads[pollSignal];
+      signal?.throwIfAborted();
       let live = lives.get(source);
       if (live === undefined) {
         live = createSource(internals.definition, {
@@ -360,6 +374,12 @@ export function liveWorld(options: LiveWorldOptions): World {
       const timer = setTimeout(() => {
         reject(new Error(`fetch timed out after ${String(LIVE_FETCH_TIMEOUT_MS / 1_000)} seconds`));
       }, LIVE_FETCH_TIMEOUT_MS);
+      // Relinquish the native timer synchronously so stop can release the host.
+      const stopWaiting = () => {
+        clearTimeout(timer);
+        reject(signal?.reason);
+      };
+      signal?.addEventListener("abort", stopWaiting, { once: true });
       try {
         // Only the wait is bounded. The source continues its normal refresh.
         const event = await Promise.race([live.refresh(reads), deadline]);
@@ -370,6 +390,7 @@ export function liveWorld(options: LiveWorldOptions): World {
         }
         return event.data;
       } finally {
+        signal?.removeEventListener("abort", stopWaiting);
         clearTimeout(timer);
       }
     },
