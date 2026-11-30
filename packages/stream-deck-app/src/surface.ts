@@ -31,8 +31,8 @@
  * falls due. A frame sends changes, newly visible images, and retries whose
  * cooldown has elapsed. Retries can wake a still deck and join the next
  * ordinary frame while an animation moves. A rejected send asks for the current picture of
- * that slot on a later frame, so a still deck goes quiet once the image goes
- * through. Keys and physical slice clears share one budget: another frame
+ * that slot on a later frame. Each reason is reported once until the slot's current
+ * picture goes through or its binding ends. Keys and physical slice clears share one budget: another frame
  * waits for the previous frame's capacity to drain in elapsed time,
  * independently of wall-clock corrections, coalescing changes against the
  * current bindings before drawing. What the deck refuses at a press is logged
@@ -53,8 +53,10 @@ const PAGE_ANSWER_MS = 5_000;
 /** A rejected send cools down in elapsed time so a persistent failure cannot keep a still frame busy. */
 const IMAGE_RETRY_MS = 250;
 
-/** Identity of one slot's latest unresolved image command or its scheduled retry. */
+/** The latest image attempt and the failure history for one physical slot. */
 interface ImageAttempt {
+  /** Later attempts share these reasons until the current image succeeds or the binding ends. */
+  readonly reportedFailures: Set<unknown>;
   /** The earliest elapsed time to redraw after rejection, absent while awaiting the result. */
   retryAt?: number;
 }
@@ -303,7 +305,7 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
   const devices = new Map<string, DevicePage>();
   /** Deadline cancellation for the current request on each device. */
   const pageDeadlines = new Map<string, () => void>();
-  /** Only the latest attempt on a live binding can request another image. */
+  /** Each live binding owns its latest attempt, including any trial still waiting for a redraw. */
   const imageAttempts = new Map<string, ImageAttempt>();
   let frameWake: FrameWake | undefined;
   let cancel: (() => void) | undefined;
@@ -364,15 +366,20 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     cancel = timer.schedule(() => { draw(armedLine); }, Math.min(MAX_TIMER_DELAY_MS, delay));
   }
 
-  /** Send one current picture. A late outcome may log a failure, but only the latest attempt can affect drawing. */
+  /** Send the current picture. A late rejection shares its failure history, while only the latest attempt controls redraws. */
   function sendImage(slot: string, image: string, control?: Control): void {
-    const attempt: ImageAttempt = {};
+    const reportedFailures = imageAttempts.get(slot)?.reportedFailures ?? new Set<unknown>();
+    const attempt: ImageAttempt = { reportedFailures };
     imageAttempts.set(slot, attempt);
     const sent = control?.kind === "key" ? app.setKeyImage(slot, image) : app.setSliceImage(slot, image);
     void sent.then(() => {
       if (imageAttempts.get(slot) === attempt) imageAttempts.delete(slot);
     }, (error: unknown) => {
-      options.log(control === undefined ? "Failed to clear an unused physical slice" : `Failed to set the image of ${controlId(control)}`, error);
+      const reason = error instanceof Error ? error.message : error;
+      if (!reportedFailures.has(reason)) {
+        reportedFailures.add(reason);
+        options.log(control === undefined ? "Failed to clear an unused physical slice" : `Failed to set the image of ${controlId(control)}`, error);
+      }
       if (imageAttempts.get(slot) !== attempt) return;
       attempt.retryAt = timer.elapsed() + IMAGE_RETRY_MS;
       if (frameWake?.armedLine === undefined) armDraw();
@@ -404,9 +411,11 @@ export function hostInspectableDeck(app: StreamDeckApp, deck: Deck, options: Hos
     sync();
     showOnDevices();
     const elapsed = timer.elapsed();
-    for (const [slot, { retryAt }] of imageAttempts) {
+    for (const [slot, attempt] of imageAttempts) {
+      const { retryAt } = attempt;
       if (retryAt === undefined || retryAt > elapsed) continue;
-      imageAttempts.delete(slot);
+      // Consume the wake and carry the slot's failure history into its next send.
+      delete attempt.retryAt;
       const control = controls.get(slot);
       if (control === undefined) continue;
       // Request the current drawing through core's resend path. A retry

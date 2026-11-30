@@ -213,14 +213,14 @@ describe("rejected image sends", () => {
   function hostImages(setKeyImage: StreamDeckApp["setKeyImage"], setSliceImage: StreamDeckApp["setSliceImage"] = () => Promise.resolve()) {
     const count = state({ initial: 0, on: { up: (value: number) => value + 1 } });
     const time = fakeTime();
-    const logged: string[] = [];
+    const logged: { line: string; cause: unknown }[] = [];
     let events: AppListeners | undefined;
     const hosted = hostInspectableDeck({
       listen(next) { events = next; },
       setKeyImage, setSliceImage,
       showDevicePage: () => Promise.resolve(), alertSlot: () => Promise.resolve(),
     }, oneKey(key({ read: view => view.state(count), show: value => label(`count ${String(value)}`), tap: count.up() })), {
-      world: recording().world, log: line => { logged.push(line); }, now: time.now, timer: time.timer,
+      world: recording().world, log: (line, cause) => { logged.push({ line, cause }); }, now: time.now, timer: time.timer,
     });
     if (events === undefined) throw new Error("The surface must listen before a slot can appear");
     return { events, hosted, logged, time };
@@ -320,7 +320,7 @@ describe("rejected image sends", () => {
 
   it.each(["disappeared", "stopped"] as const)("paces repeated rejections and stops sending once the slot has %s", async (end) => {
     const send = vi.fn(() => Promise.reject(new Error("image rejected")));
-    const { events, hosted, time } = hostImages(send, send);
+    const { events, hosted, logged, time } = hostImages(send, send);
     try {
       events.slotAppeared(keySlot);
       events.slotAppeared(sliceSlot);
@@ -334,6 +334,10 @@ describe("rejected image sends", () => {
       }
       // Observe the failures before ending so both retries are already scheduled.
       await Promise.resolve();
+      expect(logged.map(({ line }) => line)).toEqual([
+        "Failed to set the image of key 0,0",
+        "Failed to clear an unused physical slice",
+      ]);
       if (end === "stopped") hosted.stop();
       else {
         events.slotDisappeared(keySlot.slot);
@@ -342,6 +346,32 @@ describe("rejected image sends", () => {
       time.advance(10_000);
       expect(send).toHaveBeenCalledTimes(8);
       expect(time.pending()).toBe(0);
+    } finally { hosted.stop(); }
+  });
+
+  it("reports each reason once during a slot's failure and reports it again after recovery", async () => {
+    const send = vi.fn(() => Promise.resolve());
+    for (const reason of ["busy", "busy", "disconnected", "busy"]) {
+      send.mockRejectedValueOnce(new Error(reason));
+    }
+    const { events, hosted, logged, time } = hostImages(send);
+    try {
+      events.slotAppeared(keySlot);
+      time.flush();
+      for (let retry = 0; retry < 4; retry += 1) {
+        await Promise.resolve();
+        time.advance(250);
+      }
+      await Promise.resolve();
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(logged.map(({ cause }) => String(cause))).toEqual(["Error: busy", "Error: disconnected"]);
+
+      send.mockRejectedValueOnce(new Error("busy"));
+      events.keyDown(keySlot.slot); events.keyUp(keySlot.slot);
+      time.advance(10);
+      await Promise.resolve();
+      expect(send).toHaveBeenCalledTimes(6);
+      expect(logged.map(({ cause }) => String(cause))).toEqual(["Error: busy", "Error: disconnected", "Error: busy"]);
     } finally { hosted.stop(); }
   });
 

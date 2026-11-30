@@ -817,12 +817,14 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
   /**
    * Recover an image already acknowledged to the worker. Recheck its ownership
    * inside the paced queue as well as during the cooldown so late settlements
-   * and newer buffered images cannot bring back a superseded picture.
+   * and newer buffered images cannot bring back a superseded picture. Report
+   * each reason once for the slot while this released image owns its retries.
    */
   async function sendReleasedImage(output: StampedCommand, worker: DeckWorker, slot: string): Promise<void> {
     forgetReleasedImage(slot);
     const retry = new AbortController();
     const { signal } = retry;
+    const reportedFailures = new Set<string>();
     releasedImages.set(slot, retry);
     try {
       while (!signal.aborted) {
@@ -830,7 +832,11 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
           await transmit(output, worker, () => !signal.aborted);
           return;
         } catch (error) {
-          options.log(`Failed to send queued ${output.command.method}: ${String(error)}`);
+          const reason = String(error);
+          if (!reportedFailures.has(reason)) {
+            reportedFailures.add(reason);
+            options.log(`Failed to send queued ${output.command.method}: ${reason}`);
+          }
         }
         const due = performance.now() + IMAGE_RETRY_MS;
         try {

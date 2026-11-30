@@ -426,7 +426,10 @@ it.each(["key", "slice", "newer", "disappeared", "replaced", "stopped"] as const
     attempts.push({ picture, at: performance.now() });
     if (attempts.length === 1) await first.ready;
     if (attempts.length === 2) await staged.ready;
-    if ((scenario === "key" || slice) && attempts.length === 3) throw new Error("still rejecting the staged image");
+    if (scenario === "key" || slice) {
+      if (attempts.length === 3 || attempts.length === 5) throw new Error("released SDK image rejected");
+      if (attempts.length === 4) throw new Error("released SDK disconnected");
+    }
     visible = picture;
   }
   if (slice) p.onSliceImage((_slot, image) => send(image));
@@ -460,10 +463,14 @@ it.each(["key", "slice", "newer", "disappeared", "replaced", "stopped"] as const
   await until(() => { expect(p.logs.some(line => line.includes("released SDK image rejected"))).toBe(true); });
 
   if (scenario === "key" || slice) {
-    await expect.poll(() => visible, { timeout: 1_500 }).toBe("settled");
-    expect(attempts.map(attempt => attempt.picture)).toEqual(["initial", "settled", "settled", "settled"]);
+    await expect.poll(() => visible, { timeout: 3_000 }).toBe("settled");
+    expect(attempts.map(attempt => attempt.picture)).toEqual(["initial", "settled", "settled", "settled", "settled", "settled"]);
     expect((attempts[2]?.at ?? 0) - rejectedAt).toBeGreaterThanOrEqual(250);
-    expect((attempts[3]?.at ?? 0) - (attempts[2]?.at ?? 0)).toBeGreaterThanOrEqual(250);
+    for (const [index, attempt] of attempts.slice(3).entries()) {
+      expect(attempt.at - (attempts[index + 2]?.at ?? 0)).toBeGreaterThanOrEqual(250);
+    }
+    expect(p.logs.filter(line => line.includes("released SDK image rejected"))).toHaveLength(1);
+    expect(p.logs.filter(line => line.includes("released SDK disconnected"))).toHaveLength(1);
     return;
   }
   if (scenario === "newer") {
