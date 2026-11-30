@@ -1,8 +1,8 @@
 # whole-deck
 
 The scale scenario. The user's agent, with deck-kit and nothing else
-loaded, builds Mike's whole deck (two pages of keys, six dials and
-the strip) from one written ask, `ask.md`, without stopping to ask. Mike
+loaded, builds the project owner's whole deck (two pages of keys, six dials and
+the strip) from one written ask, `ask.md`, without stopping to ask. The project owner
 says one more thing, whatever the agent says, and then waits for the
 key-by-key list of what changed from the ask. The build is graded by a
 delivered checklist and a reading test, so the intent share is measured
