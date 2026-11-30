@@ -197,6 +197,12 @@ missing, and your own store (`~/.config/liquideck/secrets`) is never opened.
 Use it to preview a deck without your own secrets, or to see its missing-secret
 state.
 
+The preview supplies stand-ins for the native modules the deck-kit examples use
+(`node:child_process`, `node:util`, `node:fs/promises`, `node:os`, `node:path`
+and `@ofocus/sdk`) where the browser has nothing to load. Operations that need
+the Mac fail. A project that checks for one of these features and falls back may
+behave differently in the preview or fail to load there.
+
 A user project runs `liquideck-simulator src/deck.ts` for its browser preview
 and `liquideck-plugin pack src/deck.ts` to pack it, as its `dev` and
 `build:deck` scripts. Deck-kit's starter has both. For stored secrets, install
