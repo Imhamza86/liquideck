@@ -523,7 +523,7 @@ behind.
    now with two consumers in 032. `DataOf` keeps its meaning.
 
 Not API, but decisions all the same: item 2's `PATH` (fixed list or captured
-login `PATH`), and item 5's `macts` work, which lives in Mike's own package.
+login `PATH`), and item 5's `macts` work, which lives in the project owner's package.
 
 ## Limits
 

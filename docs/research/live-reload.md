@@ -98,7 +98,7 @@ folder.
   (finding 08, with `AutoInstall: false`). With `AutoInstall: true` after a
   relink: **unknown**.
 - **What it needs.** `@elgato/cli` in every user project (a new package, needing
-  Mike's approval). Removing the installed copy first with `streamdeck unlink
+  the project owner's approval). Removing the installed copy first with `streamdeck unlink
 -d`, which orphans its profile with "?" keys (finding 04); whether a relink then
   adds a second "copy" is **unknown**, as is whether `link` needs developer mode.
   Linked plugins start with `--inspect` (finding 04), so end users would run with
