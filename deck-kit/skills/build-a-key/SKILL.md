@@ -78,10 +78,13 @@ is not running`. Write it, usually the export's own word. The deck cannot
   `openUrl(url)`, macOS only; an app is opened through its URL scheme.
   Nobody writes a process for it, and no action of the deck's own is named
   `openUrl`. The app's URL is the source's knowledge, so name it here,
-  `export const openForecast = () => openUrl("omnifocus:///forecast")`, with
-  `encodeURIComponent` around each value from data. For a task ID, refuse
-  `""`, `.` and `..` before encoding. An empty segment names no task, and
-  URL parsing resolves dot segments even after encoding.
+  `export const openForecast = () => openUrl("omnifocus:///forecast")`.
+  Encode free-form path values with `encodeURIComponent`. For an OmniFocus
+  task, the [source recipe](../the-model/SKILL.md#actions-and-what-they-expect) uses
+  the explicit `omnifocus:///task/<id>` route and validates the selected ID
+  on press. The SDK's ID alphabet includes repeating IDs such as
+  `ab7XE6LYJBv.0`; the URL segment also excludes complete dot segments.
+  An invalid ID logs `openTask failed: …` without requesting a launch.
   `openUrl` cannot observe whether the target app opened the intended item
   after macOS accepts the URL. Never promise an automatic fallback for that
   failure; offer a separate gesture for a manual fallback.
@@ -257,7 +260,8 @@ hold, down, up })`:
   deck performs once the run has worked and drops if it fails:
   `tap: () => openTask(task.id).whenWorked(cascade.close())` checks the
   captured task's ID on press and closes the cascade after the launch
-  command succeeds. A press function may also use what `read` returned and
+  command succeeds. An invalid ID or launch failure leaves the cascade
+  open. A press function may also use what `read` returned and
   the view: `tap: ({ task }) => task && completeTask(task.id)`.
 - `down` and `up` return effects too. `down` happens as the key goes down,
   before the release says whether it is a tap or a hold; `up` happens on

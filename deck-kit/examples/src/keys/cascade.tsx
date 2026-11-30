@@ -2,7 +2,7 @@
  * The cascade: a container over row 1 that shows the open list's tasks, one
  * key each, while a ring has it open. Tapping a task chooses it, and the
  * row becomes what can be done to it: Done, Open, Back. Open closes the
- * row after the launch command succeeds. A refused press or failed command
+ * row after the launch command succeeds. An invalid ID or a failed command
  * leaves the selected task visible. The command gives no item confirmation.
  *
  * The container is keyed by the open list, and the chosen task is its own
@@ -59,7 +59,7 @@ export const cascadeRow = container({
         return [
           key({ show: () => <Words text={task.title} /> }),
           key({ show: () => word("Done", "#34c759"), tap: touching(completeTask(task.id), chosen.back()) }),
-          // A bad id refuses the Open press while the selected task stays visible.
+          // Both ID and launch failures leave the selected task available for Back or Done.
           key({ show: () => word("Open", GREY), tap: () => openTask(task.id).whenWorked(cascade.close()) }),
           key({ show: () => word("Back", GREY), tap: touching(chosen.back()) }),
         ];

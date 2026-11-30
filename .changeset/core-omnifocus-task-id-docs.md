@@ -2,5 +2,6 @@
 "@liquideck/core": patch
 ---
 
-Align the `openUrl` OmniFocus example with deck-kit. A task-opening press
-refuses empty IDs and dot segments before creating a URL action.
+Align the `openUrl` OmniFocus example with deck-kit. Validate the selected
+task's ID, including repeating-task IDs, before requesting the explicit
+task URL. Report invalid IDs through the deck's action-failure log.
