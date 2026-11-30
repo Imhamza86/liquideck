@@ -3,6 +3,7 @@
  * The examples can finish import-time setup, but any operation that would
  * reach the host fails through the deck's usual source or action handling.
  */
+import { realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -125,12 +126,24 @@ function loadStandIn(id: string): string | undefined {
   `;
 }
 
+/**
+ * An importer can arrive through a symlinked folder, so paths are compared by
+ * where they really are. A path with no file keeps its spelling.
+ */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path.replace(/[?#].*$/, ""));
+  } catch {
+    return path;
+  }
+}
+
 /** A source file in the deck's package, excluding installed dependencies. */
 function isProjectSource(project: string, importer: string | undefined): boolean {
   if (importer === undefined || !isAbsolute(importer) || importer.split("/").includes("node_modules")) {
     return false;
   }
-  const fromProject = relative(project, importer);
+  const fromProject = relative(project, realPath(importer));
   return fromProject !== ".." && !fromProject.startsWith(`..${sep}`) && !isAbsolute(fromProject);
 }
 
@@ -151,7 +164,9 @@ export function previewModules(deckModule: string): Plugin {
     enforce: "pre",
     applyToEnvironment: (environment) => environment.name === "client",
     configureServer({ config, environments: { client } }) {
-      project = dirname(findPackageJSON(pathToFileURL(deckModule)) ?? deckModule);
+      // Vite reports importers by their real paths, so a symlinked checkout or
+      // temporary folder must be compared by its real path too.
+      project = realpathSync(dirname(findPackageJSON(pathToFileURL(deckModule)) ?? deckModule));
       // A scan lookup gives the actual entry path before dependency optimization.
       const browserImport = createIdResolver(config, { scan: true });
       resolveBrowserSdk = (importer) => browserImport(client, OMNIFOCUS_SDK, importer);
