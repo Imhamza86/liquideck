@@ -26,6 +26,7 @@
 
 import { listSlots } from "./list-slots.js";
 import { diagnostic, renderDiagnostic, type Diagnostic } from "./diagnostic.js";
+import { isPlainRecord } from "./plain-record.js";
 import type { DataShape, ListShape, OneOf, ScalarKind } from "./shape.js";
 
 /**
@@ -146,9 +147,13 @@ export function schemaFor(shape: DataShape): ObjectSchema {
   return { type: "object", properties: Object.fromEntries(properties), required, additionalProperties: false };
 }
 
-/** Whether a field restricts a string to a declared set of values. */
+/**
+ * An array-valued `oneOf` declares string choices. A one-record tuple is the
+ * list shorthand, so it names a `oneOf` field in the enclosing record.
+ */
 function isOneOf(kind: DataShape | ListShape | OneOf<string>): kind is OneOf<string> {
-  return "oneOf" in kind && Array.isArray(kind.oneOf);
+  return "oneOf" in kind && Array.isArray(kind.oneOf)
+    && !(kind.oneOf.length === 1 && isPlainRecord(kind.oneOf[0]));
 }
 
 /** The schema one field's kind compiles to. */
