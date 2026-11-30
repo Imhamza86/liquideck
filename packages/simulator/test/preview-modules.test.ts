@@ -350,6 +350,61 @@ describe("browser preview modules", () => {
       });
     });
 
+    it("can resolve a default stand-in during initialization and defer its native read", async () => {
+      await withEntry(`
+        import fs from "node:fs/promises";
+        const adapter = await Promise.resolve(fs);
+        export const ready = adapter === fs;
+        export const read = () => adapter.readFile("/__liquideck_preview__/fixture");
+      `, async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{ ready: boolean; read(): Promise<unknown> }>(origin, entry);
+        expect(fixture.ready).toBe(true);
+        await expect(fixture.read()).rejects.toThrow(/node:fs\/promises\.readFile/);
+      });
+    });
+
+    it("handles ordinary object coercion, serialization, and protocol probes on a default stand-in", async () => {
+      await withEntry(`
+        import fs from "node:fs/promises";
+        // Implicit hooks must leave the stand-in usable as a plain object.
+        export const string = () => String(fs);
+        export const localeString = () => fs.toLocaleString();
+        export const hasNumericValue = () => !Number.isNaN(Number(fs));
+        export const json = () => JSON.stringify(fs);
+        export const sameObjectAfterConcat = () => [].concat(fs)[0] === fs;
+        export const arrayLikeLength = () => Array.from(fs).length;
+        export const stringSearch = () => "-".search(fs);
+        export const constructorName = () => fs.constructor.name;
+        export const absentHooks = () => [
+          fs.__esModule, fs.inspect, fs[Symbol.for("nodejs.util.inspect.custom")],
+          fs["@@iterator"], fs[Symbol.iterator], fs[Symbol.asyncIterator],
+          fs.$$typeof, fs.asymmetricMatch, fs.nodeType, fs.tagName,
+          fs["@@__IMMUTABLE_ITERABLE__@@"], fs["@@__IMMUTABLE_RECORD__@@"],
+        ].every(hook => hook === undefined);
+      `, async (entry, origin) => {
+        const fixture = await evaluatedCompatibilityFixture<{
+          string(): string;
+          localeString(): string;
+          hasNumericValue(): boolean;
+          json(): string;
+          sameObjectAfterConcat(): boolean;
+          arrayLikeLength(): number;
+          stringSearch(): number;
+          constructorName(): string;
+          absentHooks(): boolean;
+        }>(origin, entry);
+        expect(fixture.string()).toBe("[object Object]");
+        expect(fixture.localeString()).toBe("[object Object]");
+        expect(fixture.hasNumericValue()).toBe(false);
+        expect(fixture.json()).toBe("{}");
+        expect(fixture.sameObjectAfterConcat()).toBe(true);
+        expect(fixture.arrayLikeLength()).toBe(0);
+        expect(fixture.stringSearch()).toBe(-1);
+        expect(fixture.constructorName()).toBe("Object");
+        expect(fixture.absentHooks()).toBe(true);
+      });
+    });
+
     it("initializes with a supported default import and fails deferred native access", async () => {
       await withEntry(`
         import fs, { readFile } from "node:fs/promises";
@@ -357,7 +412,7 @@ describe("browser preview modules", () => {
         export const sameRead = () => fs.readFile === readFile;
         export const read = () => fs.readFile("/__liquideck_preview__/fixture");
         export const unsupported = () => fs.stat;
-        export const inherited = () => fs.constructor;
+        export const inherited = () => fs.__defineGetter__;
       `, async (entry, origin) => {
         const fixture = await evaluatedCompatibilityFixture<{
           ready: string;
@@ -370,7 +425,7 @@ describe("browser preview modules", () => {
         expect(fixture.sameRead()).toBe(true);
         await expect(fixture.read()).rejects.toThrow(/node:fs\/promises\.readFile/);
         expect(() => fixture.unsupported()).toThrow(/node:fs\/promises\.stat/);
-        expect(() => fixture.inherited()).toThrow(/node:fs\/promises\.constructor/);
+        expect(() => fixture.inherited()).toThrow(/node:fs\/promises\.__defineGetter__/);
       });
     });
   });

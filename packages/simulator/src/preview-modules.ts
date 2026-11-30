@@ -83,17 +83,43 @@ function loadStandIn(id: string): string | undefined {
   if (source === undefined) {
     return undefined;
   }
-  return `${source}
-    // Default imports share the named functions. Other property reads fail
-    // explicitly, and the fixed target prevents adding apparent operations.
+  return `
+    // Optional protocols must be absent so ordinary value handling can use
+    // its plain-object fallback instead of failing during a property read.
+    const absentValueHooks = new Set([
+      // Promise assimilation, JSON serialization, and array-like handling.
+      "then", "toJSON", "length",
+      Symbol.toPrimitive, Symbol.toStringTag, Symbol.isConcatSpreadable,
+      Symbol.iterator, Symbol.asyncIterator, "@@iterator",
+      // Pattern matching, instance and constructor hooks, and disposal.
+      Symbol.match, Symbol.matchAll, Symbol.replace, Symbol.search, Symbol.split,
+      Symbol.hasInstance, Symbol.species, Symbol.unscopables, Symbol.dispose, Symbol.asyncDispose,
+      // Module interop, inspection, and formatter type detection.
+      "__esModule", "inspect", Symbol.for("nodejs.util.inspect.custom"),
+      "$$typeof", "asymmetricMatch", "nodeType", "tagName", "hasAttribute",
+      "@@__IMMUTABLE_ITERABLE__@@", "@@__IMMUTABLE_RECORD__@@",
+    ]);
+
+    // Coercion and inspection reuse Object's ordinary behavior. Only these
+    // inherited members are exposed, so extension methods cannot appear native.
+    const plainObjectMembers = new Set([
+      "constructor", "toString", "toLocaleString", "valueOf",
+      "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+    ]);
+
+    // Default imports share the named functions. The fixed target prevents
+    // adding apparent operations, and other reads report unavailable members.
     function standIn(operations) {
       return new Proxy(Object.freeze(operations), {
         get(target, key) {
           if (Object.hasOwn(target, key)) return target[key];
+          if (absentValueHooks.has(key)) return undefined;
+          if (plainObjectMembers.has(key)) return Object.prototype[key];
           throw new Error(${JSON.stringify(`${specifier}.`)} + String(key) + " is unavailable in the simulator preview.");
         },
       });
     }
+    ${source}
   `;
 }
 
