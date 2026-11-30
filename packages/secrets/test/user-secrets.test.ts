@@ -127,7 +127,7 @@ describe("the user's secret store", () => {
     await expect(readFile(legacy, "utf8")).resolves.toBe(SENTINEL);
   });
 
-  it("refuses both names when their files are hard links to the same value", async () => {
+  it("keeps both names unreadable after an attempted rotation of a hard-linked secret", async () => {
     await storeSecret("mactsApiKey", SENTINEL);
     // A second current-format pathname for the case variant must not expose the first name's value.
     const alias = join(storeFolder(), "v1-4d616374734170694b6579");
@@ -135,6 +135,13 @@ describe("the user's secret store", () => {
 
     await expect(userSecrets.read("MactsApiKey")).rejects.toThrow(new Error(`Secret file must be a regular file with exactly one link: ${alias}`));
     await expect(userSecrets.read("mactsApiKey")).rejects.toThrow(new Error(`Secret file must be a regular file with exactly one link: ${secretFile()}`));
+
+    // Replacing the original entry would leave the alias as the sole link to its old value.
+    const rotationError: unknown = await storeSecret("mactsApiKey", "rotated-sentinel").catch((error: unknown) => error);
+
+    await expect(userSecrets.read("MactsApiKey")).rejects.toThrow(new Error(`Secret file must be a regular file with exactly one link: ${alias}`));
+    await expect(userSecrets.read("mactsApiKey")).rejects.toThrow(new Error(`Secret file must be a regular file with exactly one link: ${secretFile()}`));
+    expect(rotationError).toEqual(new Error(`Secret file has multiple hard links: ${secretFile()}`));
   });
 
   it("refuses a FIFO with no writer as an invalid entry", async () => {

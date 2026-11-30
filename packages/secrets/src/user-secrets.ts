@@ -87,11 +87,19 @@ function fileOf(name: string): string {
 /** Read only the selected entry, without following a final symlink or waiting for a FIFO writer. */
 const SECRET_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-/** Refuse a destination link rather than replacing it silently. */
+/**
+ * Refuse destination links before publication. Replacing a multiply linked
+ * entry could make its alias the sole link and expose the old credential
+ * under a different name.
+ */
 async function checkDestination(file: string): Promise<void> {
   try {
-    if ((await lstat(file)).isSymbolicLink()) {
+    const entry = await lstat(file);
+    if (entry.isSymbolicLink()) {
       throw new Error(`Secret file is a symbolic link: ${file}`);
+    }
+    if (entry.isFile() && entry.nlink > 1) {
+      throw new Error(`Secret file has multiple hard links: ${file}`);
     }
   } catch (error: unknown) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
@@ -172,7 +180,8 @@ export const userSecrets: SecretStore = {
 
 /**
  * Store a secret in the user's store, replacing the current file for its exact
- * name and leaving any legacy file alone. The file is readable by the user
+ * name and leaving any legacy file alone. A symbolic link or a file with
+ * multiple hard links blocks replacement. The file is readable by the user
  * only. Surrounding whitespace, such as the newline a pipe adds, is dropped.
  *
  * Only the `liquideck-secrets set` command stores, from a pipe, and the
