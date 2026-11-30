@@ -317,10 +317,13 @@ shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 scenario's `n`th sentence word for word.
 
 The supervisor sees a successful reply only after the child exits with status
-zero. A result that reports a failure is recorded as a failed turn, including
-its cumulative cost. After a session is refused, the runner still collects
-stdout for `transcript.jsonl`. A prompt write or stdout parsing failure leaves
-that transcript available and reports the failure with the child's stderr.
+zero. A result that reports a failure sets the recorded outcome and its
+diagnostic. The last result supplies the cumulative cost and model-turn count.
+The scoring snapshot advances only when the turn is recorded. Changes from an
+unrecorded attempt fail the grader's check against the previous snapshot.
+After a session is refused, the runner still collects stdout for
+`transcript.jsonl`. A prompt write or stdout parsing failure leaves that
+transcript available and reports the failure with the child's stderr.
 
 ### What keeps a run off the supervisor's machine
 

@@ -224,9 +224,12 @@ it("delivers each stdout line once and records a successful result without a fin
   expect(process.exitCode).toBe(originalExitCode);
 });
 
-it.each([false, true])("rejects a provisional success when the child exits unsuccessfully (final newline: %s)", async (newline) => {
+it.each([false, true])("rejects a provisional success and refuses grading its unrecorded project changes (final newline: %s)", async (newline) => {
   const { paths } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
+  const recordBefore = await readFile(paths.record);
+  const manifest = join(paths.dir, "subject-end.json");
+  const manifestBefore = await readFile(manifest);
   const result = '{"type":"result","result":"stand-in must not succeed","total_cost_usd":1.25,"num_turns":2}';
   await standInTurn(paths, newline ? `${result}\n` : result, { exitCode: 17 });
   const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -237,8 +240,14 @@ it.each([false, true])("rejects a provisional success when the child exits unsuc
     expect(process.exitCode).toBe(1);
     expect(report).toHaveBeenCalledWith(expect.stringContaining("the turn ended without a result (exit 17)"));
     expect(reply).not.toHaveBeenCalled();
-    expect((await readRunRecord(paths)).turns).toEqual([]);
+    const recorded = await readRunRecord(paths);
+    expect(recorded.turns).toEqual([]);
     expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${result}\n`);
+    expect(await readFile(join(paths.project, "child-ran.txt"), "utf8")).toBe("stand-in artifact");
+    // Exercise the scorer's own admission check against the evidence the CLI left behind.
+    await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).rejects.toThrow(/after the subject ended/);
+    expect(await readFile(paths.record)).toEqual(recordBefore);
+    expect(await readFile(manifest)).toEqual(manifestBefore);
   } finally {
     report.mockRestore();
     reply.mockRestore();
@@ -316,16 +325,29 @@ it("retains a startup failure and both child streams when writing the prompt bre
   }
 });
 
-it("preserves a reported result error when a successful result arrives without a newline", async () => {
+it("preserves a reported failure and records the closed attempt's final accounting and project", async () => {
   const { paths } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
-  const reportedError = '{"type":"result","result":"stand-in error","is_error":true}';
-  const result = '{"type":"result","result":"stand-in must not succeed","is_error":false}';
+  const reportedError = '{"type":"result","result":"stand-in error","total_cost_usd":1,"num_turns":1,"is_error":true}';
+  const result = '{"type":"result","result":"stand-in must not succeed","total_cost_usd":5,"num_turns":3,"is_error":false}';
   await standInTurn(paths, `${reportedError}\n${result}`);
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
 
-  await import("./turn.ts");
-
-  expect((await readRunRecord(paths)).turns).toEqual([expect.objectContaining({ isError: true })]);
+    const recorded = await readRunRecord(paths);
+    expect(recorded.turns).toEqual([expect.objectContaining({ costUsd: 5, modelTurns: 3, isError: true })]);
+    expect(process.exitCode).toBe(1);
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/exit 0[\s\S]*stand-in error[\s\S]*stand-in stderr/));
+    expect(reply).not.toHaveBeenCalled();
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${reportedError}\n${result}\n`);
+    expect(await readFile(join(paths.project, "child-ran.txt"), "utf8")).toBe("stand-in artifact");
+    await expect(assertSubjectUnchanged(paths, recorded.subjectEnd)).resolves.toBeUndefined();
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
 });
 
 it.each([true, false])("reports malformed stdout without publishing new turn evidence (child still running: %s)", async (stayOpen) => {
