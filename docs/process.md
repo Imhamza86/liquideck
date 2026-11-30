@@ -290,6 +290,13 @@ Each push retains its own outcome even when the shell has already recovered
 its previous worker and the current mount status says running again. That
 recovery does not turn the refused attempt into success.
 
+Pushing a new worker leaves the installed shell in place. The updated worker
+retries direct image sends when it receives the rejection. The updated shell
+also retries SDK rejections for images it buffered and released after
+activation. Older shells log a rejection for an image released after
+activation. The key or slice can stay stale until another redraw sends an
+image for that slot.
+
 A replacement starts with initial UI state and fetches its sources again.
 The shell validates the actual slots through mount, replay, image acknowledgements
 and status preparation. The acknowledgement covers a finite initial replay;
