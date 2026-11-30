@@ -203,10 +203,15 @@ export interface FeedSpec<Shape extends DataShape, Secret extends string = never
 /**
  * Define a polled source: data the deck fetches on a cadence. A source is a
  * definition and holds no data; each running deck keeps what it last
- * fetched. The deck validates and keeps a snapshot of each successful report,
- * including its nested records, lists and dates. The producer may reuse its
- * result objects without changing accepted reports. Unreadable data or data
- * outside the shape, including a value outside a `oneOf`, is a failed fetch.
+ * fetched. The deck validates and keeps the same plain-data snapshot. As
+ * with {@link defineFeed} events, records keep own enumerable string fields,
+ * lists keep their items, and dates keep their timestamps as plain `Date`
+ * values. The copy drops custom prototypes and methods, shared object
+ * identity, non-enumerable record properties, symbol keys, extra list
+ * properties, and `Date` subclasses and their extra properties.
+ * The producer may reuse its result objects without changing accepted
+ * reports. Unreadable data or data outside the shape, including a value
+ * outside a `oneOf`, is a failed fetch.
  *
  * @example
  * ```ts
@@ -242,6 +247,7 @@ export function defineSource<const Shape extends DataShape, const Secret extends
  * Define a feed: one pushed to (a WebSocket, a file watch) rather
  * than polled. Its data is the last `keep` events, oldest first, each
  * stamped with when it arrived on the deck clock and numbered.
+ * Events use the same plain-data snapshot rules as {@link defineSource} reports.
  *
  * - Before the first connection the data is `undefined`; connected with
  *   nothing yet it is `[]`.

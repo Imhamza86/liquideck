@@ -224,6 +224,56 @@ describe("malformed values", () => {
     }
   });
 
+  it.each(["polled report", "feed event"])("keeps only the shaped data from a %s", async (kind) => {
+    /** A valid record with producer behavior on its prototype. */
+    class Detail {
+      readonly count = 7;
+      double(): number { return this.count * 2; }
+    }
+    /** A valid instant with producer metadata on the date object. */
+    class ReportDate extends Date {
+      readonly zone = "UTC";
+    }
+    const extra = Symbol("producer metadata");
+    const detail = Object.assign(new Detail(), { [extra]: "symbol" });
+    // Even a declared optional field is absent when it is non-enumerable.
+    Object.defineProperty(detail, "hidden", { value: "hidden", enumerable: false });
+    const report = {
+      first: detail,
+      second: detail,
+      rows: Object.assign([{ count: 8 }], { note: "list metadata" }),
+      due: new ReportDate(123),
+    };
+    const shape = { first: { count: "integer", "hidden?": "string" }, second: { count: "integer", "hidden?": "string" }, rows: [{ count: "integer" }], due: "date" } as const;
+    const source = defineSource({ name: "counts", shape, fetch: () => Promise.resolve(report) });
+    const feed = defineFeed({ name: "events", shape, keep: 1, connect: ({ emit, signal }) => {
+      emit(report);
+      return new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+    } });
+    const running = mountDeck(oneKey(key({
+      read: (view) => kind === "feed event" ? view.data(feed).value?.at(-1) : view.data(source).value,
+      show: (value) => label(value === undefined ? "waiting" : `${String(value.first.count)},${String(value.second.count)},${String(value.rows[0]?.count)},${String(value.due.getTime())}`),
+    })), { at: MONDAY, world: liveWorld({ secrets: noSecrets }) });
+    try {
+      await flush();
+      expect(running.key(0, 0).texts).toEqual(["7,7,8,123"]);
+      const value = kind === "feed event" ? running.read(feed).value?.at(-1) : running.read(source).value;
+      if (value === undefined) throw new Error("report was not accepted");
+
+      // Inspect the accepted objects directly so equality cannot hide extra properties.
+      expect.soft(Object.getPrototypeOf(value.first)).toBe(Object.prototype);
+      expect.soft("double" in value.first).toBe(false);
+      expect.soft(value.first).not.toBe(value.second);
+      expect.soft(Object.hasOwn(value.first, "hidden")).toBe(false);
+      expect.soft(Object.getOwnPropertySymbols(value.first)).toEqual([]);
+      expect.soft(Object.hasOwn(value.rows, "note")).toBe(false);
+      expect.soft(Object.getPrototypeOf(value.due)).toBe(Date.prototype);
+      expect.soft(Object.hasOwn(value.due, "zone")).toBe(false);
+    } finally {
+      running.stop();
+    }
+  });
+
   it.each([
     ["live", { n: 1n }, /\$\.n: expected an integer/],
     ["test", { n: 1n }, /\$\.n: expected an integer/],

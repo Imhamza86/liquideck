@@ -885,6 +885,14 @@ replug, because it has no past to fetch. A shape names each field's kind;
 `oneOf(...)` is a closed set of strings, so a status read from the world is
 typed as its values and a table keyed by it needs no cast.
 
+Return plain data from a poll or feed. The deck validates and keeps a
+plain-data snapshot. Records keep own enumerable string fields, lists keep
+their items, and dates keep timestamps as plain `Date` values. The copy drops
+custom prototypes and methods, shared object identity, non-enumerable record
+properties, symbol keys, extra list properties, and `Date` subclasses and
+their extra properties.
+Reusing a result object leaves the deck's accepted data intact.
+
 **A kept source** is `defineKeptSource({ name, shape, initial, due? })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no
 secrets. The deck saves its data as JSON and reads it back, rebuilding
