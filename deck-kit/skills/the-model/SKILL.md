@@ -911,7 +911,9 @@ their items, and dates keep timestamps as plain `Date` values. The copy drops
 custom prototypes and methods, shared object identity, non-enumerable record
 properties, symbol keys, extra list properties, and `Date` subclasses and
 their extra properties.
-Reusing a result object leaves the deck's accepted data intact.
+Reusing a result object leaves the deck's accepted data intact. On a feed
+event the `at` and `seq` stamps replace fields with those names, so leave both
+out of a feed's shape.
 
 **A kept source** is `defineKeptSource({ name, shape, initial, due? })`, for world
 data only the deck knows. It is never fetched, so it has no cadence and no

@@ -248,6 +248,8 @@ export function defineSource<const Shape extends DataShape, const Secret extends
  * than polled. Its data is the last `keep` events, oldest first, each
  * stamped with when it arrived on the deck clock and numbered.
  * Events use the same plain-data snapshot rules as {@link defineSource} reports.
+ * The deck's own `at` and `seq` stamps then replace event fields with those
+ * names, whatever the shape declares; see {@link Stamped}.
  *
  * - Before the first connection the data is `undefined`; connected with
  *   nothing yet it is `[]`.

@@ -274,6 +274,23 @@ describe("malformed values", () => {
     }
   });
 
+  it("replaces a feed event's own at and seq fields with the deck's stamps", async () => {
+    const feed = defineFeed({ name: "stamped", shape: { at: "integer", seq: "string" }, keep: 1, connect: ({ emit, signal }) => {
+      emit({ at: 7, seq: "producer" });
+      return new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+    } });
+    const running = mountDeck(oneKey(key({
+      read: (view) => view.data(feed).value?.length,
+      show: (count) => label(String(count ?? "waiting")),
+    })), { at: MONDAY, world: liveWorld({ secrets: noSecrets }) });
+    try {
+      await flush();
+      expect(running.read(feed).value).toEqual([{ at: MONDAY, seq: 1 }]);
+    } finally {
+      running.stop();
+    }
+  });
+
   it.each([
     ["live", { n: 1n }, /\$\.n: expected an integer/],
     ["test", { n: 1n }, /\$\.n: expected an integer/],
