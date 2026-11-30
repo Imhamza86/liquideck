@@ -7,6 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { STREAM_DECK_PLUS_XL, action, defineActions, defineDeck, defineSource, liveWorld, mountDeck, noSecrets, page } from "@liquideck/core";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 
 import { startDevServer } from "../src/dev-server.js";
@@ -33,9 +34,28 @@ export const query = () => queryTasks({});
 export const complete = () => completeTask("fixture-task");
 `;
 
-/** Give the fixture loader a URL that cannot resolve an unrewritten bare Node import. */
+/** Give each inspected module a URL for Node's ESM loader. */
 function moduleUrl(source: string): string {
   return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+}
+
+/** Refuse module-loading syntax before a stand-in can reach Node's ESM loader. */
+function standInUrl(source: string): string {
+  const file = ts.createSourceFile("stand-in.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  function check(node: ts.Node): void {
+    if (
+      ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||
+      (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) ||
+      (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) ||
+      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+        (node.text === "require" || node.text === "getBuiltinModule"))
+    ) {
+      throw new Error("A preview stand-in must be self-contained.");
+    }
+    ts.forEachChild(node, check);
+  }
+  check(file);
+  return moduleUrl(source);
 }
 
 /** Operations exposed by the synthetic module after its browser imports resolve. */
@@ -61,8 +81,7 @@ async function servedModule(origin: string | undefined, path: string): Promise<s
 /** Evaluate only this fixture and the stand-ins selected by the browser transform. */
 async function evaluatedFixture(origin: string | undefined, source: string): Promise<IFixtureOperations> {
   let code = source;
-  // The fixture has six static named imports. Data URLs keep the test from
-  // falling through to native Node package resolution.
+  // The fixture has six static named imports, all of which must be stand-ins.
   const imports = [...code.matchAll(/ from "([^"]+)";/g)];
   expect(imports, source.split("//# sourceMappingURL=")[0]).toHaveLength(6);
   for (const [, specifier] of imports) {
@@ -70,12 +89,23 @@ async function evaluatedFixture(origin: string | undefined, source: string): Pro
     expect(specifier).toMatch(/^\/@id\//);
     expect(specifier).not.toContain("__vite-browser-external");
     const stub = await servedModule(origin, specifier);
-    code = code.replace(JSON.stringify(specifier), JSON.stringify(moduleUrl(stub)));
+    code = code.replace(JSON.stringify(specifier), JSON.stringify(standInUrl(stub)));
   }
   return await import(/* @vite-ignore */ moduleUrl(code)) as IFixtureOperations;
 }
 
 describe("browser preview modules", () => {
+  it.each([
+    'import "node:util";',
+    'export { inspect } from "node:util";',
+    'const load = () => import("node:util");',
+    'const load = () => require("node:util");',
+    'const load = () => globalThis["require"]("node:util");',
+    'const load = () => process.getBuiltinModule("node:util");',
+  ])("refuses to load a stand-in with a dependency: %s", (body) => {
+    expect(() => standInUrl(body)).toThrow(/stand-in must be self-contained/);
+  });
+
   it("allows import-time setup and fails every operation that needs the Mac", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
@@ -144,6 +174,102 @@ describe("browser preview modules", () => {
     });
   });
 
+  it("loads a browser package even when its bare name is a Node built-in", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      const dependency = join(project, "node_modules", "events");
+      const consumer = join(project, "node_modules", "fixture-events-consumer");
+      await mkdir(dependency, { recursive: true });
+      await mkdir(consumer, { recursive: true });
+      await writeFile(join(dependency, "package.json"), '{"name":"events","type":"module","exports":{"browser":"./browser.js"}}');
+      await writeFile(join(dependency, "browser.js"), 'export const EventEmitter = "fixture browser events";');
+      await writeFile(join(consumer, "package.json"), '{"name":"fixture-events-consumer","type":"module","exports":"./index.js"}');
+      await writeFile(join(consumer, "index.js"), 'export { EventEmitter } from "events";');
+      await writeFile(deckModule, 'export { EventEmitter } from "events";\nexport { EventEmitter as Nested } from "fixture-events-consumer";');
+      const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+      try {
+        const origin = server.resolvedUrls?.local[0];
+        const deck = await servedModule(origin, `/@fs${deckModule}`);
+        const [direct = "", nested = ""] = [...deck.matchAll(/from "([^"]+)"/g)].map((match) => match[1]);
+        expect(direct).toContain("/.vite/deps/events.js");
+        expect(nested).toContain("/.vite/deps/fixture-events-consumer.js");
+        for (const entry of [direct, nested]) {
+          const optimized = await servedModule(origin, entry);
+          expect(optimized).toContain("EventEmitter");
+          // Vite may put the implementation in a chunk shared by both entries.
+          const chunk = /from "(\/[^"]+)"/.exec(optimized)?.[1];
+          const implementation = chunk === undefined ? optimized : await servedModule(origin, chunk);
+          expect(implementation).toContain("fixture browser events");
+        }
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
+  it("honors a package's browser mapping in direct transforms and prebundling", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      const dependency = join(project, "node_modules", "fixture-browser-mapping");
+      const entry = join(dependency, "index.js");
+      await mkdir(dependency, { recursive: true });
+      await writeFile(join(dependency, "package.json"), JSON.stringify({
+        name: "fixture-browser-mapping", type: "module", exports: "./index.js", browser: { path: "./browser-path.js" },
+      }));
+      await writeFile(join(dependency, "browser-path.js"), 'export const basename = () => "fixture browser path";');
+      await writeFile(entry, 'export { basename } from "path";');
+      await writeFile(deckModule, 'export { basename } from "fixture-browser-mapping";');
+      const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+      try {
+        const origin = server.resolvedUrls?.local[0];
+        const deck = await servedModule(origin, `/@fs${deckModule}`);
+        const specifier = /from "([^"]+)"/.exec(deck)?.[1] ?? "";
+        expect(specifier).toContain("/.vite/deps/fixture-browser-mapping.js");
+        const optimized = await servedModule(origin, specifier);
+        const direct = await servedModule(origin, `/@fs${entry}`);
+        expect.soft(direct).toContain("browser-path.js");
+        expect(optimized).toContain("fixture browser path");
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
+  it("initializes an optimized CommonJS dependency with a module-scope native require", async () => {
+    await withTemporaryProject(async (project) => {
+      const deckModule = join(project, "deck.ts");
+      const dependency = join(project, "node_modules", "fixture-native-commonjs");
+      await mkdir(dependency, { recursive: true });
+      await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-commonjs","main":"index.cjs"}');
+      await writeFile(join(dependency, "index.cjs"), `
+        const childProcess = require("node:child_process");
+        module.exports = {
+          status: "ready",
+          run: () => childProcess.execFile("simulator-fixture-command"),
+        };
+      `);
+      await writeFile(deckModule, 'export { default } from "fixture-native-commonjs";');
+      const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
+      try {
+        const origin = server.resolvedUrls?.local[0];
+        const deck = await servedModule(origin, `/@fs${deckModule}`);
+        const specifier = /"([^"]+\/\.vite\/deps\/[^"]+)"/.exec(deck)?.[1] ?? "";
+        expect(specifier).toContain("/.vite/deps/fixture-native-commonjs.js");
+        const optimized = await servedModule(origin, specifier);
+        // An import-free bundle can run without a browser resolver. Reject an
+        // emitted native import before handing the synthetic fixture to Node.
+        expect(optimized).not.toMatch(/\b(?:import|from)\s*["']node:/);
+        const { default: fixture } = await import(/* @vite-ignore */ moduleUrl(`const require = undefined;\n${optimized}`)) as {
+          default: { status: string; run: () => unknown };
+        };
+        expect(fixture.status).toBe("ready");
+        expect(fixture.run).toThrow(TypeError);
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
   it("names an unsupported native import when the browser loads it", async () => {
     await withTemporaryProject(async (project) => {
       const deckModule = join(project, "deck.ts");
@@ -155,7 +281,7 @@ describe("browser preview modules", () => {
         const specifier = /import "([^"]+)";/.exec(deck)?.[1];
         expect(specifier).toContain("node:dgram");
         const unsupported = await servedModule(origin, specifier ?? "");
-        await expect(import(/* @vite-ignore */ moduleUrl(unsupported))).rejects.toThrow('no stand-in for "node:dgram"');
+        await expect(import(/* @vite-ignore */ standInUrl(unsupported))).rejects.toThrow('no stand-in for "node:dgram"');
       } finally {
         await server.close();
       }

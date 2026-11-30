@@ -2,14 +2,14 @@
  * The browser bootstrap: the code the simulator's page runs.
  *
  * It loads the user project's deck through the dev server's browser module
- * graph and mounts it in the live world, where native operations are
- * unavailable. The live world and the mount's log protection read declared
+ * graph and mounts it in the live world. Native stand-ins report unavailable
+ * operations. The live world and the mount's log protection read declared
  * secrets through one store, which asks the dev server using the tab's launch
- * credential. The live world is given no
- * kept-data storage, so the deck's kept sources are held in memory for the
- * page's life and a reload starts each from its `initial`: a preview never
- * shares, or overwrites, what the plugin keeps. An import or mount refusal
- * is shown on the page. A user project contributes only the deck.
+ * credential. The live world is given no kept-data storage, so the deck's
+ * kept sources live in memory for the page's life and a reload starts each
+ * from its `initial`. The plugin's kept data belongs to a separate runtime.
+ * The page shows import or mount refusals. A user project contributes only
+ * the deck.
  */
 
 import { liveWorld } from "@liquideck/core";

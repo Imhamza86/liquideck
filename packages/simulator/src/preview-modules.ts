@@ -10,6 +10,12 @@ import type { Plugin } from "vite";
 /** The virtual module ID keeps the requested specifier visible in browser linking errors. */
 const PREFIX = "\0liquideck-preview:";
 
+/** Vite uses this client ID when a built-in has no browser implementation. */
+const BROWSER_EXTERNAL = "__vite-browser-external:";
+
+/** The prebundler's equivalent ID represents a missing native implementation. */
+const OPTIMIZED_BROWSER_EXTERNAL = "browser-external:";
+
 /** Build a browser-side error without embedding anything from the user's machine. */
 function unavailable(module: string, operation: string): string {
   return `new Error(${JSON.stringify(`${module}.${operation} is unavailable in the simulator preview.`)})`;
@@ -54,7 +60,7 @@ const modules = new Map<string, string>([
   `],
 ]);
 
-/** Find a stand-in or an explicitly unsupported Node import, including bare built-in names. */
+/** Identify requests that can use a fallback if Vite has no browser implementation. */
 function previewSpecifier(id: string): string | undefined {
   if (id.startsWith("node:") || modules.has(id)) {
     return id;
@@ -63,13 +69,13 @@ function previewSpecifier(id: string): string | undefined {
 }
 
 /**
- * Resolve native imports before Vite's generic browser externals or package
- * resolution. Unhandled Node modules fail at load with their specifier.
+ * Supply browser fallbacks for unresolved native dependencies. Vite owns
+ * package resolution, browser mappings, and the optimizer's CommonJS interop.
  * @internal
  */
 export function previewModules(): Plugin {
   return {
-    name: "liquideck-preview-modules",
+    name: "liquideck-preview-native-fallbacks",
     enforce: "pre",
     applyToEnvironment: (environment) => environment.name === "client",
     configEnvironment(name) {
@@ -77,17 +83,30 @@ export function previewModules(): Plugin {
         return undefined;
       }
       return { optimizeDeps: { rolldownOptions: { plugins: [{
-        name: "liquideck-preserve-preview-imports",
-        // Preserve native imports through prebundling so the client graph
-        // supplies the same stand-ins to optimized packages and deck files.
-        resolveId(id) {
-          return previewSpecifier(id) === undefined ? undefined : { id, external: true };
+        name: "liquideck-preview-esm-fallbacks",
+        async resolveId(id, importer, { kind }) {
+          const specifier = previewSpecifier(id);
+          // Vite's browser proxy lets a CommonJS dependency require a native
+          // module during initialization without a browser-side require.
+          if (specifier === undefined || kind.startsWith("require")) {
+            return undefined;
+          }
+          const resolved = await this.resolve(id, importer, { kind, skipSelf: true });
+          if (resolved && resolved.id !== `${OPTIMIZED_BROWSER_EXTERNAL}${id}`) {
+            return resolved;
+          }
+          // Keep a fallback as an ESM import so the client graph loads it.
+          return { id: specifier, external: true };
         },
       }] } } };
     },
-    resolveId(id) {
+    async resolveId(id, importer, options) {
       const specifier = previewSpecifier(id);
-      return specifier === undefined ? undefined : `${PREFIX}${specifier}`;
+      if (specifier === undefined) {
+        return undefined;
+      }
+      const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+      return resolved && resolved.id !== `${BROWSER_EXTERNAL}${id}` ? resolved : `${PREFIX}${specifier}`;
     },
     load(id) {
       if (!id.startsWith(PREFIX)) {

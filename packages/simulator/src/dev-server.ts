@@ -7,7 +7,7 @@
  * directly, so a change to a key or the deck reloads the page. It also answers
  * the page's requests for the secrets the deck's sources declare, from
  * the user's store (see `dev-secrets.ts`).
- * Native dependencies receive stand-ins in this browser module graph.
+ * Native stand-ins fill gaps in Vite's browser module graph.
  *
  * It owns the loopback listener before handing a credential to an isolated
  * browser. The user can also open the printed address for a preview without
