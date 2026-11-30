@@ -10,8 +10,8 @@ running OmniFocus or a plugged-in deck it says so.
 1. **Three counts**: tasks past due, due today, due soon.
 2. **Opening OmniFocus on one of those states**, from a hold on the key that
    shows it.
-3. **Opening or completing a task** by its ID, for a cascade that shows
-   one key per task.
+3. **Completing a task** by its id, for a cascade that shows one key per
+   task.
 
 ## Route table
 
@@ -212,6 +212,14 @@ unit is unverified. Otherwise the deck chooses the window.
 **For completing a task.** `completeTask(taskId)` returns the task's id,
 name and `completed`.
 
+**For opening the app.** `openItem(id)` requests that OmniFocus open one
+task, project, folder or tag by ID using an `omnifocus:///` URL. That serves
+the cascade, which knows the task it shows. Before calling it, refuse
+`""`, `.` and `..` on press, as for the task URL under route 3. There is no
+call that opens a perspective such as Forecast, so opening on a _state_ is
+route 3 here too. `focusOn(name)` narrows the window to a project or
+folder and is not that.
+
 **Permissions the user sees.** macOS's Automation prompt, naming the
 process that runs the deck, the first time it talks to OmniFocus. On the
 deck the plugin is a Node process started by the Stream Deck app, and the
@@ -232,12 +240,11 @@ the same SDK at the shell, with the library's filters. Neither enforces a
 read scope, so neither is the design-time look at real data the README
 allows; that is route 1's scoped key.
 
-## Route 3: hand-written, for opening OmniFocus
+## Route 3: hand-written, for opening on a state
 
-Use `openUrl`, the framework's own action, on OmniFocus's URL scheme.
-Neither package opens a perspective. For the cascade, route 1 has no
-task-opening operation and route 2 requires Automation to open a task.
-Record the reason for the chosen URL in the source.
+Neither package opens OmniFocus on a perspective, so opening on a state
+is `openUrl`, the framework's own action, on OmniFocus's URL
+scheme, named in the source with this paragraph as its reason:
 
 - `omnifocus:///forecast` opens Forecast, which shows past due and due
   today together, on the Mac.
@@ -251,8 +258,8 @@ Record the reason for the chosen URL in the source.
 - `omnifocus:///past`, `omnifocus:///today` and `omnifocus:///soon` are
   documented for iOS only; do not rely on them on the Mac.
 - `omnifocus:///task/<id>` targets one task. Refuse `""`, `.` and `..` on
-  press, then encode the ID as one path segment with `encodeURIComponent`
-  before passing the URL to `openUrl`.
+  press and encode the ID as one path segment with `encodeURIComponent`.
+  `@ofocus/sdk`'s `openItem` wraps the task URL.
 
 `openUrl` hands the URL to `/usr/bin/open`, which goes through Launch
 Services, not an Apple event, so no Automation prompt is expected for it;
@@ -317,8 +324,9 @@ published package says:
   The lack of an existing server is setup to explain, not a missing
   operation or a reason to recommend the whole-app grant.
 - **Opening on a state:** route 3's URL scheme, with the reason above.
-- **Opening one task:** use route 3's `openUrl` with the press-time ID
-  check above.
+- **Opening one task:** route 1 has no task-opening operation; use route 2's
+  `openItem(id)`. Route 3 still needs a missing-operation reason; the reason
+  for opening a perspective does not apply to opening a task.
 - **Completing a task,** when a cascade is built: route 2's `completeTask`,
   or route 1's `markComplete` once its target form has been verified at
   design time.

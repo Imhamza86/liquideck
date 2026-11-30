@@ -3,9 +3,8 @@
  * do to one. This example uses `@ofocus/sdk` for its documented
  * `completeTask` operation; route 1's completion target form is unverified
  * in the integrations guide. Counts alone use route 1 when it covers the
- * design. Forecast uses `openUrl` (route 3) because neither package opens a
- * perspective. The cascade uses the same action to open a task. Route 1
- * has no task-opening operation, and route 2 requires Automation for it.
+ * design. Opening Forecast or a task is `openUrl` on OmniFocus's URL scheme (route 3),
+ * because neither package opens a perspective.
  *
  * Which tasks count as past due, due today and due soon is decided here and
  * nowhere else. Due soon is a fixed window, the three days after today;

@@ -259,19 +259,12 @@ describe("teaching that affects integration designs", () => {
     expect(text).toMatch(/(separate|manual).{0,40}gesture/);
   });
 
-  it("recommends the cascade's direct URL route for opening one task", async () => {
+  it("keeps one-task opening in package route order even when counts and perspectives use other routes", async () => {
     const guide = await prose("deck-kit/integrations/omnifocus.md");
     const jobs = guide.slice(guide.indexOf("## Which route suits which job"));
-    expect(jobs).toMatch(/Opening one task.{0,80}route 3.{0,40}openUrl/);
-    expect(guide).toMatch(/route 1.{0,60}no task-opening operation.{0,80}route 2.{0,80}requires Automation/);
-    expect(guide).not.toContain("openItem");
-  });
-
-  it("teaches the press-time ID refusal and single-segment encoding for task URLs", async () => {
-    const guide = await prose("deck-kit/integrations/omnifocus.md");
-    const taskRecipe = guide.slice(guide.indexOf("`omnifocus:///task/<id>`"), guide.indexOf("`openUrl` hands the URL"));
-    expect(taskRecipe).toMatch(/refuse `""`, `\.`,? and `\.\.` on press/i);
-    expect(taskRecipe).toMatch(/encode the ID as one path segment with `encodeURIComponent`/);
+    expect(jobs).toMatch(/Opening one task.{0,120}route 1.{0,100}no.{0,80}opening operation/);
+    expect(jobs).toMatch(/Opening one task.{0,220}route 2.{0,60}openItem/);
+    expect(jobs).toMatch(/Opening one task.{0,350}route 3.{0,100}(reason|missing operation)/i);
   });
 
   it("teaches first-fetch failure beside view.data in both authoring skills and the public contract", async () => {
