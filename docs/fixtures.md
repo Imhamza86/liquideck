@@ -316,6 +316,12 @@ shell must hold `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
 `turn.ts` takes the user's line in quotes, or `--sentence <n>` to send the
 scenario's `n`th sentence word for word.
 
+The supervisor sees a successful reply only after the child exits with status
+zero. A result that reports a failure is recorded as a failed turn, including
+its cumulative cost. After a session is refused, the runner still collects
+stdout for `transcript.jsonl`. A prompt write or stdout parsing failure leaves
+that transcript available and reports the failure with the child's stderr.
+
 ### What keeps a run off the supervisor's machine
 
 Nothing the agent reads says it is being measured, and a run's code, the

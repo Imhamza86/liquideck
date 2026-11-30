@@ -142,18 +142,20 @@ it("records only the closed turn's final cumulative result, freezes finished bac
   expect(transcript).toContain('"total_cost_usd":5');
 });
 
-/** The child can exit normally, resist a parse-failure stop, or emit more output after a refusal. */
+/** Process behavior used to reproduce failure boundaries with a synthetic child. */
 interface StandInOutput {
   readonly exitCode?: number;
   readonly stayOpen?: boolean;
   readonly afterRefusal?: string;
+  /** The child fails at startup before it can consume the prompt. */
+  readonly closeInput?: boolean;
 }
 
 /** Runs the real stream reader behind the turn entry point, pinned to Node running a local fixture. */
 async function standInTurn(paths: RunPaths, stdout: string, output: StandInOutput = {}): Promise<string[]> {
   const child = join(paths.dir, "turn-child.mjs");
   await writeFile(child, `
-import { writeFileSync } from "node:fs";
+import { closeSync, writeFileSync } from "node:fs";
 const afterRefusal = ${JSON.stringify(output.afterRefusal ?? null)};
 process.exitCode = ${String(output.exitCode ?? 0)};
 const emit = () => {
@@ -173,7 +175,11 @@ if (afterRefusal !== null) {
   setTimeout(() => { process.exitCode = 17; }, 3000);
   emit();
 }
-if (!${String(output.stayOpen === true)}) {
+if (${String(output.closeInput === true)}) {
+  // Close the pipe before publishing the startup failure so the large prompt cannot finish writing.
+  closeSync(0);
+  emit();
+} else if (!${String(output.stayOpen === true)}) {
   process.stdin.resume();
   process.stdin.on("end", emit);
 }
@@ -188,9 +194,9 @@ if (!${String(output.stayOpen === true)}) {
       input: options.input,
       env: { HOME: paths.dir },
       executable,
-      onLine: (line, ...boundary) => {
+      onLine: (line) => {
         delivered.push(line);
-        return options.onLine?.(line, ...boundary) ?? true;
+        return options.onLine?.(line) ?? true;
       },
     });
     if (output.stayOpen === true) {
@@ -218,11 +224,11 @@ it("delivers each stdout line once and records a successful result without a fin
   expect(process.exitCode).toBe(originalExitCode);
 });
 
-it("keeps a nonzero child exit a failure when only the unterminated line supplies a result", async () => {
+it.each([false, true])("rejects a provisional success when the child exits unsuccessfully (final newline: %s)", async (newline) => {
   const { paths } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const result = '{"type":"result","result":"stand-in must not succeed","total_cost_usd":1.25,"num_turns":2}';
-  await standInTurn(paths, result, { exitCode: 17 });
+  await standInTurn(paths, newline ? `${result}\n` : result, { exitCode: 17 });
   const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
   try {
@@ -239,7 +245,7 @@ it("keeps a nonzero child exit a failure when only the unterminated line supplie
   }
 });
 
-it("preserves an initial session refusal when a matching init arrives without a newline", async () => {
+it.each([false, true])("preserves an initial session refusal when a matching init follows (final newline: %s)", async (newline) => {
   const { paths } = await scoredSubject();
   const { readRunRecord } = await import("./run-dir.ts");
   const { readAgentScenario } = await import("./scenario.ts");
@@ -247,8 +253,8 @@ it("preserves an initial session refusal when a matching init arrives without a 
   const init = { type: "system", subtype: "init", session_id: "stand-in", claude_code_version: "stand-in", model };
   const refused = JSON.stringify({ ...init, model: "wrong-stand-in-model" });
   const result = '{"type":"result","result":"stand-in must not succeed"}';
-  const suffix = `${result}\n${JSON.stringify(init)}`;
-  await standInTurn(paths, `${refused}\n`, { afterRefusal: suffix });
+  const suffix = newline ? `${JSON.stringify(init)}\n${result}\n` : `${result}\n${JSON.stringify(init)}`;
+  const delivered = await standInTurn(paths, `${refused}\n`, { afterRefusal: suffix });
   const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
   try {
@@ -258,7 +264,52 @@ it("preserves an initial session refusal when a matching init arrives without a 
     expect(report).toHaveBeenCalledWith(expect.stringContaining('the session runs "wrong-stand-in-model"'));
     expect(reply).not.toHaveBeenCalled();
     expect((await readRunRecord(paths)).turns).toEqual([]);
-    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${refused}\n${suffix}\n`);
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${refused}\n${suffix}${newline ? "" : "\n"}`);
+    expect(delivered).toEqual([refused]);
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
+});
+
+it("records the child's unterminated failure result after a provisional success", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const early = '{"type":"result","result":"early success","total_cost_usd":1,"num_turns":1,"is_error":false}';
+  const failure = '{"type":"result","result":"terminal failure","total_cost_usd":2,"num_turns":3,"is_error":true}';
+  await standInTurn(paths, `${early}\n${failure}`, { exitCode: 17 });
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect((await readRunRecord(paths)).turns).toEqual([expect.objectContaining({ costUsd: 2, modelTurns: 3, isError: true })]);
+    expect(process.exitCode).toBe(1);
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/exit 17[\s\S]*terminal failure[\s\S]*stand-in stderr/));
+    expect(reply).not.toHaveBeenCalled();
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${early}\n${failure}\n`);
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
+});
+
+it("retains a startup failure and both child streams when writing the prompt breaks the pipe", async () => {
+  const { paths } = await scoredSubject();
+  const recordBefore = await readFile(paths.record);
+  const result = '{"type":"result","result":"stand-in startup failure","is_error":true}';
+  await standInTurn(paths, result, { exitCode: 17, closeInput: true });
+  process.argv[3] = "x".repeat(1024 * 1024);
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect(process.exitCode).toBe(1);
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/exit 17[\s\S]*EPIPE[\s\S]*stand-in startup failure[\s\S]*stand-in stderr/));
+    expect(reply).not.toHaveBeenCalled();
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${result}\n`);
+    expect(await readFile(paths.record)).toEqual(recordBefore);
   } finally {
     report.mockRestore();
     reply.mockRestore();

@@ -17,8 +17,9 @@
  * other than the scenario's; if either is found, the turn is stopped before
  * the agent does any work. Its shell commands run in Claude Code's sandbox
  * (see `session-sandbox.ts`); a session whose sandbox cannot start exits
- * before the turn. Unreadable stdout is retained in the transcript and
- * reported as a turn failure before any new subject snapshot or turn record.
+ * before the turn. A successful reply requires a clean child exit. Stdout
+ * remains in the transcript even when the prompt write or line parsing fails,
+ * and those failures prevent a new subject snapshot or turn record.
  */
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -64,12 +65,8 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
     cwd: paths.project,
     env,
     input: line,
-    onLine: (text, finalExitCode) => {
+    onLine: (text) => {
       const message: unknown = text.trim() === "" ? undefined : JSON.parse(text);
-      // Parse the tail for diagnostics, while preserving a failed exit or an already reported failure.
-      if (finalExitCode !== undefined && (finalExitCode !== 0 || facts.problems.length > 0 || facts.result?.["is_error"] === true)) {
-        return true;
-      }
       if (isRecord(message) && message["type"] === "system" && message["subtype"] === "init") {
         facts.sessionId = String(message["session_id"]);
         facts.version = String(message["claude_code_version"]);
@@ -78,25 +75,34 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
         return facts.problems.length === 0;
       }
       if (isRecord(message) && message["type"] === "result") {
-        facts.result = message;
+        // Result frames carry cumulative costs. Keep the latest one consistent with an already reported failure.
+        if (facts.result?.["is_error"] !== true || message["is_error"] === true) {
+          facts.result = message;
+        }
       }
       return true;
     },
   });
   const endedMs = Date.now();
   await appendFile(paths.transcript, output.stdout.endsWith("\n") || output.stdout === "" ? output.stdout : `${output.stdout}\n`);
+  const refusal = facts.problems.length === 0 ? undefined : `stopped: the session is not the one the scenario measures:\n${facts.problems.map((problem) => `  ${problem}`).join("\n")}`;
   if (output.streamError !== undefined) {
     // A partial turn cannot establish a new subject end for scoring.
     const { lineNumber, cause } = output.streamError;
     console.error(`the turn failed reading stdout line ${String(lineNumber)}: ${String(cause)}\n${output.stderr}`);
     process.exitCode = 1;
+  } else if (output.inputError !== undefined) {
+    // An incomplete prompt can still have a startup diagnostic on stdout.
+    console.error([`the turn failed writing its prompt (exit ${String(output.code)}): ${output.inputError}`, refusal ?? output.stdout.trim(), output.stderr].filter(Boolean).join("\n"));
+    process.exitCode = 1;
   } else {
     const subjectEnd = await freezeSubject(paths, new Date(endedMs).toISOString());
     await writeRunRecord(paths, { ...record, subjectEnd });
-    if (facts.problems.length > 0) {
-      console.error(`stopped: the session is not the one the scenario measures:\n${facts.problems.map((problem) => `  ${problem}`).join("\n")}`);
+    if (refusal !== undefined) {
+      console.error(refusal);
       process.exitCode = 1;
-    } else if (facts.result === undefined) {
+    } else if (facts.result === undefined || (output.code !== 0 && facts.result["is_error"] !== true)) {
+      // A success frame before an unsuccessful close is provisional. An explicit failure still accounts for the turn.
       console.error(`the turn ended without a result (exit ${String(output.code)}):\n${output.stderr}`);
       process.exitCode = 1;
     } else {
@@ -115,7 +121,13 @@ if (paths === undefined || record === undefined || scenario === undefined || lin
         turns: [...record.turns, turn],
         subjectEnd,
       });
-      console.log(typeof result["result"] === "string" ? result["result"] : JSON.stringify(result));
+      const reply = typeof result["result"] === "string" ? result["result"] : JSON.stringify(result);
+      if (turn.isError) {
+        console.error(`the turn reported a failure (exit ${String(output.code)}):\n${reply}\n${output.stderr}`);
+        process.exitCode = 1;
+      } else {
+        console.log(reply);
+      }
       const before = record.turns.at(-1)?.costUsd ?? 0;
       console.error(
         `turn ${String(record.turns.length + 1)}: ${String(turn.modelTurns)} model turns, ${(turn.durationMs / 60_000).toFixed(1)} min, US$${(turn.costUsd - before).toFixed(2)} (US$${turn.costUsd.toFixed(2)} so far)`,
