@@ -2714,9 +2714,10 @@ class Running {
    * Fetch a polled source once through the world. The next fetch is due one
    * cadence after this one answers, so a slow fetch is never doubled. A
    * fetch superseded by a newer one of the same source (a replug) answers to
-   * nobody: only the newest fetch's answer counts and schedules. Data
-   * outside the source's shape is a failed fetch: the source keeps its last
-   * data, marked stale, and the log says what was outside. A failure is
+   * nobody: only the newest fetch's answer counts and schedules. Validate
+   * the deck's own snapshot so producers can reuse their result objects.
+   * Data that cannot be captured or is outside the source's shape is a failed
+   * fetch: the source keeps its last data, marked stale. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
    * once. A fetch the world refused for a missing secret puts that secret on
    * the source's reading.
@@ -2737,14 +2738,16 @@ class Running {
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
         try {
-          const violations = schemaDiagnostics(schemaFor(state.source.shape), data);
+          const schema = schemaFor(state.source.shape);
+          const snapshot = snapshotDiagnostics(schema, data);
+          const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaDiagnostics(schema, snapshot.value);
           if (violations.length > 0) failed(composeDiagnostic("fetched data outside its shape: ", joinDiagnostics(violations, "; ")));
           else {
             this.logRecovery(state);
-            this.takeReport(state, data, startedAt);
+            this.takeReport(state, snapshot.value, startedAt);
           }
         } catch (error: unknown) {
-          failed(error instanceof Error ? error.message : String(error), missingSecretOf(error));
+          failed(thrownDiagnostic(error));
         }
         this.settleStep(() => { this.notify(); });
       },

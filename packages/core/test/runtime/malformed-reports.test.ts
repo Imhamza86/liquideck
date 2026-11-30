@@ -1,7 +1,7 @@
 /** Malformed reports fail a refresh without discarding the last reading. */
 import { describe, expect, it } from "vitest";
 
-import { defineFeed, defineSource, key, liveWorld, mountDeck, noSecrets, type View, type World } from "../../src/index.js";
+import { BEAT_MS, defineFeed, defineSource, key, liveWorld, mountDeck, noSecrets, type View, type World } from "../../src/index.js";
 import { schemaFor, schemaViolations } from "../../src/schema.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld } from "./helpers.js";
 
@@ -170,6 +170,57 @@ describe("malformed values", () => {
     for (const value of [1n, circular, hostile, Symbol("value"), () => undefined]) {
       const violations = schemaViolations(schemaFor({ n: "integer" }), { n: value });
       expect(violations[0]).toMatch(/^\$\.n: expected an integer, got .+/);
+    }
+  });
+
+  it.each(["live", "custom"])("keeps each accepted polled report independent of its producer in the %s world", async (kind) => {
+    const item = { count: 1, due: new Date(123) };
+    const report = { n: 7, details: { name: "first", rows: [item] } };
+    let fetches = 0;
+    const fetch = () => {
+      fetches += 1;
+      return Promise.resolve(report);
+    };
+    const source = defineSource({
+      name: "counts", cadenceMs: 1_000,
+      shape: { n: "integer", details: { name: "string", rows: [{ count: "integer", due: "date" }] } },
+      fetch,
+    });
+    const world: World = kind === "live" ? liveWorld({ secrets: noSecrets }) : { ...recordingWorld().world, fetch };
+    const running = mountDeck(oneKey(key({
+      read: (view) => {
+        // Read on each beat even if no source report has arrived.
+        const beat = view.now.getTime() - MONDAY.getTime();
+        const { value, stale } = view.data(source);
+        const rows = value?.details.rows.map(({ count, due }) => [count, due.getTime()]);
+        return JSON.stringify([beat, value?.n, value?.details.name, rows, stale]);
+      },
+      show: label,
+    })), { at: MONDAY, world });
+    try {
+      await flush();
+      const first = running.read(source).value;
+      expect(running.key(0, 0).texts).toEqual(['[0,7,"first",[[1,123]],false]']);
+
+      // Mutate every container in the report, including an integer made invalid at runtime.
+      Object.defineProperty(report, "n", { value: "bad" });
+      report.details.name = "second";
+      item.count = 2;
+      item.due.setTime(456);
+      report.details.rows.push({ count: 3, due: new Date(789) });
+      running.advanceTo(later(BEAT_MS));
+      expect(fetches).toBe(1);
+      expect(running.key(0, 0).texts).toEqual([`[${String(BEAT_MS)},7,"first",[[1,123]],false]`]);
+
+      // A later poll can report new content from the same producer object.
+      report.n = 8;
+      running.advanceTo(later(1_000));
+      await flush();
+      expect(fetches).toBe(2);
+      expect(running.key(0, 0).texts).toEqual(['[1000,8,"second",[[2,456],[3,789]],false]']);
+      expect(first).toEqual({ n: 7, details: { name: "first", rows: [{ count: 1, due: new Date(123) }] } });
+    } finally {
+      running.stop();
     }
   });
 
