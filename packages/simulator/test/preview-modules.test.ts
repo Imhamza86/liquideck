@@ -39,6 +39,14 @@ function moduleUrl(source: string): string {
   return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
 }
 
+/** Install a synthetic SDK with the same unsupported native import as the real package. */
+async function installOmniFocusSdk(project: string): Promise<void> {
+  const sdk = join(project, "node_modules", "@ofocus", "sdk");
+  await mkdir(sdk, { recursive: true });
+  await writeFile(join(sdk, "package.json"), '{"name":"@ofocus/sdk","type":"module","exports":"./index.js"}');
+  await writeFile(join(sdk, "index.js"), 'import { resolve } from "node:path";\nexport const queryTasks = () => resolve("installed-sdk");');
+}
+
 /** Refuse module-loading syntax before a stand-in can reach Node's ESM loader. */
 function standInUrl(source: string): string {
   const file = ts.createSourceFile("stand-in.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -255,12 +263,15 @@ describe("browser preview modules", () => {
       const deckModule = join(project, "deck.ts");
       const dependency = join(project, "node_modules", "fixture-native-commonjs");
       await mkdir(dependency, { recursive: true });
+      await installOmniFocusSdk(project);
       await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-commonjs","main":"index.cjs"}');
       await writeFile(join(dependency, "index.cjs"), `
         const childProcess = require("node:child_process");
+        const sdk = require("@ofocus/sdk");
         module.exports = {
           status: "ready",
           run: () => childProcess.execFile("simulator-fixture-command"),
+          query: () => sdk.queryTasks({}),
         };
       `);
       await writeFile(deckModule, 'export { default } from "fixture-native-commonjs";');
@@ -274,11 +285,12 @@ describe("browser preview modules", () => {
         // An import-free bundle can run without a browser resolver. Reject an
         // emitted native import before handing the synthetic fixture to Node.
         expect(optimized).not.toMatch(/\b(?:import|from)\s*["']node:/);
-        const { default: fixture } = await import(/* @vite-ignore */ moduleUrl(`const require = undefined;\n${optimized}`)) as {
-          default: { status: string; run: () => unknown };
+        const { default: fixture } = await import(/* @vite-ignore */ standInUrl(optimized)) as {
+          default: { status: string; run: () => unknown; query: () => Promise<unknown> };
         };
         expect(fixture.status).toBe("ready");
         expect(fixture.run).toThrow(TypeError);
+        await expect(fixture.query()).rejects.toThrow("@ofocus/sdk.queryTasks is unavailable in the simulator preview.");
       } finally {
         await server.close();
       }
@@ -287,7 +299,11 @@ describe("browser preview modules", () => {
 
   describe.each(["direct", "prebundled"])("%s native imports", (route) => {
     /** Serve the fixture itself or the optimizer output that the deck would import. */
-    async function withEntry(source: string, check: (entry: string, origin: string | undefined) => Promise<void>): Promise<void> {
+    async function withEntry(
+      source: string,
+      check: (entry: string, origin: string | undefined) => Promise<void>,
+      setup?: (project: string) => Promise<void>,
+    ): Promise<void> {
       await withTemporaryProject(async (project) => {
         const deckModule = join(project, "deck.ts");
         if (route === "prebundled") {
@@ -296,6 +312,7 @@ describe("browser preview modules", () => {
           await writeFile(join(dependency, "package.json"), '{"name":"fixture-native-compatibility","type":"module","exports":"./index.js"}');
           await writeFile(join(dependency, "index.js"), source);
         }
+        await setup?.(project);
         await writeFile(deckModule, route === "direct" ? source : 'export * from "fixture-native-compatibility";');
         const server = await startDevServer({ deckModule, secretStore: noSecrets, open: false, port: 0 });
         try {
@@ -313,6 +330,18 @@ describe("browser preview modules", () => {
         }
       });
     }
+
+    it("stands in for the installed Node-only OmniFocus SDK", async () => {
+      await withEntry(`
+        import { queryTasks } from "@ofocus/sdk";
+        export const query = () => queryTasks({});
+      `, async (entry, origin) => {
+        const specifier = /from "([^"]+)"/.exec(entry)?.[1] ?? "";
+        expect(specifier).toBe("/@id/__x00__liquideck-preview:@ofocus/sdk");
+        const fixture = await evaluatedCompatibilityFixture<{ query(): Promise<unknown> }>(origin, entry);
+        await expect(fixture.query()).rejects.toThrow("@ofocus/sdk.queryTasks is unavailable in the simulator preview.");
+      }, installOmniFocusSdk);
+    });
 
     it("initializes with an unused unsupported native import", async () => {
       await withEntry('import "node:dgram";\nexport const ready = "ready";', async (entry, origin) => {

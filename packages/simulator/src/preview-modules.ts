@@ -14,6 +14,9 @@ const BROWSER_EXTERNAL = "__vite-browser-external:";
 /** The prebundler's equivalent ID represents a missing native implementation. */
 const OPTIMIZED_BROWSER_EXTERNAL = "browser-external:";
 
+/** The installed SDK also requires Node, so the browser always uses its stand-in. */
+const OMNIFOCUS_SDK = "@ofocus/sdk";
+
 /** Build a browser-side error without embedding anything from the user's machine. */
 function unavailable(module: string, operation: string): string {
   return `new Error(${JSON.stringify(`${module}.${operation} is unavailable in the simulator preview.`)})`;
@@ -56,10 +59,10 @@ const modules = new Map<string, string>([
     }
     export default standIn({ promisify });
   `],
-  ["@ofocus/sdk", `
+  [OMNIFOCUS_SDK, `
     // Neither read nor mutation reports success or consults an installed SDK.
-    export async function queryTasks() { throw ${unavailable("@ofocus/sdk", "queryTasks")}; }
-    export async function completeTask() { throw ${unavailable("@ofocus/sdk", "completeTask")}; }
+    export async function queryTasks() { throw ${unavailable(OMNIFOCUS_SDK, "queryTasks")}; }
+    export async function completeTask() { throw ${unavailable(OMNIFOCUS_SDK, "completeTask")}; }
     export default standIn({ queryTasks, completeTask });
   `],
 ]);
@@ -70,9 +73,34 @@ function previewSpecifier(id: string): string | undefined {
   return modules.has(specifier) ? specifier : undefined;
 }
 
+/** Provide the same inert operations in the client graph and in bundled CommonJS. */
+function loadStandIn(id: string): string | undefined {
+  if (!id.startsWith(PREFIX)) {
+    return undefined;
+  }
+  const specifier = id.slice(PREFIX.length);
+  const source = modules.get(specifier);
+  if (source === undefined) {
+    return undefined;
+  }
+  return `${source}
+    // Default imports share the named functions. Other property reads fail
+    // explicitly, and the fixed target prevents adding apparent operations.
+    function standIn(operations) {
+      return new Proxy(Object.freeze(operations), {
+        get(target, key) {
+          if (Object.hasOwn(target, key)) return target[key];
+          throw new Error(${JSON.stringify(`${specifier}.`)} + String(key) + " is unavailable in the simulator preview.");
+        },
+      });
+    }
+  `;
+}
+
 /**
- * Supply the listed fallbacks when Vite has no browser implementation. Vite
- * owns unlisted requests, package mappings, and the optimizer's CommonJS interop.
+ * Replace the Node-only SDK and supply the other listed fallbacks when Vite
+ * has no browser implementation. Vite retains resolution and CommonJS interop
+ * for requests outside the SDK and the existing ESM fallbacks.
  * @internal
  */
 export function previewModules(): Plugin {
@@ -88,6 +116,11 @@ export function previewModules(): Plugin {
         name: "liquideck-preview-esm-fallbacks",
         async resolveId(id, importer, { kind }) {
           const specifier = previewSpecifier(id);
+          if (specifier === OMNIFOCUS_SDK) {
+            // ESM uses the client stand-in. A require must be bundled so
+            // it has no browser-side require or dependency on the real SDK.
+            return kind.startsWith("require") ? `${PREFIX}${specifier}` : { id: specifier, external: true };
+          }
           // Vite's browser proxy lets a CommonJS dependency require a native
           // module during initialization without a browser-side require.
           if (specifier === undefined || kind.startsWith("require")) {
@@ -100,6 +133,7 @@ export function previewModules(): Plugin {
           // Keep a fallback as an ESM import so the client graph loads it.
           return { id: specifier, external: true };
         },
+        load: loadStandIn,
       }] } } };
     },
     async resolveId(id, importer, options) {
@@ -107,30 +141,12 @@ export function previewModules(): Plugin {
       if (specifier === undefined) {
         return undefined;
       }
+      if (specifier === OMNIFOCUS_SDK) {
+        return `${PREFIX}${specifier}`;
+      }
       const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
       return resolved && resolved.id !== `${BROWSER_EXTERNAL}${id}` ? resolved : `${PREFIX}${specifier}`;
     },
-    load(id) {
-      if (!id.startsWith(PREFIX)) {
-        return undefined;
-      }
-      const specifier = id.slice(PREFIX.length);
-      const source = modules.get(specifier);
-      if (source === undefined) {
-        return undefined;
-      }
-      return `${source}
-        // Default imports share the named functions. Other property reads fail
-        // explicitly, and the fixed target prevents adding apparent operations.
-        function standIn(operations) {
-          return new Proxy(Object.freeze(operations), {
-            get(target, key) {
-              if (Object.hasOwn(target, key)) return target[key];
-              throw new Error(${JSON.stringify(`${specifier}.`)} + String(key) + " is unavailable in the simulator preview.");
-            },
-          });
-        }
-      `;
-    },
+    load: loadStandIn,
   };
 }

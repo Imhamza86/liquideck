@@ -32,12 +32,14 @@
 import { noSecrets } from "@liquideck/core";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 import { BEAT_MS, Breathe, FRAME_MS, HOLD_MS, IMAGES_PER_SECOND, Lines, STREAM_DECK_PLUS_XL, Words, action, at, defineActions, defineDeck, defineFeed, defineKeptSource, defineSource, dial, key, liveWorld, page, reaction, showPage, state, type Deck, type Message, type SecretStore, type World } from "@liquideck/core";
 import type { EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 
 import { mountDeckViewer } from "../src/deck-viewer.js";
+import { PAGE_HTML } from "../src/page/html.js";
 
 /** Observe the app the viewer hosts and, when requested, model a stalled image FIFO. */
 const probe = vi.hoisted(() => ({ app: undefined as EmulatedStreamDeckApp | undefined, stalled: false }));
@@ -357,25 +359,80 @@ function runPageFixture(source: string, scenario: string): Promise<unknown> {
   return import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#${encodeURIComponent(scenario)}`);
 }
 
+/** Window exceptions carry the thrown value, unlike a resource error. */
+class BrowserErrorEvent extends Event {
+  readonly error: unknown;
+
+  constructor(error: unknown) {
+    super("error");
+    this.error = error;
+  }
+}
+
+/** Install the actual classic script before any synthetic module can run. */
+function previewWindow(document: FakeDocument, root: FakeElement, status?: FakeElement): { window: EventTarget; entry: FakeElement } {
+  const classic = /<script>([\s\S]*?)<\/script>/.exec(PAGE_HTML);
+  const module = /<script id="([^"]+)" type="module" src="\/main\.js">/.exec(PAGE_HTML);
+  if (classic?.[1] === undefined || module?.[1] === undefined) {
+    throw new Error("The preview needs a classic error listener and a parser-inserted module.");
+  }
+  expect(classic.index).toBeLessThan(module.index);
+  const entry = document.createElement("script");
+  Object.defineProperty(document, "getElementById", {
+    value: (id: string) => id === "deck" ? root : id === "preview-status" ? status ?? null : id === module[1] ? entry : null,
+  });
+  const window = new EventTarget();
+  runInNewContext(classic[1], { AbortController, Error, ErrorEvent: BrowserErrorEvent, document, window });
+  return { window, entry };
+}
+
 describe("the browser bootstrap", () => {
   it.each([
-    ["a readable error", 'throw new Error("A preview dependency failed to load.");', "A preview dependency failed to load."],
-    ["a thrown string", 'throw "The deck refused to load.";', "The deck refused to load."],
-    ["an empty error", 'throw new Error("");', "The deck could not start."],
-    ["an unprintable value", "throw Object.create(null);", "The deck could not start."],
-  ])("shows %s during module evaluation in the deck area", async (scenario, failure, message) => {
-    const source = await buildPageFixture(`${failure}\nexport default {};`);
+    ["a readable evaluation error", 'throw new Error("A preview dependency failed to load.");\nexport default {};', "A preview dependency failed to load."],
+    ["a thrown string", 'throw "The deck refused to load.";\nexport default {};', "The deck refused to load."],
+    ["an empty error", 'throw new Error("");\nexport default {};', "The deck could not start."],
+    ["an unprintable value", "throw Object.create(null);\nexport default {};", "The deck could not start."],
+    ["a mount refusal", "export default {};", "This deck was not made by defineDeck(...)."],
+  ])("shows %s in the deck area", async (scenario, deck, message) => {
+    const source = await buildPageFixture(deck);
     const doc = new FakeDocument();
     const root = doc.createElement("main");
-    Object.defineProperty(doc, "getElementById", { value: (id: string) => id === "deck" ? root : null });
+    const { window } = previewWindow(doc, root);
+    vi.stubGlobal("window", window);
     vi.stubGlobal("document", doc);
     vi.stubGlobal("location", new URL("http://127.0.0.1:5173/"));
     vi.stubGlobal("sessionStorage", { getItem: () => null });
     try {
-      await expect(runPageFixture(source, scenario)).rejects.toBeDefined();
+      await expect(runPageFixture(source, scenario).catch((error: unknown) => {
+        // A parser-inserted module reports its rejection to the window.
+        window.dispatchEvent(new BrowserErrorEvent(error));
+        throw error;
+      })).rejects.toBeDefined();
       expect(root.children[0]?.textContent).toBe(message);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows a module link error reported to the window", () => {
+    const doc = new FakeDocument();
+    const root = doc.createElement("main");
+    const { window } = previewWindow(doc, root);
+    const message = "The requested module does not provide an export named 'resolve'";
+    window.dispatchEvent(new BrowserErrorEvent(new SyntaxError(message)));
+    expect(root.children[0]?.textContent).toBe(message);
+  });
+
+  it("shows the fallback for a failed module graph fetch", () => {
+    const doc = new FakeDocument();
+    const root = doc.createElement("main");
+    const { window, entry } = previewWindow(doc, root);
+    for (const target of [doc.createElement("img"), entry]) {
+      const error = new Event("error");
+      // The stand-in has no DOM tree through which to send a capture event.
+      Object.defineProperty(error, "target", { value: target });
+      window.dispatchEvent(error);
+      expect(root.children[0]?.textContent).toBe(target === entry ? "The deck could not start." : undefined);
     }
   });
 });
@@ -392,16 +449,17 @@ export function then() { throw new Error("The deck's then export was invoked.");
 export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, key({ read: view => view.data(feed), show: () => null }))])] });
 `);
     const worldBinding = "world: liveWorld({ secrets })";
-    const viewerBinding = "\n  mountDeckViewer(root, ";
+    const viewerBinding = "\nmountDeckViewer(root, ";
     expect(output).toContain(worldBinding);
     expect(output).toContain(viewerBinding);
     const source = output
       .replace(worldBinding, "world: ((inner) => ({ ...inner, connect: (source, connection) => inner.connect(source, { emit: connection.emit, signal: new AbortController().signal }) }))(liveWorld({ secrets }))")
-      .replace(viewerBinding, "\n  globalThis.__guardViewer = mountDeckViewer(root, ");
+      .replace(viewerBinding, "\nglobalThis.__guardViewer = mountDeckViewer(root, ");
     const doc = new FakeDocument();
     const root = doc.createElement("main");
     const status = doc.createElement("aside");
-    Object.defineProperty(doc, "getElementById", { value: (id: string) => id === "deck" ? root : status });
+    const { window } = previewWindow(doc, root, status);
+    vi.stubGlobal("window", window);
     vi.stubGlobal("document", doc);
     // Run the real page bootstrap with the URL and browser APIs of a privately launched tab.
     const launched = storage !== "blocked on reload";
@@ -428,6 +486,7 @@ export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [a
       // Each browser state gets a new document even though the bundled code is the same.
       await runPageFixture(source, storage);
       await vi.advanceTimersByTimeAsync(1_001);
+      window.dispatchEvent(new BrowserErrorEvent(new Error("Unrelated error after mount.")));
       expect(root.children[0]?.className).toBe("liquideck-fit");
       expect(status.textContent).toBe(storage === "available" ? "" : launched
         ? "The simulator can use stored secrets until this page reloads. Restart the simulator to open a preview with stored secrets again."
