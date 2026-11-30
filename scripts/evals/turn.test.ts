@@ -1,4 +1,5 @@
-/** A turn's launch prerequisites must not invalidate retained scoring evidence. */
+/** Turn admission preserves prior evidence until launch, and turn finalization owns the child's evidence. */
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -139,4 +140,172 @@ it("records only the closed turn's final cumulative result, freezes finished bac
   expect(transcript.startsWith("retained transcript\n")).toBe(true);
   expect(transcript).toContain('"total_cost_usd":2.5');
   expect(transcript).toContain('"total_cost_usd":5');
+});
+
+/** The child can exit normally, resist a parse-failure stop, or emit more output after a refusal. */
+interface StandInOutput {
+  readonly exitCode?: number;
+  readonly stayOpen?: boolean;
+  readonly afterRefusal?: string;
+}
+
+/** Runs the real stream reader behind the turn entry point, pinned to Node running a local fixture. */
+async function standInTurn(paths: RunPaths, stdout: string, output: StandInOutput = {}): Promise<string[]> {
+  const child = join(paths.dir, "turn-child.mjs");
+  await writeFile(child, `
+import { writeFileSync } from "node:fs";
+const afterRefusal = ${JSON.stringify(output.afterRefusal ?? null)};
+process.exitCode = ${String(output.exitCode ?? 0)};
+const emit = () => {
+  writeFileSync("child-ran.txt", "stand-in artifact");
+  process.stderr.write("stand-in stderr\\n", () => process.stdout.write(${JSON.stringify(stdout)}));
+};
+if (afterRefusal !== null) {
+  // Wait for the actual stop request before writing the suffix that cannot undo it.
+  const fallback = setTimeout(() => { process.exitCode = 17; }, 3000);
+  process.once("SIGTERM", () => {
+    clearTimeout(fallback);
+    process.stdout.write(afterRefusal);
+  });
+} else if (${String(output.stayOpen === true)}) {
+  // Leave stdin unread and outlive a graceful stop. The fallback bounds test failure.
+  process.on("SIGTERM", () => {});
+  setTimeout(() => { process.exitCode = 17; }, 3000);
+  emit();
+}
+if (!${String(output.stayOpen === true)}) {
+  process.stdin.resume();
+  process.stdin.on("end", emit);
+}
+`);
+  const launcher = await vi.importActual<typeof import("./claude.ts")>("./claude.ts");
+  const executable = { path: process.execPath, sha256: createHash("sha256").update(await readFile(process.execPath)).digest("hex") };
+  const delivered: string[] = [];
+  isolated.from = { ANTHROPIC_API_KEY: "test-sentinel-never-used" };
+  isolated.launch.mockImplementation(async (_args, options) => {
+    const captured = await launcher.runClaude([child], {
+      cwd: options.cwd,
+      input: options.input,
+      env: { HOME: paths.dir },
+      executable,
+      onLine: (line, ...boundary) => {
+        delivered.push(line);
+        return options.onLine?.(line, ...boundary) ?? true;
+      },
+    });
+    if (output.stayOpen === true) {
+      expect(captured.code, "the runner must await a signal-terminated child").toBeNull();
+    }
+    return captured;
+  });
+  return delivered;
+}
+
+it("delivers each stdout line once and records a successful result without a final newline", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const first = '{"type":"assistant"}';
+  const result = '{"type":"result","result":"stand-in success","total_cost_usd":1.25,"num_turns":2}';
+  const delivered = await standInTurn(paths, `${first}\n${result}`);
+
+  await import("./turn.ts");
+
+  expect(delivered).toEqual([first, result]);
+  expect((await readRunRecord(paths)).turns).toEqual([
+    expect.objectContaining({ line: "sentinel prompt", costUsd: 1.25, modelTurns: 2, isError: false }),
+  ]);
+  expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${first}\n${result}\n`);
+  expect(process.exitCode).toBe(originalExitCode);
+});
+
+it("keeps a nonzero child exit a failure when only the unterminated line supplies a result", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const result = '{"type":"result","result":"stand-in must not succeed","total_cost_usd":1.25,"num_turns":2}';
+  await standInTurn(paths, result, { exitCode: 17 });
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect(process.exitCode).toBe(1);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("the turn ended without a result (exit 17)"));
+    expect(reply).not.toHaveBeenCalled();
+    expect((await readRunRecord(paths)).turns).toEqual([]);
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${result}\n`);
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
+});
+
+it("preserves an initial session refusal when a matching init arrives without a newline", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const { readAgentScenario } = await import("./scenario.ts");
+  const { model } = await readAgentScenario(join(OBSERVER_CWD, "scenarios", "omnifocus-counts"));
+  const init = { type: "system", subtype: "init", session_id: "stand-in", claude_code_version: "stand-in", model };
+  const refused = JSON.stringify({ ...init, model: "wrong-stand-in-model" });
+  const result = '{"type":"result","result":"stand-in must not succeed"}';
+  const suffix = `${result}\n${JSON.stringify(init)}`;
+  await standInTurn(paths, `${refused}\n`, { afterRefusal: suffix });
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect(process.exitCode).toBe(1);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining('the session runs "wrong-stand-in-model"'));
+    expect(reply).not.toHaveBeenCalled();
+    expect((await readRunRecord(paths)).turns).toEqual([]);
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${refused}\n${suffix}\n`);
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
+});
+
+it("preserves a reported result error when a successful result arrives without a newline", async () => {
+  const { paths } = await scoredSubject();
+  const { readRunRecord } = await import("./run-dir.ts");
+  const reportedError = '{"type":"result","result":"stand-in error","is_error":true}';
+  const result = '{"type":"result","result":"stand-in must not succeed","is_error":false}';
+  await standInTurn(paths, `${reportedError}\n${result}`);
+
+  await import("./turn.ts");
+
+  expect((await readRunRecord(paths)).turns).toEqual([expect.objectContaining({ isError: true })]);
+});
+
+it.each([true, false])("reports malformed stdout without publishing new turn evidence (child still running: %s)", async (stayOpen) => {
+  const { paths, end } = await scoredSubject();
+  const recordBefore = await readFile(paths.record);
+  const manifest = join(paths.dir, "subject-end.json");
+  const manifestBefore = await readFile(manifest);
+  const earlyResult = '{"type":"result","result":"provisional success"}';
+  const malformed = "{bad}";
+  const throughFailure = `${earlyResult}\n${malformed}`;
+  const lateResult = '{"type":"result","result":"must not be delivered after failure"}';
+  const stdout = stayOpen ? `${throughFailure}\n${lateResult}\n` : throughFailure;
+  const delivered = await standInTurn(paths, stdout, { stayOpen });
+  if (stayOpen) {
+    process.argv[3] = "x".repeat(1024 * 1024);
+  }
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reply = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await import("./turn.ts");
+
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/stdout line 2[\s\S]*SyntaxError[\s\S]*stand-in stderr/));
+    expect(reply).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    expect(delivered).toEqual([earlyResult, malformed]);
+    expect(await readFile(paths.transcript, "utf8")).toBe(`retained transcript\n${stdout}${stayOpen ? "" : "\n"}`);
+    expect(await readFile(paths.record), "run.json must stay at the previous turn").toEqual(recordBefore);
+    expect(await readFile(manifest), "subject-end.json must stay at the previous turn").toEqual(manifestBefore);
+    await expect(assertSubjectUnchanged(paths, end)).rejects.toThrow(/after the subject ended/);
+  } finally {
+    report.mockRestore();
+    reply.mockRestore();
+  }
 });

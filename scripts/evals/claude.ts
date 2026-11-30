@@ -1,6 +1,8 @@
 /**
  * Claude Code sessions for an eval run: the user's agent, driven one turn at
  * a time, and the reader, dispatched once by the runner.
+ * The launcher owns stdout framing and keeps both streams through child close,
+ * including when a turn's line listener rejects the output.
  *
  * Both run as a fresh user would: in the run's project, with deck-kit loaded
  * from the run's copy and nothing else, under a `CLAUDE_CONFIG_DIR` of the
@@ -299,6 +301,13 @@ export interface ClaudeOutput {
   readonly stdout: string;
   /** Everything it wrote to stderr. */
   readonly stderr: string;
+  /** The first stdout line the listener could not consume, alongside the drained output. */
+  readonly streamError?: {
+    /** One-based position in this child's stdout, including blank lines. */
+    readonly lineNumber: number;
+    /** The value thrown by the line listener. */
+    readonly cause: unknown;
+  };
 }
 
 /**
@@ -308,13 +317,14 @@ export interface ClaudeOutput {
  *
  * @param args - The arguments.
  * @param options - Where it runs, with which environment, what it reads, and
- * a listener for each line of stdout as it arrives, which may stop the
- * process by returning `false`.
- * @returns What it wrote.
+ * a listener for each stdout line. Only an unterminated final line carries
+ * the child's exit code (`null` for signal termination). Returning `false`
+ * requests a stop. Throwing makes the stream unusable and stops delivery.
+ * @returns What it wrote, including any line failure, after the child closes.
  */
 export async function runClaude(
   args: readonly string[],
-  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly executable?: ClaudeExecutable; readonly onLine?: (line: string) => boolean },
+  options: { readonly cwd: string; readonly env: Record<string, string>; readonly input: string; readonly executable?: ClaudeExecutable; readonly onLine?: (line: string, finalExitCode?: number | null) => boolean },
 ): Promise<ClaudeOutput> {
   if (options.executable !== undefined) await assertClaudeExecutable(options.executable);
   return new Promise((resolvePromise, reject) => {
@@ -322,13 +332,36 @@ export async function runClaude(
     let stdout = "";
     let stderr = "";
     let pending = "";
+    let lineNumber = 0;
+    let streamError: ClaudeOutput["streamError"];
+    let inputError: Error | undefined;
+
+    /** Own listener failures here so the raw streams can drain even when record delivery stops. */
+    const deliverLine = (line: string, finalExitCode?: number | null): "continue" | "stop" | "unreadable" => {
+      lineNumber += 1;
+      try {
+        return options.onLine?.(line, finalExitCode) === false ? "stop" : "continue";
+      } catch (cause) {
+        streamError = { lineNumber, cause };
+        return "unreadable";
+      }
+    };
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
+      if (options.onLine === undefined || streamError !== undefined) {
+        return;
+      }
       pending += chunk;
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
       for (const line of lines) {
-        if (options.onLine?.(line) === false) {
+        const delivery = deliverLine(line);
+        if (delivery === "unreadable") {
+          // An unreadable stream can no longer yield a trustworthy turn. End the child even if it ignores SIGTERM.
+          child.kill("SIGKILL");
+          break;
+        }
+        if (delivery === "stop") {
           child.kill();
         }
       }
@@ -337,8 +370,19 @@ export async function runClaude(
       stderr += chunk;
     });
     child.on("error", reject);
+    child.stdin.on("error", (error) => {
+      // A stopped child can close stdin before consuming the prompt. A broken pipe must not replace the stream failure.
+      inputError = error;
+    });
     child.on("close", (code) => {
-      resolvePromise({ code, stdout, stderr });
+      if (streamError === undefined && pending !== "") {
+        deliverLine(pending, code);
+      }
+      if (streamError === undefined && inputError !== undefined) {
+        reject(inputError);
+      } else {
+        resolvePromise({ code, stdout, stderr, ...(streamError === undefined ? {} : { streamError }) });
+      }
     });
     child.stdin.end(options.input);
   });
