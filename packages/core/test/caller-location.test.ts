@@ -17,3 +17,16 @@ it("excludes a definer whose URL encodes characters that its stack frame spells 
   const encoded = import.meta.url.replace("caller-location.test", "%63aller-location.test");
   expect(callerLocation(encoded, "fallback")).not.toContain("caller-location.test.ts");
 });
+
+it("keeps the spaces in an author's folder and file names", () => {
+  const original = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+  try {
+    for (const frame of ["    at deck (/my project/my deck/slides one.ts:8:3)", "    at /my project/my deck/slides one.ts:8:3"]) {
+      Error.prepareStackTrace = () => `Error\n${frame}`;
+      expect(callerLocation(import.meta.url, "fallback")).toBe("my deck/slides one.ts:8");
+    }
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(Error, "prepareStackTrace");
+    else Object.defineProperty(Error, "prepareStackTrace", original);
+  }
+});

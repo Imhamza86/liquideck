@@ -23,6 +23,7 @@ function spellings(moduleUrl: string): string[] {
 export function callerLocation(definerUrl: string, fallback: string): string {
   const excluded = [import.meta.url, definerUrl].flatMap(spellings);
   const outside = (new Error().stack ?? "").split("\n").slice(1).find(line => !excluded.some(file => line.includes(file)));
-  const match = outside?.match(/\(?([^()\s]+:\d+):\d+\)?\s*$/);
-  return match?.[1]?.split("/").slice(-2).join("/") ?? fallback;
+  // The last folder and the file name, either of which may contain spaces.
+  const match = outside?.match(/([^()/]+\/[^()/]+:\d+):\d+\)?\s*$/);
+  return match?.[1] ?? fallback;
 }
