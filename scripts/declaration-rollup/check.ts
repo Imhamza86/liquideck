@@ -4,9 +4,9 @@
  * Packs each package with `pnpm pack` and fails if a tarball
  * carries any declaration file other than the rollups named by the
  * `types` of the package's `exports` entries (`"."` and any subpath), or
- * lacks one of them. Every map a packed JavaScript or declaration file names
- * must be in that same tarball, and every packed map must resolve its sources
- * from it.
+ * lacks one of them. Every packed script must ship its map in that same
+ * tarball, and every packed map, including any declaration map, must resolve
+ * its sources from it.
  */
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
-import { findMissingMap, findUnresolvableSources } from "./source-map.ts";
+import { findUnmappedScripts, findUnresolvableSources } from "./source-map.ts";
 
 /** The subset of a package manifest this check reads. */
 interface Manifest {
@@ -73,18 +73,13 @@ try {
     const unpacked = join(stagingDir, packageName);
     await mkdir(unpacked);
     execFileSync("tar", ["-xzf", resolve(stagingDir, packed.filename), "-C", unpacked]);
-    const readPacked = (path: string): Promise<string> => readFile(join(unpacked, "package", path), "utf8");
     const packedFiles = new Set(files);
-    const mapProblems: string[] = [];
-    for (const path of files.filter((file) => /\.(?:[cm]?js|d\.[cm]?ts)$/.test(file))) {
-      const missing = findMissingMap(path, await readPacked(path), packedFiles);
-      if (missing !== undefined) {
-        mapProblems.push(`${path} names the map ${missing}, which its tarball does not contain.`);
-      }
-    }
+    const mapProblems = findUnmappedScripts(packedFiles).map(
+      (script) => `${script} ships without its map ${script}.map.`,
+    );
     const mapPaths = files.filter((path) => path.endsWith(".map"));
     for (const mapPath of mapPaths) {
-      const map: unknown = JSON.parse(await readPacked(mapPath));
+      const map: unknown = JSON.parse(await readFile(join(unpacked, "package", mapPath), "utf8"));
       const missing = findUnresolvableSources(mapPath, map, packedFiles);
       if (missing.length > 0) {
         mapProblems.push(`${mapPath} cannot resolve ${missing.join(", ")} from its tarball.`);

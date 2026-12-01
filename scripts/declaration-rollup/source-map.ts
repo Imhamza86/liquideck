@@ -1,6 +1,6 @@
 /**
- * Validate that a debugger can follow a packed file to its map and originals
- * without leaving the package.
+ * Validate that a packed package carries each script's map and every original a
+ * map needs, so a debugger never has to leave the package.
  */
 import { posix } from "node:path";
 
@@ -8,16 +8,17 @@ import { posix } from "node:path";
 const PACKAGE_ROOT = "file:///package/";
 
 /**
- * Resolve a relative reference written in one packed file to the packed path it
- * names. Anything that leaves the package, or is not a relative reference, names
- * no packed path.
+ * Resolve a map's source reference to the packed path it names. Anything that
+ * leaves the package, or is not a relative reference, names no packed path.
  */
-function packedPathOf(fromPath: string, reference: string): string | undefined {
+function packedPathOf(mapPath: string, reference: string): string | undefined {
   if (posix.isAbsolute(reference) || URL.canParse(reference)) {
     return undefined;
   }
   try {
-    const target = new URL(reference, new URL(fromPath, PACKAGE_ROOT)).href;
+    // The archive path is a literal file name; the reference is a URL.
+    const base = new URL(mapPath.split("/").map(encodeURIComponent).join("/"), PACKAGE_ROOT);
+    const target = new URL(reference, base).href;
     return target.startsWith(PACKAGE_ROOT) ? decodeURIComponent(target.slice(PACKAGE_ROOT.length)) : undefined;
   } catch {
     return undefined;
@@ -25,24 +26,16 @@ function packedPathOf(fromPath: string, reference: string): string | undefined {
 }
 
 /**
- * Find the map a packed JavaScript or declaration file names but the package
- * does not carry. Only the closing directive counts, since that is the one a
- * debugger follows. Every named map must be a packed file, so that its own
- * sources can be checked.
+ * Find packed JavaScript shipped without its map. The TypeScript build writes
+ * each map beside its script under the script's name plus `.map`, so a missing
+ * neighbor means a debugger cannot follow that script to its source.
  *
- * @param filePath - File path relative to the package root in the tarball.
- * @param text - Contents of the packed file.
  * @param packedFiles - File paths relative to the package root in the tarball.
- * @returns The unresolved reference, or `undefined` if there is none.
+ * @returns Scripts whose adjacent map is not in the tarball.
  * @internal
  */
-export function findMissingMap(filePath: string, text: string, packedFiles: ReadonlySet<string>): string | undefined {
-  const reference = /(?:^|\n)\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(text)?.[1];
-  if (reference === undefined) {
-    return undefined;
-  }
-  const target = packedPathOf(filePath, reference);
-  return target !== undefined && packedFiles.has(target) ? undefined : reference;
+export function findUnmappedScripts(packedFiles: ReadonlySet<string>): string[] {
+  return [...packedFiles].filter((path) => /\.[cm]?js$/.test(path) && !packedFiles.has(`${path}.map`));
 }
 
 /**
