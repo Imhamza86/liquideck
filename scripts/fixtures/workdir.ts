@@ -24,7 +24,7 @@
  */
 
 import type { Stats } from "node:fs";
-import { cp, lstat, mkdir, readdir, readFile, readlink, rm, symlink } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, readlink, rm, rmdir, symlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
 /**
@@ -121,7 +121,8 @@ function isPackageEntry(entry: string): boolean {
 
 /** Whether a path, relative to the project root, lies in an installed-dependencies directory. */
 function isInstalledPath(path: string): boolean {
-  return path.split(/[\\/]/)[0] === "node_modules";
+  // Any capitalization reaches the same directory on a case-insensitive volume.
+  return path.split(/[\\/]/)[0]?.toLowerCase() === "node_modules";
 }
 
 /** Inspect a named entry without following a link and distinguish absence from other errors. */
@@ -149,28 +150,39 @@ async function removeWorkEntry(workdir: string, path: string): Promise<void> {
     }
   }
   await rm(join(workdir, path), { force: true });
+  // A directory the removal emptied goes too, so the overlay can respell it.
+  for (let dir = dirname(join(workdir, path)); relative(workdir, dir) !== ""; dir = dirname(dir)) {
+    if ((await readdir(dir)).length > 0) {
+      return;
+    }
+    await rmdir(dir);
+  }
 }
 
 /**
- * Apply a recorded change to a work copy: copy the overlay over it, then
- * delete entries the overlay has not already removed. An incoming entry of
- * another kind replaces the old one by name before any children are copied.
- * Links keep their stored target bytes. Removals may name a link itself.
+ * Apply a recorded change to a work copy: delete the removed entries, then
+ * copy the overlay over what is left. Removing first means a removal only ever
+ * names an entry the fixture had, never one the overlay wrote, even where the
+ * volume treats two spellings as one name. An incoming entry of another kind
+ * replaces the old one by name before any children are copied. Links keep
+ * their stored target bytes. Removals may name a link itself.
  *
  * @param workdir - The work copy.
  * @param changeDir - The overlay: a directory mirroring the project.
  * @param remove - Files and links to delete, relative to the project root.
  * @throws When the overlay has a `node_modules` entry or `remove` names a path
  *   inside `node_modules`: those paths lead through links into what the
- *   fixture has installed. Nothing is applied in that case. Also throws if
- *   a remaining removal would traverse a symbolic link.
+ *   fixture has installed. Nothing is applied in that case. Also throws, before
+ *   the overlay is copied, if a removal would traverse a symbolic link.
  */
 export async function applyChange(workdir: string, changeDir: string, remove: readonly string[]): Promise<void> {
   const touching = [...(await readdir(changeDir).catch(() => [])).filter(isInstalledPath), ...remove.filter(isInstalledPath)];
   if (touching.length > 0) {
     throw new Error(`a recorded change may not touch node_modules, which holds what the fixture has installed: ${touching.join(", ")}`);
   }
-  let remainingRemovals = remove;
+  for (const path of remove) {
+    await removeWorkEntry(workdir, path);
+  }
   await cp(changeDir, workdir, {
     recursive: true,
     force: true,
@@ -181,27 +193,17 @@ export async function applyChange(workdir: string, changeDir: string, remove: re
       }
       const incoming = await lstat(source);
       const existing = await entryIfPresent(destination);
-      if (existing !== undefined) {
-        const directorySwap = incoming.isDirectory() !== existing.isDirectory();
-        // Clear kind changes before cp checks compatibility or descends into a directory.
-        // A link retarget also replaces the entry itself without resolving either target.
-        if (directorySwap || incoming.isSymbolicLink() || existing.isSymbolicLink()) {
-          await rm(destination, { recursive: existing.isDirectory(), force: true });
-        }
-        if (directorySwap) {
-          const path = relative(workdir, destination).split(sep).join("/");
-          // The replacement removes either the old leaf itself or all children of the old directory.
-          remainingRemovals = incoming.isDirectory()
-            ? remainingRemovals.filter((removal) => removal !== path)
-            : remainingRemovals.filter((removal) => !removal.startsWith(`${path}/`));
-        }
+      // Clear kind changes before cp checks compatibility or descends into a directory.
+      // A link retarget also replaces the entry itself without resolving either target.
+      if (
+        existing !== undefined &&
+        (incoming.isDirectory() !== existing.isDirectory() || incoming.isSymbolicLink() || existing.isSymbolicLink())
+      ) {
+        await rm(destination, { recursive: existing.isDirectory(), force: true });
       }
       return incoming.isSymbolicLink() ? copyLinkEntry(source, destination) : true;
     },
   });
-  for (const path of remainingRemovals) {
-    await removeWorkEntry(workdir, path);
-  }
 }
 
 /** A regular file whose bytes are used for comparison. */

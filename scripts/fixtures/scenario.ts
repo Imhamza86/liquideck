@@ -99,7 +99,7 @@ export interface Scenario {
    * no allow-all.
    */
   readonly allowedPaths: readonly string[];
-  /** Files and links the change deletes, relative to the project root. The overlay can satisfy removals. */
+  /** Files and links the change deletes, relative to the project root, before the overlay is copied. */
   readonly remove: readonly string[];
   /** Every key the finished deck must have on the page it starts on; every other key there is blank. */
   readonly keys: readonly ExpectedKey[];

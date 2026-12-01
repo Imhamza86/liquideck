@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -329,16 +329,16 @@ describe("work copies", () => {
     expect(await changedScopePaths(overlay, workdir)).toEqual({ added: [], modified: [], deleted: [] });
   });
 
-  it("refuses a removal through a recorded link and allows removal of the link itself", async () => {
+  it("refuses a removal through a fixture link and allows removal of the link itself", async () => {
     const changeDir = join(dir, "remove-link-change");
     const workdir = join(dir, "remove-link-work");
     const outside = join(dir, "remove-link-target");
     const outsideFile = join(outside, "keep.ts");
-    await mkdir(join(changeDir, "src"), { recursive: true });
-    await mkdir(workdir);
+    await mkdir(changeDir);
+    await mkdir(join(workdir, "src"), { recursive: true });
     await mkdir(outside);
     await writeFile(outsideFile, "outside the work copy");
-    await symlink(outside, join(changeDir, "src", "alias"));
+    await symlink(outside, join(workdir, "src", "alias"));
 
     await expect(applyChange(workdir, changeDir, ["src/alias/keep.ts"])).rejects.toThrow(/removal.*symbolic link/);
     expect(await readFile(outsideFile, "utf8")).toBe("outside the work copy");
@@ -346,6 +346,33 @@ describe("work copies", () => {
     await applyChange(workdir, changeDir, ["src/alias"]);
     await expect(lstat(join(workdir, "src", "alias"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(outsideFile, "utf8")).toBe("outside the work copy");
+  });
+
+  it.each([
+    { what: "a link", before: "Logo", after: "logo" },
+    { what: "a directory", before: "Art/logo", after: "art/logo" },
+  ])("keeps the new entry when a recorded change only respells $what", async ({ before, after }) => {
+    const root = await mkdtemp(join(dir, "respell-"));
+    const [fixture, intended, workdir, overlay] = ["fixture", "intended", "work", "overlay"].map((name) => join(root, name)) as [string, string, string, string];
+    for (const [tree, path] of [[fixture, before], [intended, after], [overlay, after]] as const) {
+      await mkdir(dirname(join(tree, path)), { recursive: true });
+      await symlink("icon.svg", join(tree, path));
+    }
+    const changes = await changedScopePaths(fixture, intended);
+    expect(changes).toEqual({ added: [after], modified: [], deleted: [before] });
+
+    await prepareWorkdir(fixture, workdir);
+    await applyChange(workdir, overlay, changes.deleted);
+
+    expect(await changedScopePaths(fixture, workdir)).toEqual(changes);
+    expect(await readlink(join(workdir, after))).toBe("icon.svg");
+  });
+
+  it("refuses a differently capitalized install directory in a recorded change", async () => {
+    const workdir = join(dir, "install-spelling-work");
+    await mkdir(workdir);
+
+    await expect(applyChange(workdir, join(dir, "no-overlay"), ["Node_Modules/pkg/index.js"])).rejects.toThrow(/may not touch node_modules/);
   });
 
   it("diffs symbolic links by their own paths, stored targets and entry kinds", async () => {
@@ -641,7 +668,9 @@ describe("runScenario", () => {
   }, 60_000);
 
   it("fails the keys check, saying the deck could not be loaded, when the change leaves no deck module", async () => {
-    const report = await runOwnedScenario(await tampered("add-toggle-no-deck", (raw) => ({ ...raw, remove: ["src/deck.ts"] })));
+    const scenarioDir = await tampered("add-toggle-no-deck", (raw) => ({ ...raw, remove: ["src/deck.ts"] }));
+    await rm(join(scenarioDir, "change", "src", "deck.ts"), { force: true });
+    const report = await runOwnedScenario(scenarioDir);
     expect(report.results.find((result) => result.check === "keys")).toEqual({
       check: "keys",
       ok: false,

@@ -77,7 +77,7 @@ the source's reports recorded in the scenario.
   allows exactly that file. The list must not be empty; a scenario that
   allows nothing cannot have a change, and there is no allow-all.
 - `remove` (optional) lists files and links the change deletes, relative to
-  the project root. The runner applies any remaining removals after the overlay.
+  the project root. The runner applies them before it copies the overlay.
 - `keys` lists every key the deck must have on the page it starts on, and
   nothing else: its slot, the events that happen after the deck starts,
   what the key shows (the first when the deck starts, then one after each
@@ -128,8 +128,8 @@ when the scenario is read.
 the change adds or rewrites. An overlay entry replaces an existing entry of a
 different kind at the same path. Replacing a directory with a file or link
 also removes its old children. Replacing a file or link with a directory
-removes the old entry before copying the new children. Either replacement
-can satisfy entries in `remove`. The recorded after-state lets the same
+removes the old entry before copying the new children. A respelling lists the
+old path in `remove` and carries the new one. The recorded after-state lets the same
 checks judge a recorded change and a change produced by an agent.
 
 ## How a scenario runs
@@ -143,7 +143,8 @@ checks judge a recorded change and a change produced by an agent.
    anything is written. Work copies sit directly under `temp/`, two
    levels below the workspace root like the fixture itself, so the project's
    relative `tsconfig.json` `extends` resolves the same way.
-2. `change/` is copied over it and any remaining removals are applied.
+2. The `remove` entries are deleted, with any directory this empties, and
+   `change/` is copied over what is left.
 3. The four checks run. Every check runs even when an earlier one failed,
    so a report always carries all four verdicts.
 
