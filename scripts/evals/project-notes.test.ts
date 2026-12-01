@@ -6,6 +6,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
@@ -19,7 +20,7 @@ import { scrutinizedLines } from "./scrutinized.ts";
 import { recordSyntheticTurn } from "./synthetic-turn.ts";
 
 /** Scenarios are read from the checkout while fixtures use the configured temporary directory. */
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 it("accepts an integration research note without adding any intent or plumbing lines, keeps only code, and reports a real-app name written there", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "project-notes-"));
