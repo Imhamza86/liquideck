@@ -4,8 +4,9 @@
  * Packs each package with `pnpm pack` and fails if a tarball
  * carries any declaration file other than the rollups named by the
  * `types` of the package's `exports` entries (`"."` and any subpath), or
- * lacks one of them. Published source maps must resolve their sources from
- * that same tarball, including any declaration maps a package ships.
+ * lacks one of them. Every map a packed JavaScript or declaration file names
+ * must be in that same tarball, and every packed map must resolve its sources
+ * from it.
  */
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
-import { findUnresolvableSources } from "./source-map.ts";
+import { findMissingMap, findUnresolvableSources } from "./source-map.ts";
 
 /** The subset of a package manifest this check reads. */
 interface Manifest {
@@ -68,27 +69,33 @@ try {
       console.log(`declaration-rollup: ${manifest.name} ships only ${rollupPaths.join(", ")}.`);
     }
 
+    // Inspect the archive bytes so checkout files cannot satisfy a missing reference.
+    const unpacked = join(stagingDir, packageName);
+    await mkdir(unpacked);
+    execFileSync("tar", ["-xzf", resolve(stagingDir, packed.filename), "-C", unpacked]);
+    const readPacked = (path: string): Promise<string> => readFile(join(unpacked, "package", path), "utf8");
+    const packedFiles = new Set(files);
+    const mapProblems: string[] = [];
+    for (const path of files.filter((file) => /\.(?:[cm]?js|d\.[cm]?ts)$/.test(file))) {
+      const missing = findMissingMap(path, await readPacked(path), packedFiles);
+      if (missing !== undefined) {
+        mapProblems.push(`${path} names the map ${missing}, which its tarball does not contain.`);
+      }
+    }
     const mapPaths = files.filter((path) => path.endsWith(".map"));
-    if (mapPaths.length > 0) {
-      // Inspect the archive bytes so checkout files cannot satisfy a missing source reference.
-      const unpacked = join(stagingDir, packageName);
-      await mkdir(unpacked);
-      execFileSync("tar", ["-xzf", resolve(stagingDir, packed.filename), "-C", unpacked]);
-      const packedFiles = new Set(files);
-      let mapsWithMissingSources = 0;
-      for (const mapPath of mapPaths) {
-        const map: unknown = JSON.parse(await readFile(join(unpacked, "package", mapPath), "utf8"));
-        const missing = findUnresolvableSources(mapPath, map, packedFiles);
-        if (missing.length > 0) {
-          console.error(`source-maps: ${manifest.name} ${mapPath} cannot resolve ${missing.join(", ")} from its tarball.`);
-          mapsWithMissingSources++;
-        }
+    for (const mapPath of mapPaths) {
+      const map: unknown = JSON.parse(await readPacked(mapPath));
+      const missing = findUnresolvableSources(mapPath, map, packedFiles);
+      if (missing.length > 0) {
+        mapProblems.push(`${mapPath} cannot resolve ${missing.join(", ")} from its tarball.`);
       }
-      if (mapsWithMissingSources === 0) {
-        console.log(`source-maps: ${manifest.name} ships ${String(mapPaths.length)} self-contained source maps.`);
-      } else {
-        failed = true;
-      }
+    }
+    for (const problem of mapProblems) {
+      console.error(`source-maps: ${manifest.name} ${problem}`);
+      failed = true;
+    }
+    if (mapProblems.length === 0 && mapPaths.length > 0) {
+      console.log(`source-maps: ${manifest.name} ships ${String(mapPaths.length)} self-contained source maps.`);
     }
   }
 } finally {

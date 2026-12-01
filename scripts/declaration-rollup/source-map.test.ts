@@ -1,7 +1,7 @@
 /** Package source maps must let a debugger read sources from the archive alone. */
 import { describe, expect, it } from "vitest";
 
-import { findUnresolvableSources } from "./source-map.ts";
+import { findMissingMap, findUnresolvableSources } from "./source-map.ts";
 
 describe("findUnresolvableSources", () => {
   it("rejects the source reference emitted for the published plugin before embedding", () => {
@@ -38,7 +38,38 @@ describe("findUnresolvableSources", () => {
       .toEqual(["index.ts"]);
   });
 
+  it("resolves a source reference as a URL before looking for the packed file", () => {
+    const mapPath = "dist/index.js.map";
+    const map = { sources: ["../src/my%20file.ts"] };
+
+    expect(findUnresolvableSources(mapPath, map, new Set([mapPath, "src/my file.ts"]))).toEqual([]);
+    expect(findUnresolvableSources(mapPath, map, new Set([mapPath, "src/my%20file.ts"]))).toEqual(["../src/my%20file.ts"]);
+  });
+
   it("rejects a map without a usable source list", () => {
     expect(() => findUnresolvableSources("dist/index.js.map", {}, new Set())).toThrow("has no valid sources list");
+  });
+});
+
+describe("findMissingMap", () => {
+  const filePath = "dist/live/build-deck.js";
+
+  it("names the map reference of packed JavaScript whose map was left out", () => {
+    const text = "export {};\n//# sourceMappingURL=build-deck.js.map\n";
+
+    expect(findMissingMap(filePath, text, new Set([filePath]))).toBe("build-deck.js.map");
+    expect(findMissingMap(filePath, text, new Set([filePath, "dist/live/build-deck.js.map"]))).toBeUndefined();
+  });
+
+  it("rejects map references that are not files in the package", () => {
+    for (const reference of ["../../../build-deck.js.map", "/dist/build-deck.js.map", "https://example.com/a.map", "data:application/json,{}"]) {
+      expect(findMissingMap(filePath, `//# sourceMappingURL=${reference}`, new Set([filePath]))).toBe(reference);
+    }
+  });
+
+  it("follows only the closing directive", () => {
+    const text = 'const line = `\n//# sourceMappingURL=generated.js.map`;\nexport { line };\n';
+
+    expect(findMissingMap(filePath, text, new Set([filePath]))).toBeUndefined();
   });
 });
