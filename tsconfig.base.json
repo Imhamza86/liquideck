@@ -5,6 +5,9 @@
     "lib": ["es2024"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
+    // Published builds ship dist without src, so the maps carry their original source.
+    "sourceMap": true,
+    "inlineSources": true,
     "types": [],
     "strict": true,
     "exactOptionalPropertyTypes": true,
