@@ -271,6 +271,64 @@ describe("work copies", () => {
     expect(await readlink(join(workdir, "src", "alias.ts"))).toBe("./new-target");
   });
 
+  it.each([
+    { kind: "link", added: ["assets"], deleted: ["assets/icon.svg"] },
+    { kind: "directory", added: ["assets/icon.svg"], deleted: ["assets"] },
+  ])("replaces assets with a $kind and applies the deletions reported by scope", async ({ kind, added, deleted }) => {
+    const local = join(dir, `swap-${kind}-local`);
+    const linked = join(dir, `swap-${kind}-linked`);
+    const workdir = join(dir, `swap-${kind}-work`);
+    const overlay = join(dir, `swap-${kind}-overlay`);
+    for (const tree of [local, linked]) {
+      await mkdir(join(tree, "shared"), { recursive: true });
+      await writeFile(join(tree, "shared", "icon.svg"), "shared icon");
+    }
+    await mkdir(join(local, "assets"));
+    await writeFile(join(local, "assets", "icon.svg"), "local icon");
+    await symlink("shared", join(linked, "assets"));
+
+    // The same after-state drives the scope verdict and the recorded overlay.
+    const [fixture, after] = kind === "link" ? [local, linked] : [linked, local];
+    await cp(join(after, "assets"), join(overlay, "assets"), { recursive: true, verbatimSymlinks: true });
+    const changes = await changedScopePaths(fixture, after);
+    expect(changes).toEqual({ added, modified: [], deleted });
+
+    await prepareWorkdir(fixture, workdir);
+    await applyChange(workdir, overlay, changes.deleted);
+
+    expect(await changedScopePaths(fixture, workdir)).toEqual(changes);
+    expect(await changedScopePaths(after, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+    expect(await readFile(join(workdir, "shared", "icon.svg"), "utf8")).toBe("shared icon");
+  });
+
+  it("preserves non-UTF-8 link target bytes when preparing a work copy", async () => {
+    const fixture = join(dir, "byte-target-fixture");
+    const workdir = join(dir, "byte-target-work");
+    const target = Buffer.from([0x66, 0x80]);
+    await mkdir(fixture);
+    await symlink(target, join(fixture, "alias"));
+
+    await prepareWorkdir(fixture, workdir);
+
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+    expect(await readlink(join(workdir, "alias"), { encoding: "buffer" })).toEqual(target);
+  });
+
+  it("preserves non-UTF-8 link target bytes when applying an overlay", async () => {
+    const overlay = join(dir, "byte-target-overlay");
+    const workdir = join(dir, "byte-target-overlay-work");
+    const target = Buffer.from([0x66, 0x81]);
+    await mkdir(overlay);
+    await mkdir(workdir);
+    await symlink(target, join(overlay, "alias"));
+    await symlink(Buffer.from([0x66, 0x80]), join(workdir, "alias"));
+
+    await applyChange(workdir, overlay, []);
+
+    expect(await readlink(join(workdir, "alias"), { encoding: "buffer" })).toEqual(target);
+    expect(await changedScopePaths(overlay, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+  });
+
   it("refuses a removal through a recorded link and allows removal of the link itself", async () => {
     const changeDir = join(dir, "remove-link-change");
     const workdir = join(dir, "remove-link-work");
