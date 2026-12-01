@@ -21,9 +21,15 @@ it("excludes a definer whose URL encodes characters that its stack frame spells 
 it("keeps the spaces in an author's folder and file names", () => {
   const original = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
   try {
-    for (const frame of ["    at deck (/my project/my deck/slides one.ts:8:3)", "    at /my project/my deck/slides one.ts:8:3"]) {
+    for (const [frame, location] of [
+      ["    at deck (/my project/my deck/slides one.ts:8:3)", "my deck/slides one.ts:8"],
+      ["    at /my project/my deck/slides one.ts:8:3", "my deck/slides one.ts:8"],
+      ["    at async /my project/my deck/slides one.ts:8:3", "my deck/slides one.ts:8"],
+      ["    at deck.js:1:5", "deck.js:1"],
+      ["    at deck (deck.js:1:5)", "deck.js:1"],
+    ] as const) {
       Error.prepareStackTrace = () => `Error\n${frame}`;
-      expect(callerLocation(import.meta.url, "fallback")).toBe("my deck/slides one.ts:8");
+      expect(callerLocation(import.meta.url, "fallback")).toBe(location);
     }
   } finally {
     if (original === undefined) Reflect.deleteProperty(Error, "prepareStackTrace");
