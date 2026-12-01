@@ -23,7 +23,6 @@ function spellings(moduleUrl: string): string[] {
 export function callerLocation(definerUrl: string, fallback: string): string {
   const excluded = [import.meta.url, definerUrl].flatMap(spellings);
   const outside = (new Error().stack ?? "").split("\n").slice(1).find(line => !excluded.some(file => line.includes(file)));
-  // The location follows the frame's parenthesis, or its "at" when there is none, and may contain spaces.
-  const match = outside?.match(/(?:\(|^\s*at (?:async )?)([^()]+:\d+):\d+\)?\s*$/);
+  const match = outside?.match(/\(?([^()\s]+:\d+):\d+\)?\s*$/);
   return match?.[1]?.split("/").slice(-2).join("/") ?? fallback;
 }
