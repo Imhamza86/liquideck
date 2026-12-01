@@ -45,6 +45,29 @@ export interface ChangedPaths {
   readonly deleted: readonly string[];
 }
 
+/** Root `node_modules` belongs to dependency setup. Elsewhere, only real generated directories are ignored. */
+function isIgnoredProjectEntry(name: string, atRoot: boolean, isDirectory: boolean): boolean {
+  return (atRoot && name === "node_modules") || (isDirectory && IGNORED_DIRS.includes(name));
+}
+
+/**
+ * Copy project entries for a work directory or scope baseline. At the root,
+ * both copies use the inventory's exclusions for installs and build output.
+ * Links keep their stored targets.
+ *
+ * @internal
+ */
+export async function copyProjectEntries(from: string, to: string): Promise<void> {
+  await cp(from, to, {
+    recursive: true,
+    verbatimSymlinks: true,
+    async filter(source) {
+      const path = relative(from, source);
+      return !IGNORED_DIRS.includes(path) || !isIgnoredProjectEntry(path, true, (await lstat(source)).isDirectory());
+    },
+  });
+}
+
 /**
  * Copy a fixture to a fresh work directory and link its dependencies.
  *
@@ -61,11 +84,7 @@ export interface ChangedPaths {
 export async function prepareWorkdir(fixtureDir: string, workdir: string): Promise<void> {
   await rm(workdir, { recursive: true, force: true });
   await mkdir(dirname(workdir), { recursive: true });
-  await cp(fixtureDir, workdir, {
-    recursive: true,
-    verbatimSymlinks: true,
-    filter: (source) => !IGNORED_DIRS.includes(relative(fixtureDir, source).split(sep)[0] ?? ""),
-  });
+  await copyProjectEntries(fixtureDir, workdir);
   const installed = await readdir(join(fixtureDir, "node_modules")).catch(() => undefined);
   if (installed === undefined) {
     return;
@@ -174,11 +193,12 @@ async function entriesUnder(dir: string): Promise<Inventory> {
   const links = new Map<string, LinkEntry>();
   async function walk(current: string): Promise<void> {
     for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (isIgnoredProjectEntry(entry.name, current === dir, entry.isDirectory())) {
+        continue;
+      }
       const path = join(current, entry.name);
       if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.includes(entry.name)) {
-          await walk(path);
-        }
+        await walk(path);
       } else if (entry.isFile()) {
         files.set(relative(dir, path).split(sep).join("/"), { file: path });
       } else if (entry.isSymbolicLink()) {

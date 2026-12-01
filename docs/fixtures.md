@@ -153,9 +153,12 @@ Each verdict's message starts with the check's name.
 - **diff-in-scope.** The copy's regular files and symbolic links are compared
   with the fixture before anything is bundled or built. Links are compared
   by their stored targets without following them. A replacement between a
-  file and a link is a modification. The `node_modules/` and `dist/`
-  directories are ignored. Every added, modified or deleted path must be
-  covered by `allowedPaths`. The message lists paths outside the allowlist.
+  file and a link is a modification. Scope checks ignore directories named
+  `node_modules` or `dist`. A file or link named `dist` is copied and
+  checked as a project entry. The root `node_modules` path is reserved for
+  the install regardless of entry type. Every added, modified or deleted
+  path must be covered by `allowedPaths`. The message lists paths outside
+  the allowlist.
 - **places.** The copy's `src/` is checked against the model's places by
   `checkPlaces` from `@liquideck/testing`, the check the project's own
   `check:places` script runs (`liquideck-testing places`). Every module

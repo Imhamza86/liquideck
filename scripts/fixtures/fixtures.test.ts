@@ -194,6 +194,44 @@ describe("work copies", () => {
     expect(await changedScopePaths(fixture, workdir)).toEqual({ added: ["src/new.ts"], modified: ["README.md"], deleted: ["src/old.ts"] });
   });
 
+  it("preserves a top-level dist link and reports only actual changes", async () => {
+    const fixture = join(dir, "dist-link-fixture");
+    const workdir = join(dir, "dist-link-work");
+    const change = join(dir, "dist-link-change");
+    await mkdir(join(fixture, "src"), { recursive: true });
+    await mkdir(join(change, "src"), { recursive: true });
+    await symlink("src", join(fixture, "dist"));
+    await writeFile(join(change, "src", "new.ts"), "new");
+
+    await prepareWorkdir(fixture, workdir);
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+    expect(await readlink(join(workdir, "dist"))).toBe("src");
+
+    await applyChange(workdir, change, []);
+    const paths = await changedScopePaths(fixture, workdir);
+    expect(paths).toEqual({ added: ["src/new.ts"], modified: [], deleted: [] });
+    expect(checkDiffInScope(paths, ["src/"]).ok).toBe(true);
+
+    await symlink("./src", join(change, "dist"));
+    await applyChange(workdir, change, []);
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: ["src/new.ts"], modified: ["dist"], deleted: [] });
+  });
+
+  it("keeps a linked fixture install outside scope and gives the work copy its own install directory", async () => {
+    const fixture = join(dir, "linked-install-fixture");
+    const workdir = join(dir, "linked-install-work");
+    const installed = join(dir, "linked-install-packages");
+    await mkdir(fixture);
+    await mkdir(join(installed, "pkg"), { recursive: true });
+    await writeFile(join(installed, "pkg", "index.js"), "installed");
+    await symlink(installed, join(fixture, "node_modules"));
+
+    await prepareWorkdir(fixture, workdir);
+    expect(await changedScopePaths(fixture, workdir)).toEqual({ added: [], modified: [], deleted: [] });
+    expect((await lstat(join(workdir, "node_modules"))).isDirectory()).toBe(true);
+    expect(await readFile(join(workdir, "node_modules", "pkg", "index.js"), "utf8")).toBe("installed");
+  });
+
   it("keeps a recorded symbolic link's target relative to the work copy", async () => {
     const changeDir = join(dir, "link-change");
     const workdir = join(dir, "link-work");
