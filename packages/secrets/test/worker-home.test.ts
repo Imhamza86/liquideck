@@ -15,7 +15,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -28,7 +27,7 @@ const SENTINEL = "SENTINEL_SECRET_302";
 const PROBE = "worker302Probe";
 
 /** The built store, which a worker loads as a deck's worker does (`pnpm test` builds it first). */
-const STORE = fileURLToPath(new URL("../dist/user-secrets.js", import.meta.url));
+const STORE = new URL("../dist/user-secrets.js", import.meta.url).href;
 
 /** What the worker saw: its own `HOME` against `os.homedir()`, and what the store read or refused with. */
 interface Found {
