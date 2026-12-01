@@ -17,7 +17,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { get } from "node:http";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -213,10 +213,16 @@ describe("the dev server", () => {
         expect(address.address).toBe("127.0.0.1");
         expect(navigation.origin).toBe(`http://127.0.0.1:${String(address.port)}`);
 
-        for (const path of ["/", "/index.html", "/main.js", "/secrets.js", "/@vite/client", "/@id/liquideck:deck"]) {
+        for (const path of ["/", "/index.html", "/main.js", "/secrets.js", "/@vite/client", `/@fs${deckModule}`]) {
           const response = await fetch(`${navigation.origin}${path}`);
           expect(response.status, path).toBe(200);
-          served.push(await response.text());
+          const body = await response.text();
+          if (path === "/main.js") {
+            // A parser-inserted module waits for its static deck dependency
+            // before the document dispatches DOMContentLoaded.
+            expect.soft(body.split("//# sourceMappingURL=")[0]).toContain(`import deck from "/@fs${await realpath(deckModule)}"`);
+          }
+          served.push(body);
         }
         const { credential } = previewCredential(navigation, () => storage, (clean) => { navigation.hash = clean.hash; });
         expect(credential).toMatch(/^[a-f0-9]{64}$/);
