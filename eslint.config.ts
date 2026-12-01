@@ -56,7 +56,7 @@ export default defineConfig(
       "no-restricted-syntax": [
         "error",
         {
-          selector: "MemberExpression:matches([computed=false][property.name='pathname'], [property.value='pathname'])[object.type='NewExpression'][object.callee.name='URL'][object.arguments.1.object.type='MetaProperty'][object.arguments.1.property.name='url']",
+          selector: "MemberExpression:matches([computed=false][property.name='pathname'], [property.value='pathname'])[object.type='NewExpression'][object.callee.name='URL']:not([object.arguments.0.value=/^(https?|wss?|data|mailto):/])[object.arguments.1.object.type='MetaProperty'][object.arguments.1.property.name='url']",
           message: "Use fileURLToPath to convert a module-relative file URL to a filesystem path.",
         },
         {
