@@ -6,7 +6,7 @@
  * test touches the network or depends on the machine. The real guide under
  * `deck-kit/integrations/` is then read from disk and must parse, list every
  * route its prose names, state the versions the entry was written against,
- * and give the same safe credential cleanup conditions as the release notes.
+ * and make credential cleanup conditional on every consumer having switched.
  *
  * @see https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md for the
  * packument shape (`versions`, `dist-tags.latest`) the registry lookup reads.
@@ -1012,18 +1012,16 @@ describe("the real guide", () => {
 });
 
 describe("the exact-name secret upgrade instructions", () => {
-  it.each(["deck-kit/integrations/README.md", ".changeset/exact-secret-names.md"])(
-    "makes legacy cleanup conditional on every consumer switching in %s",
-    async (path) => {
-      const instructions = await readFile(join(ROOT, path), "utf8");
-      const cleanup = instructions.split(/\n\s*\n/)
-        .find((paragraph) => /delete (?:an|the) old files?\b/i.test(paragraph))?.replace(/\s+/g, " ");
+  // Only the guide is checked: versioning consumes the pending release note.
+  it("makes legacy cleanup conditional on every consumer switching", async () => {
+    const instructions = await readFile(join(ROOT, "deck-kit/integrations/README.md"), "utf8");
+    const cleanup = instructions.split(/\n\s*\n/)
+      .find((paragraph) => /delete (?:an|the) old files?\b/i.test(paragraph))?.replace(/\s+/g, " ");
 
-      // The same legacy file can still supply a different installed project or an older worker after a refused push.
-      expect(cleanup).toEqual(expect.stringMatching(/^Delete an old file only after confirming every consumer\b/i));
-      expect(cleanup).toMatch(/all projects that share the store/i);
-      expect(cleanup).toMatch(/successful push acknowledgement/i);
-      expect(cleanup).toMatch(/Keep the old file if [^.]*\brefused\b[^.]*\bunacknowledged\b/i);
-    },
-  );
+    // The same legacy file can still supply a different installed project or an older worker after a refused push.
+    expect(cleanup).toEqual(expect.stringMatching(/^Delete an old file only after confirming every consumer\b/i));
+    expect(cleanup).toMatch(/all projects that share the store/i);
+    expect(cleanup).toMatch(/successful push acknowledgement/i);
+    expect(cleanup).toMatch(/Keep the old file if [^.]*\brefused\b[^.]*\bunacknowledged\b/i);
+  });
 });
