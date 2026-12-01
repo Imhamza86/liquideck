@@ -25,7 +25,7 @@
 
 import type { Stats } from "node:fs";
 import { cp, lstat, mkdir, readdir, readFile, readlink, rm, rmdir, symlink } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 /**
  * Directories that are neither part of a project's sources nor of a change:
@@ -46,9 +46,14 @@ export interface ChangedPaths {
   readonly deleted: readonly string[];
 }
 
+/** Any capitalization reaches the install directory on a case-insensitive volume. */
+function isInstallDirectoryName(name: string): boolean {
+  return name.toLowerCase() === "node_modules";
+}
+
 /** Root `node_modules` belongs to dependency setup. Elsewhere, only real generated directories are ignored. */
 function isIgnoredProjectEntry(name: string, atRoot: boolean, isDirectory: boolean): boolean {
-  return (atRoot && name === "node_modules") || (isDirectory && IGNORED_DIRS.includes(name));
+  return (atRoot && isInstallDirectoryName(name)) || (isDirectory && IGNORED_DIRS.includes(name));
 }
 
 /** The link target as stored, including bytes that cannot be decoded as UTF-8. */
@@ -121,8 +126,7 @@ function isPackageEntry(entry: string): boolean {
 
 /** Whether a path, relative to the project root, lies in an installed-dependencies directory. */
 function isInstalledPath(path: string): boolean {
-  // Any capitalization reaches the same directory on a case-insensitive volume.
-  return path.split(/[\\/]/)[0]?.toLowerCase() === "node_modules";
+  return isInstallDirectoryName(path.split(/[\\/]/)[0] ?? "");
 }
 
 /** Inspect a named entry without following a link and distinguish absence from other errors. */
@@ -173,7 +177,8 @@ async function removeWorkEntry(workdir: string, path: string): Promise<void> {
  * @throws When the overlay has a `node_modules` entry or `remove` names a path
  *   inside `node_modules`: those paths lead through links into what the
  *   fixture has installed. Nothing is applied in that case. Also throws, before
- *   the overlay is copied, if a removal would traverse a symbolic link.
+ *   the overlay is copied, if a removal would traverse a symbolic link, and
+ *   during the copy if an overlay entry exists under another spelling.
  */
 export async function applyChange(workdir: string, changeDir: string, remove: readonly string[]): Promise<void> {
   const touching = [...(await readdir(changeDir).catch(() => [])).filter(isInstalledPath), ...remove.filter(isInstalledPath)];
@@ -193,6 +198,13 @@ export async function applyChange(workdir: string, changeDir: string, remove: re
       }
       const incoming = await lstat(source);
       const existing = await entryIfPresent(destination);
+      // Writing into an entry that answers to another spelling would keep that spelling,
+      // so the work copy would no longer hold the recorded change.
+      if (existing !== undefined && !(await readdir(dirname(destination))).includes(basename(destination))) {
+        throw new Error(
+          `recorded change writes ${JSON.stringify(relative(workdir, destination))}, but the work copy still has that entry under another spelling`,
+        );
+      }
       // Clear kind changes before cp checks compatibility or descends into a directory.
       // A link retarget also replaces the entry itself without resolving either target.
       if (

@@ -368,6 +368,33 @@ describe("work copies", () => {
     expect(await readlink(join(workdir, after))).toBe("icon.svg");
   });
 
+  it("never reports a directory respelling as applied under the old spelling", async () => {
+    const root = await mkdtemp(join(dir, "respell-output-"));
+    const [fixture, intended, workdir, overlay] = ["fixture", "intended", "work", "overlay"].map((name) => join(root, name)) as [string, string, string, string];
+    for (const [tree, folder] of [[fixture, "Art"], [intended, "art"], [overlay, "art"]] as const) {
+      await mkdir(join(tree, folder), { recursive: true });
+      await symlink("icon.svg", join(tree, folder, "logo"));
+    }
+    // Ignored output keeps the old directory alive after its only entry is removed.
+    await mkdir(join(fixture, "Art", "dist"));
+    await writeFile(join(fixture, "Art", "dist", "built.js"), "");
+    const changes = await changedScopePaths(fixture, intended);
+
+    await prepareWorkdir(fixture, workdir);
+    await mkdir(join(workdir, "Art", "dist"), { recursive: true });
+    const outcome = await applyChange(workdir, overlay, changes.deleted).then(
+      () => "applied",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+
+    // A case-sensitive volume can hold both spellings; a case-insensitive one must refuse.
+    if (outcome === "applied") {
+      expect(await changedScopePaths(fixture, workdir)).toEqual(changes);
+    } else {
+      expect(outcome).toMatch(/another spelling/);
+    }
+  });
+
   it("refuses a differently capitalized install directory in a recorded change", async () => {
     const workdir = join(dir, "install-spelling-work");
     await mkdir(workdir);

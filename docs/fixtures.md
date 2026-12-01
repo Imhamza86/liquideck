@@ -129,7 +129,9 @@ the change adds or rewrites. An overlay entry replaces an existing entry of a
 different kind at the same path. Replacing a directory with a file or link
 also removes its old children. Replacing a file or link with a directory
 removes the old entry before copying the new children. A respelling lists the
-old path in `remove` and carries the new one. The recorded after-state lets the same
+old path in `remove` and carries the new one. If an entry survives under the old
+spelling, such as a directory still holding ignored output, applying the change
+fails. The recorded after-state lets the same
 checks judge a recorded change and a change produced by an agent.
 
 ## How a scenario runs
