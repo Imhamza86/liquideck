@@ -17,6 +17,7 @@
  */
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -33,7 +34,7 @@ import { freezeRetirement } from "./retirement-clock.js";
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
 
-const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
+const sample = fileURLToPath(new URL("../../../../examples/sample-deck", import.meta.url));
 const PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); for (const stop of cleanup.splice(0).reverse()) await stop(); });

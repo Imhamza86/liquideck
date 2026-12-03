@@ -2,6 +2,7 @@
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
 import { buildDeck } from "../../src/live/build-deck.js";
@@ -14,7 +15,7 @@ useTemporaryHome();
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
-const deckModule = new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url).pathname;
+const deckModule = fileURLToPath(new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url));
 
 it("publishes a complete content-addressed build and does nothing when current already names it", async () => {
   const outDir = await mkdtemp(join(tmpdir(), "live-folder-"));

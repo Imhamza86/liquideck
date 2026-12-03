@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { profileLayout, emulateStreamDeckApp, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -37,8 +37,8 @@ vi.mock("node:fs", async importOriginal => {
   };
 });
 
-const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
-const cli = new URL("../../dist/cli.js", import.meta.url).pathname;
+const sample = fileURLToPath(new URL("../../../../examples/sample-deck", import.meta.url));
+const cli = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { delete watchGate.folder; watchGate.suppressed = 0; for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
@@ -258,7 +258,7 @@ it("terminates a leaked timer during owned retirement before processing the next
 it("push as a subprocess exits 2 when no shell answers, including a stale running status", async () => {
   const root = await mkdtemp(join(tmpdir(), "push-cli-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const deckModule = new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url).pathname;
+  const deckModule = fileURLToPath(new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url));
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "Counter" }));
   const built = await buildDeck({ deckModule, outDir: root, profileName: "Counter" });
   await writeCurrent(built.folder, built.id);
@@ -304,7 +304,7 @@ it("UAT: a worker draws through the seam under the app's Node flags, argv, envir
       }
     });
   `);
-  const result = await command(["--no-global-search-paths", "--enable-source-maps", pathToFileURL(harness).pathname, "-port", "28196", "-pluginUUID", "sentinel-plugin", "-registerEvent", "registerPlugin", "-info", JSON.stringify({ application: { version: "7.6.0.23012" }, devicePixelRatio: 2, devices: [{ id: "emulated", type: 13, size: { columns: 9, rows: 4 } }] })], p.home);
+  const result = await command(["--no-global-search-paths", "--enable-source-maps", harness, "-port", "28196", "-pluginUUID", "sentinel-plugin", "-registerEvent", "registerPlugin", "-info", JSON.stringify({ application: { version: "7.6.0.23012" }, devicePixelRatio: 2, devices: [{ id: "emulated", type: 13, size: { columns: 9, rows: 4 } }] })], p.home);
   expect(result).toEqual({ code: 0, stdout: "initial counter drawn\n", stderr: "" });
 }, 30_000);
 
@@ -342,7 +342,7 @@ it("draws the missing-project message when the watched live folder is removed", 
 it("a stale incompatible status still cannot stand in for a shell answering", async () => {
   const root = await mkdtemp(join(tmpdir(), "push-stale-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const deckModule = new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url).pathname;
+  const deckModule = fileURLToPath(new URL("../../../../fixtures/counter-only/src/deck.ts", import.meta.url));
   const built = await buildDeck({ deckModule, outDir: root, profileName: "Counter" });
   await writeJson(join(built.folder, "status.json"), { id: built.id, state: "running", protocol: 99, profileKey: built.profileKey, at: new Date(0).toISOString() });
   expect((await pushDeck({ deckModule, outDir: root, profileName: "Counter", timeoutMs: 100 })).code).toBe(2);

@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -31,7 +32,7 @@ import type { ExpectedKey } from "./scenario.ts";
 import { applyChange, changedScopePaths, prepareWorkdir } from "./workdir.ts";
 import { TemporaryDirectories } from "../vitest/temp-dirs.ts";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PATHS = { fixturesDir: join(ROOT, "fixtures"), tempDir: join(ROOT, "temp") };
 const ADD_TOGGLE = join(ROOT, "scenarios", "add-toggle");
 const ADD_OVERDUE_COUNT = join(ROOT, "scenarios", "add-overdue-count");

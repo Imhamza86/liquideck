@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
 import { findMapProblems } from "./source-map.ts";
@@ -28,7 +29,7 @@ interface PackResult {
   readonly files: readonly { readonly path: string }[];
 }
 
-const packagesDir = new URL("../../packages/", import.meta.url).pathname;
+const packagesDir = fileURLToPath(new URL("../../packages/", import.meta.url));
 const stagingDir = await mkdtemp(join(tmpdir(), "liquideck-rollup-"));
 let failed = false;
 
