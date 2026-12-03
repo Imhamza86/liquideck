@@ -73,7 +73,8 @@ afterEach(async () => {
 describe("the secret store in a worker started with its own environment", () => {
   it("reads the sentinel stored under that environment's HOME, though the worker's os.homedir() names the process's home", async () => {
     await mkdir(join(home, ".config", "liquideck", "secrets"), { recursive: true });
-    await writeFile(join(home, ".config", "liquideck", "secrets", PROBE), `${SENTINEL}\n`);
+    // Seed the current-format file without changing the parent process's HOME.
+    await writeFile(join(home, ".config", "liquideck", "secrets", `v1-${Buffer.from(PROBE, "ascii").toString("hex")}`), `${SENTINEL}\n`);
 
     const found = await inWorker({ HOME: home });
 
