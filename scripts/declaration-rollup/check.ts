@@ -5,8 +5,7 @@
  * carries any declaration file other than the rollups named by the
  * `types` of the package's `exports` entries (`"."` and any subpath), or
  * lacks one of them. Every packed script must ship its map in that same
- * tarball, and every packed map, including any declaration map, must resolve
- * its sources from it.
+ * tarball, and every packed map must hold the content of its sources.
  */
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -15,7 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
-import { findUnmappedScripts, findUnresolvableSources } from "./source-map.ts";
+import { findMapProblems } from "./source-map.ts";
 
 /** The subset of a package manifest this check reads. */
 interface Manifest {
@@ -74,18 +73,8 @@ try {
     const unpacked = join(stagingDir, packageName);
     await mkdir(unpacked);
     execFileSync("tar", ["-xzf", resolve(stagingDir, packed.filename), "-C", unpacked]);
-    const packedFiles = new Set(files);
-    const mapProblems = findUnmappedScripts(packedFiles).map(
-      (script) => `${script} ships without its map ${script}.map.`,
-    );
+    const mapProblems = await findMapProblems(join(unpacked, "package"), files);
     const mapPaths = files.filter((path) => path.endsWith(".map"));
-    for (const mapPath of mapPaths) {
-      const map: unknown = JSON.parse(await readFile(join(unpacked, "package", mapPath), "utf8"));
-      const missing = findUnresolvableSources(mapPath, map, packedFiles);
-      if (missing.length > 0) {
-        mapProblems.push(`${mapPath} cannot resolve ${missing.join(", ")} from its tarball.`);
-      }
-    }
     for (const problem of mapProblems) {
       console.error(`source-maps: ${manifest.name} ${problem}`);
       failed = true;

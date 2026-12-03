@@ -1,29 +1,9 @@
 /**
- * Validate that a packed package carries each script's map and every original a
- * map needs, so a debugger never has to leave the package.
+ * Validate that a packed package carries each script's map and that every map
+ * holds its original sources, so a debugger never has to look anywhere else.
  */
-import { posix } from "node:path";
-
-/** A stand-in for the installed package's location, so references resolve as the URLs they are. */
-const PACKAGE_ROOT = "file:///package/";
-
-/**
- * Resolve a map's source reference to the packed path it names. Anything that
- * leaves the package, or is not a relative reference, names no packed path.
- */
-function packedPathOf(mapPath: string, reference: string): string | undefined {
-  if (posix.isAbsolute(reference) || URL.canParse(reference)) {
-    return undefined;
-  }
-  try {
-    // The archive path is a literal file name; the reference is a URL.
-    const base = new URL(mapPath.split("/").map(encodeURIComponent).join("/"), PACKAGE_ROOT);
-    const target = new URL(reference, base).href;
-    return target.startsWith(PACKAGE_ROOT) ? decodeURIComponent(target.slice(PACKAGE_ROOT.length)) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 /**
  * Find packed JavaScript shipped without its map. The TypeScript build writes
@@ -39,36 +19,49 @@ export function findUnmappedScripts(packedFiles: ReadonlySet<string>): string[] 
 }
 
 /**
- * Find sources a debugger cannot read from the package alone. An inline string
- * supplies the source at the matching index. Otherwise the source must resolve
- * relative to the map to a path listed in the same tarball.
+ * Find sources a debugger cannot read from the map itself. Only an inline string
+ * at the matching index supplies a source. A reference to a file, packed or not,
+ * is rejected, so the check never has to judge how a reference would resolve.
  *
  * @param mapPath - Map path relative to the package root in the tarball.
  * @param map - Parsed JSON from the packed map.
- * @param packedFiles - File paths relative to the package root in the tarball.
- * @returns Source references that require a file outside the tarball.
+ * @returns Source references without embedded content.
+ * @throws If the map is not a flat map. An indexed map keeps its sources in
+ * sections that this rule does not read, and the build emits none.
  * @internal
  */
-export function findUnresolvableSources(mapPath: string, map: unknown, packedFiles: ReadonlySet<string>): string[] {
+export function findSourcesWithoutContent(mapPath: string, map: unknown): string[] {
+  if (typeof map === "object" && map !== null && "sections" in map) {
+    throw new Error(`${mapPath} is an indexed map, and only flat maps are accepted.`);
+  }
   if (typeof map !== "object" || map === null || !("sources" in map) || !Array.isArray(map.sources) ||
     !map.sources.every((source: unknown): source is string => typeof source === "string")) {
     throw new Error(`${mapPath} has no valid sources list.`);
   }
 
   const contents = "sourcesContent" in map && Array.isArray(map.sourcesContent) ? map.sourcesContent : [];
-  const root = "sourceRoot" in map && typeof map.sourceRoot === "string" ? map.sourceRoot : "";
-  // A source root is a prefix of each source reference, with or without its trailing slash.
-  const prefix = root === "" || root.endsWith("/") ? root : `${root}/`;
+  return map.sources.filter((_source, index) => typeof contents[index] !== "string");
+}
 
-  return map.sources.filter((source, index) => {
-    if (typeof contents[index] === "string") {
-      return false;
+/**
+ * Judge an unpacked package's maps. Packed files other than a map are never read,
+ * so no file beside a map can stand in for content the map lacks.
+ *
+ * @param packageDir - Folder holding the unpacked package.
+ * @param packedFiles - File paths relative to the package root in the tarball.
+ * @returns One message for each script without a map and each map without its sources.
+ * @internal
+ */
+export async function findMapProblems(packageDir: string, packedFiles: readonly string[]): Promise<string[]> {
+  const problems = findUnmappedScripts(new Set(packedFiles)).map(
+    (script) => `${script} ships without its map ${script}.map.`,
+  );
+  for (const mapPath of packedFiles.filter((path) => path.endsWith(".map"))) {
+    const map: unknown = JSON.parse(await readFile(join(packageDir, mapPath), "utf8"));
+    const missing = findSourcesWithoutContent(mapPath, map);
+    if (missing.length > 0) {
+      problems.push(`${mapPath} does not embed ${missing.join(", ")}.`);
     }
-    // Absolute paths and URLs have no package-relative meaning after installation.
-    if (posix.isAbsolute(source) || URL.canParse(source)) {
-      return true;
-    }
-    const target = packedPathOf(mapPath, prefix + source);
-    return target === undefined || !packedFiles.has(target);
-  });
+  }
+  return problems;
 }
