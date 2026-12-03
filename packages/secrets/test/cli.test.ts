@@ -55,7 +55,8 @@ describe("liquideck-secrets set", () => {
       stdout: "Stored the secret mactsApiKey. A deck whose source declares it reads it from the next refresh.\n",
       stderr: "",
     });
-    expect(await readFile(join(home, ".config", "liquideck", "secrets", "mactsApiKey"), "utf8")).toBe(`${SENTINEL}\n`);
+    // The CLI publishes under the current exact-name identity for mactsApiKey.
+    expect(await readFile(join(home, ".config", "liquideck", "secrets", "v1-6d616374734170694b6579"), "utf8")).toBe(`${SENTINEL}\n`);
   });
 
   it("refuses an empty value or one of more than one line, and never echoes it", async () => {

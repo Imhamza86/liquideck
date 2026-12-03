@@ -18,10 +18,9 @@
  * the shorthand an author reads, the standard document a tool reads, and the
  * type the compiler checks a fetch against.
  *
- * The data itself never leaves the process: a source's data reaches its keys
- * as the very values the fetch returned. A date is therefore a `Date` in the
- * data and the type, and the published schema describes it as JSON writes a
- * `Date`, an ISO 8601 date-time string.
+ * The running deck keeps a snapshot of the shaped values. A date stays a
+ * `Date` in the data and the type. The published schema describes it as JSON
+ * writes a `Date`, an ISO 8601 date-time string.
  */
 
 import { listSlots } from "./list-slots.js";

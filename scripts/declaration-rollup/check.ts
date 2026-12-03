@@ -1,27 +1,32 @@
 /**
- * Command-line entry point for the declaration-rollup rule.
+ * Verify what published workspace packages make available to their consumers.
  *
- * Packs every workspace package with `pnpm pack` and fails if a tarball
+ * Packs each package with `pnpm pack` and fails if a tarball
  * carries any declaration file other than the rollups named by the
  * `types` of the package's `exports` entries (`"."` and any subpath), or
- * lacks one of them.
+ * lacks one of them. Every packed script must ship its map in that same
+ * tarball, and every packed map, including any declaration map, must resolve
+ * its sources from it.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findStrayDeclarations, rollupPathsOf, type ExportEntry } from "./declaration-rollup.ts";
+import { findUnmappedScripts, findUnresolvableSources } from "./source-map.ts";
 
 /** The subset of a package manifest this check reads. */
 interface Manifest {
   readonly name: string;
+  readonly private?: boolean;
   readonly exports: Readonly<Record<string, ExportEntry>>;
 }
 
 /** The subset of `pnpm pack --json` output this check reads. */
 interface PackResult {
+  readonly filename: string;
   readonly files: readonly { readonly path: string }[];
 }
 
@@ -33,6 +38,9 @@ try {
   for (const packageName of (await readdir(packagesDir)).sort()) {
     const packageDir = join(packagesDir, packageName);
     const manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")) as Manifest;
+    if (manifest.private === true) {
+      continue;
+    }
     const main = manifest.exports["."];
     if (typeof main !== "object" || main.types === undefined) {
       console.error(`declaration-rollup: ${manifest.name} has no exports["."].types entry.`);
@@ -60,6 +68,30 @@ try {
     }
     if (strays.length === 0) {
       console.log(`declaration-rollup: ${manifest.name} ships only ${rollupPaths.join(", ")}.`);
+    }
+
+    // Inspect the archive bytes so checkout files cannot satisfy a missing reference.
+    const unpacked = join(stagingDir, packageName);
+    await mkdir(unpacked);
+    execFileSync("tar", ["-xzf", resolve(stagingDir, packed.filename), "-C", unpacked]);
+    const packedFiles = new Set(files);
+    const mapProblems = findUnmappedScripts(packedFiles).map(
+      (script) => `${script} ships without its map ${script}.map.`,
+    );
+    const mapPaths = files.filter((path) => path.endsWith(".map"));
+    for (const mapPath of mapPaths) {
+      const map: unknown = JSON.parse(await readFile(join(unpacked, "package", mapPath), "utf8"));
+      const missing = findUnresolvableSources(mapPath, map, packedFiles);
+      if (missing.length > 0) {
+        mapProblems.push(`${mapPath} cannot resolve ${missing.join(", ")} from its tarball.`);
+      }
+    }
+    for (const problem of mapProblems) {
+      console.error(`source-maps: ${manifest.name} ${problem}`);
+      failed = true;
+    }
+    if (mapProblems.length === 0 && mapPaths.length > 0) {
+      console.log(`source-maps: ${manifest.name} ships ${String(mapPaths.length)} self-contained source maps.`);
     }
   }
 } finally {

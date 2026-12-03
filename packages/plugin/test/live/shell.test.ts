@@ -9,12 +9,12 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { packDeck } from "../../src/pack/pack-deck.js";
 import { buildDeck } from "../../src/live/build-deck.js";
-import { PROTOCOL, readCurrent, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
+import { PROTOCOL, readCurrent, readJson, readStatus, writeCurrent, writeJson, type ProfileKey } from "../../src/live/live-folder.js";
 import { startShell, type ShellOptions } from "../../src/live/shell.js";
 import { pushDeck } from "../../src/live/push.js";
 import { ownDeadlines } from "./owned-deadlines.js";
-import { useTemporaryHome } from "../temporary-home.js";
 import { storeSecret } from "../store-secret.js";
+import { useTemporaryHome } from "../temporary-home.js";
 
 // Workers, plugin processes and children started here never see the home folder of whoever runs the tests.
 useTemporaryHome();
@@ -595,21 +595,18 @@ it("refuses the installed name-settings shell by protocol identity and prints a 
   await p.shell.stop();
   const before = [...p.app.imageCommands];
   // This stand-in speaks only the old shell's documented refusal/status protocol;
-  // it never emulates hardware or attempts to mount a new-contract worker.
-  const { watch } = await import("node:fs");
-  const watcher = watch(p.options.folder, () => { void answer(); });
-  cleanup.push(() => { watcher.close(); return Promise.resolve(); });
-  let answered = false;
+  // it observes the published request even when no watch notification arrives.
   async function answer(): Promise<void> {
-    const request = await readFile(join(p.options.folder, "request.json"), "utf8").catch(() => undefined);
-    if (request === undefined || answered) return;
-    answered = true;
-    const { id } = JSON.parse(request) as { id: string };
+    const { id } = await vi.waitFor(async () => {
+      const request = await readJson<{ id: string }>(join(p.options.folder, "request.json"));
+      if (request === undefined) throw new Error("The push request has not been published.");
+      return request;
+    }, { timeout: 15_000 });
     await writeJson(join(p.options.folder, "status.json"), { id, state: "refused", reason: "This build uses another protocol; the deck needs a reinstall.", protocol: 1, profileKey: { deviceType: 13, pages: ["Home"], dials: true, name: "sample-deck" }, at: new Date().toISOString() });
   }
   await writeJson(join(p.options.folder, "status.json"), { id: p.oldId, state: "running", protocol: 1, profileKey: { deviceType: 13, pages: ["Home"], dials: true, name: "sample-deck" }, at: new Date(0).toISOString() });
-  const result = await command([cli, "push", p.deckModule, "--out", p.outDir], p.root);
-  expect(result.code).toBe(1);
+  const [result] = await Promise.all([command([cli, "push", p.deckModule, "--out", p.outDir], p.root), answer()]);
+  expect(result.code, result.stderr).toBe(1);
   expect(result.stderr).toMatch(/protocol.*reinstall/);
   expect(result.stderr).toContain('open "');
   expect(await readCurrent(p.options.folder)).toBe(p.oldId);
@@ -861,7 +858,7 @@ it("logs the missing-HOME line once when a push starts a second worker under the
 const SECRET_SENTINEL = "SENTINEL302";
 const SECRET_PROBE = "shellHome302Probe";
 
-/** A one-key deck: the key shows what its source fetched, `stale` while the fetch fails. */
+/** A one-key deck whose label distinguishes missing credentials from other fetch failures. */
 function secretDeck(declares: readonly string[]): string {
   return `import { defineDeck, defineSource, page, at, key } from "@liquideck/core";
     const text = value => ({ type: "text", x: 30, y: 40, children: [value] });
@@ -873,16 +870,19 @@ function secretDeck(declares: readonly string[]): string {
       fetch: async ({ secrets }) => ({ value: ${declares.length > 0 ? `secrets.${SECRET_PROBE}` : '"no secret"'} }),
     });
     export default defineDeck({ device: 13, pages: [page("Home", [
-      at(0, 0, key({ read: view => view.data(probe), show: ({ value, stale }) => text(value === undefined ? (stale ? "stale" : "waiting") : value.value) })),
+      at(0, 0, key({ read: view => view.data(probe), show: ({ value, stale, missingSecret }) => {
+        if (missingSecret) return text(\`store \${missingSecret.name}\`);
+        return text(value === undefined ? (stale ? "stale" : "waiting") : value.value);
+      } })),
     ])] });
 `;
 }
 
 it("a deck's source reads its secret from the HOME the shell starts the worker with", async () => {
   const folder = join(tmpdir(), `shell-home-${String(process.pid)}-${String(Date.now())}`);
-  await mkdir(join(folder, ".config/liquideck/secrets"), { recursive: true });
+  await mkdir(folder);
   cleanup.push(() => rm(folder, { recursive: true, force: true }));
-  await writeFile(join(folder, ".config/liquideck/secrets", SECRET_PROBE), `${SECRET_SENTINEL}\n`);
+  await storeSecret(folder, SECRET_PROBE, SECRET_SENTINEL);
   const p = await project(undefined, {
     liveData: true,
     prepare: root => writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE])),
@@ -890,6 +890,20 @@ it("a deck's source reads its secret from the HOME the shell starts the worker w
   });
   const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
   await until(() => { expect(image(p.app, slot)).toContain(SECRET_SENTINEL); });
+}, 30_000);
+
+it("shows the store prompt on the key when only a legacy secret file exists", async () => {
+  const p = await project(undefined, {
+    liveData: true,
+    prepare: async root => {
+      const folder = join(root, "home", ".config", "liquideck", "secrets");
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, SECRET_PROBE), SECRET_SENTINEL, { mode: 0o600 });
+      await writeFile(join(root, "src/deck.ts"), secretDeck([SECRET_PROBE]));
+    },
+  });
+  const slot = p.app.slotAt({ kind: "key", row: 0, column: 0 });
+  await until(() => { expect(image(p.app, slot)).toContain(`store ${SECRET_PROBE}`); });
 }, 30_000);
 
 it("with no HOME in the worker's environment a deck that declares a secret fails saying so, and one that declares none still mounts", async () => {

@@ -211,9 +211,9 @@ export interface ExpectedChange {
  * and a control reads it with `view.data(source)`. An action names the
  * change it expects to a source's data with `source.patch`.
  *
- * Reported data is shared with reads and expected-change functions. Do not
- * mutate it, including nested objects, lists and dates. Return new values for
- * changes, and leave previously reported values unchanged.
+ * Reads and expected-change functions share the data the deck holds. Treat
+ * that data, including nested objects, lists and dates, as read-only. An
+ * expected-change function returns a new value when it changes the data.
  *
  * @typeParam Data - The data the source delivers.
  *

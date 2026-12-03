@@ -131,11 +131,11 @@ export interface World {
    *
    * @param source - The polled source.
    * @param reads - The deck's `read` of kept sources, for the fetch's context.
-   * @returns The data, which the deck checks against the source's shape.
+   * @returns The data, which the deck snapshots and checks against the source's shape.
    * Rejects when the fetch fails, with a {@link MissingSecretError} when a
    * secret the source declares is not stored, which the deck reports on
-   * the source's reading. Data outside the shape counts as a failed fetch
-   * too; either way the deck keeps the last data, marked stale.
+   * the source's reading. Unreadable data and data outside the shape also
+   * count as failed fetches. A failure leaves the last data in place, marked stale.
    */
   fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
   /**
