@@ -1,7 +1,7 @@
 /** Malformed reports fail a refresh without discarding the last reading. */
 import { describe, expect, it } from "vitest";
 
-import { defineFeed, defineSource, key, liveWorld, mountDeck, noSecrets, type View, type World } from "../../src/index.js";
+import { BEAT_MS, defineFeed, defineSource, key, liveWorld, mountDeck, noSecrets, type View, type World } from "../../src/index.js";
 import { schemaFor, schemaViolations } from "../../src/schema.js";
 import { MONDAY, flush, label, later, oneKey, recordingWorld } from "./helpers.js";
 
@@ -170,6 +170,124 @@ describe("malformed values", () => {
     for (const value of [1n, circular, hostile, Symbol("value"), () => undefined]) {
       const violations = schemaViolations(schemaFor({ n: "integer" }), { n: value });
       expect(violations[0]).toMatch(/^\$\.n: expected an integer, got .+/);
+    }
+  });
+
+  it.each(["live", "custom"])("keeps each accepted polled report independent of its producer in the %s world", async (kind) => {
+    const item = { count: 1, due: new Date(123) };
+    const report = { n: 7, details: { name: "first", rows: [item] } };
+    let fetches = 0;
+    const fetch = () => {
+      fetches += 1;
+      return Promise.resolve(report);
+    };
+    const source = defineSource({
+      name: "counts", cadenceMs: 1_000,
+      shape: { n: "integer", details: { name: "string", rows: [{ count: "integer", due: "date" }] } },
+      fetch,
+    });
+    const world: World = kind === "live" ? liveWorld({ secrets: noSecrets }) : { ...recordingWorld().world, fetch };
+    const running = mountDeck(oneKey(key({
+      read: (view) => {
+        // Read on each beat even if no source report has arrived.
+        const beat = view.now.getTime() - MONDAY.getTime();
+        const { value, stale } = view.data(source);
+        const rows = value?.details.rows.map(({ count, due }) => [count, due.getTime()]);
+        return JSON.stringify([beat, value?.n, value?.details.name, rows, stale]);
+      },
+      show: label,
+    })), { at: MONDAY, world });
+    try {
+      await flush();
+      const first = running.read(source).value;
+      expect(running.key(0, 0).texts).toEqual(['[0,7,"first",[[1,123]],false]']);
+
+      // Mutate every container in the report, including an integer made invalid at runtime.
+      Object.defineProperty(report, "n", { value: "bad" });
+      report.details.name = "second";
+      item.count = 2;
+      item.due.setTime(456);
+      report.details.rows.push({ count: 3, due: new Date(789) });
+      running.advanceTo(later(BEAT_MS));
+      expect(fetches).toBe(1);
+      expect(running.key(0, 0).texts).toEqual([`[${String(BEAT_MS)},7,"first",[[1,123]],false]`]);
+
+      // A later poll can report new content from the same producer object.
+      report.n = 8;
+      running.advanceTo(later(1_000));
+      await flush();
+      expect(fetches).toBe(2);
+      expect(running.key(0, 0).texts).toEqual(['[1000,8,"second",[[2,456],[3,789]],false]']);
+      expect(first).toEqual({ n: 7, details: { name: "first", rows: [{ count: 1, due: new Date(123) }] } });
+    } finally {
+      running.stop();
+    }
+  });
+
+  it.each(["polled report", "feed event"])("keeps only the shaped data from a %s", async (kind) => {
+    /** A valid record with producer behavior on its prototype. */
+    class Detail {
+      readonly count = 7;
+      double(): number { return this.count * 2; }
+    }
+    /** A valid instant with producer metadata on the date object. */
+    class ReportDate extends Date {
+      readonly zone = "UTC";
+    }
+    const extra = Symbol("producer metadata");
+    const detail = Object.assign(new Detail(), { [extra]: "symbol" });
+    // Even a declared optional field is absent when it is non-enumerable.
+    Object.defineProperty(detail, "hidden", { value: "hidden", enumerable: false });
+    const report = {
+      first: detail,
+      second: detail,
+      rows: Object.assign([{ count: 8 }], { note: "list metadata" }),
+      due: new ReportDate(123),
+    };
+    const shape = { first: { count: "integer", "hidden?": "string" }, second: { count: "integer", "hidden?": "string" }, rows: [{ count: "integer" }], due: "date" } as const;
+    const source = defineSource({ name: "counts", shape, fetch: () => Promise.resolve(report) });
+    const feed = defineFeed({ name: "events", shape, keep: 1, connect: ({ emit, signal }) => {
+      emit(report);
+      return new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+    } });
+    const running = mountDeck(oneKey(key({
+      read: (view) => kind === "feed event" ? view.data(feed).value?.at(-1) : view.data(source).value,
+      show: (value) => label(value === undefined ? "waiting" : `${String(value.first.count)},${String(value.second.count)},${String(value.rows[0]?.count)},${String(value.due.getTime())}`),
+    })), { at: MONDAY, world: liveWorld({ secrets: noSecrets }) });
+    try {
+      await flush();
+      expect(running.key(0, 0).texts).toEqual(["7,7,8,123"]);
+      const value = kind === "feed event" ? running.read(feed).value?.at(-1) : running.read(source).value;
+      if (value === undefined) throw new Error("report was not accepted");
+
+      // Inspect the accepted objects directly so equality cannot hide extra properties.
+      expect.soft(Object.getPrototypeOf(value.first)).toBe(Object.prototype);
+      expect.soft("double" in value.first).toBe(false);
+      expect.soft(value.first).not.toBe(value.second);
+      expect.soft(Object.hasOwn(value.first, "hidden")).toBe(false);
+      expect.soft(Object.getOwnPropertySymbols(value.first)).toEqual([]);
+      expect.soft(Object.hasOwn(value.rows, "note")).toBe(false);
+      expect.soft(Object.getPrototypeOf(value.due)).toBe(Date.prototype);
+      expect.soft(Object.hasOwn(value.due, "zone")).toBe(false);
+    } finally {
+      running.stop();
+    }
+  });
+
+  it("replaces a feed event's own at and seq fields with the deck's stamps", async () => {
+    const feed = defineFeed({ name: "stamped", shape: { at: "integer", seq: "string" }, keep: 1, connect: ({ emit, signal }) => {
+      emit({ at: 7, seq: "producer" });
+      return new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+    } });
+    const running = mountDeck(oneKey(key({
+      read: (view) => view.data(feed).value?.length,
+      show: (count) => label(String(count ?? "waiting")),
+    })), { at: MONDAY, world: liveWorld({ secrets: noSecrets }) });
+    try {
+      await flush();
+      expect(running.read(feed).value).toEqual([{ at: MONDAY, seq: 1 }]);
+    } finally {
+      running.stop();
     }
   });
 
