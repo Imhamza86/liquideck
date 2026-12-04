@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { diagnosticOf } from "../../src/diagnostic-error.js";
-import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DueWork } from "../../src/index.js";
+import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DueWork, type KeptSource } from "../../src/index.js";
 import { refusalError, type Refusal } from "../../src/refusal.js";
 import { planKeptChanges } from "../../src/runtime.js";
 import { schemaFor } from "../../src/schema.js";
@@ -27,7 +27,7 @@ class OnceMapped<T> extends Array<T> {
 }
 
 describe("planning kept changes", () => {
-  it("takes back runs in order and keeps the first input and last result of each changed source", () => {
+  it("takes back runs in order and returns only the press's explicit writes", () => {
     const first = stateOf({ n: 2, revision: 5, note: "since the press" });
     const second = stateOf({ n: 2, revision: 0, note: "added" });
     const runs = [
@@ -39,41 +39,39 @@ describe("planning kept changes", () => {
     ];
     const one = vi.fn<(data: unknown) => unknown>(() => ({ n: -0, revision: 6 }));
     const two = vi.fn<(data: unknown) => unknown>(() => ({ n: 7, revision: 6 }));
-    const plan = planKeptChanges(runs, [{ source: first, change: one }, { source: first, change: two }], resolveState, returnRefusal);
+    const plan = planKeptChanges({ kind: "press", runs, stateOf: resolveState, ordered: [{ source: first, change: one }, { source: first, change: two }] }, returnRefusal);
 
     expect(one).toHaveBeenCalledExactlyOnceWith({ n: 0, revision: 5, note: "since the press" });
     expect(two).toHaveBeenCalledExactlyOnceWith({ n: 0, revision: 6 });
-    expect(plan).toEqual({
-      values: new Map([[first, { n: 7, revision: 6 }], [second, { n: 2, revision: 0 }]]),
-      changes: new Map([[first, { state: first, before: { n: 0, revision: 5, note: "since the press" }, written: { n: 7, revision: 6 } }]]),
-    });
+    expect(plan).toEqual(new Map([[first, { n: 7, revision: 6 }]]));
     expect(first.value).toEqual({ n: 2, revision: 5, note: "since the press" });
     expect(second.value).toEqual({ n: 2, revision: 0, note: "added" });
   });
 
-  it("uses readiness's staged values and simulates a sibling's take-back without changing the stage", () => {
+  it("advances readiness from a sibling's take-back and records the first input and last result", () => {
     const state = stateOf({ n: 0, revision: 0 });
     const staged = new Map([[state, { n: 2, revision: 4 }]]);
-    const runs = [{ takeBacks: [{ state, before: { n: 0, revision: 0 }, written: { n: 2, revision: 0 } }] }];
+    const takeBacks = [{ state, before: { n: 0, revision: 0 }, written: { n: 2, revision: 0 } }];
     const change = vi.fn<(data: unknown) => unknown>(() => ({ n: 3, revision: 4 }));
+    const later = vi.fn<(data: unknown) => unknown>(() => ({ n: 4, revision: 4 }));
 
-    expect(planKeptChanges(runs, [{ source: state, change }], resolveState, returnRefusal, staged)).toEqual({
-      values: new Map([[state, { n: 3, revision: 4 }]]),
-      changes: new Map([[state, { state, before: { n: 0, revision: 4 }, written: { n: 3, revision: 4 } }]]),
-    });
+    const plan = planKeptChanges({ kind: "readiness", superseded: { takeBacks }, staged, stateOf: resolveState,
+      ordered: [{ source: state, change }, { source: state, change: later }] }, returnRefusal);
+    expect(plan).toEqual(new Map([[state, { before: { n: 0, revision: 4 }, written: { n: 4, revision: 4 } }]]));
     expect(change).toHaveBeenCalledExactlyOnceWith({ n: 0, revision: 4 });
-    expect(staged.get(state)).toEqual({ n: 2, revision: 4 });
+    expect(later).toHaveBeenCalledExactlyOnceWith({ n: 3, revision: 4 });
+    expect(staged.get(state)).toEqual({ n: 4, revision: 4 });
   });
 
   it("refuses an invalid intermediate change even when the next change would make it valid", () => {
     const first = stateOf({ n: 0, revision: 0 });
     const second = stateOf({ n: 0, revision: 0 });
     const after = vi.fn(() => ({ n: 3, revision: 0 }));
-    const plan = planKeptChanges([], [
+    const plan = planKeptChanges({ kind: "press", runs: [], stateOf: resolveState, ordered: [
       { source: first, change: () => ({ n: 1, revision: 0 }) },
       { source: second, change: () => ({ n: 1.5, revision: 0 }) },
       { source: second, change: after },
-    ], resolveState, returnRefusal);
+    ] }, returnRefusal);
 
     expect(after).not.toHaveBeenCalled();
     if (!("refusal" in plan)) throw new Error("Expected the intermediate change to be refused");
@@ -89,7 +87,8 @@ describe("planning kept changes", () => {
     const state = stateOf({ n: 0, revision: 0 });
     const thrown = Object.defineProperty(new Error(), "message", { value: 42 });
     const after = vi.fn(() => ({ n: 3, revision: 0 }));
-    const plan = planKeptChanges([], [{ source: state, change: () => { throw thrown; } }, { source: state, change: after }], resolveState, returnRefusal);
+    const plan = planKeptChanges({ kind: "press", runs: [], stateOf: resolveState,
+      ordered: [{ source: state, change: () => { throw thrown; } }, { source: state, change: after }] }, returnRefusal);
 
     expect(plan).toEqual({ state, refusal: { refused: "42" } });
     expect(after).not.toHaveBeenCalled();
@@ -97,13 +96,15 @@ describe("planning kept changes", () => {
 
   it("lets readiness skip a non-record take-back and preserves the dispatch invariant", () => {
     const state = stateOf({ n: 0, revision: 0 });
-    const runs = [{ takeBacks: [{ state, before: undefined, written: { n: 0, revision: 0 } }] }];
+    const takeBacks = [{ state, before: undefined, written: { n: 0, revision: 0 } }];
     const change = vi.fn<(data: unknown) => unknown>(() => ({ n: 1, revision: 0 }));
     const changes = [{ source: state, change }];
 
-    expect(() => planKeptChanges(runs, changes, resolveState, returnRefusal)).toThrow(new TypeError("Kept-source data must be a plain object."));
+    expect(() => planKeptChanges({ kind: "press", runs: [{ takeBacks }], ordered: changes, stateOf: resolveState }, returnRefusal))
+      .toThrow(new TypeError("Kept-source data must be a plain object."));
     expect(change).not.toHaveBeenCalled();
-    expect(planKeptChanges(runs, changes, resolveState, returnRefusal, new Map())).toHaveProperty("changes");
+    expect(planKeptChanges({ kind: "readiness", superseded: { takeBacks }, staged: new Map(), ordered: changes, stateOf: resolveState }, returnRefusal))
+      .toEqual(new Map([[state, { before: state.value, written: { n: 1, revision: 0 } }]]));
     expect(change).toHaveBeenCalledExactlyOnceWith(state.value);
   });
 });
@@ -268,6 +269,223 @@ describe("committing a kept plan", () => {
     } finally {
       running.stop();
       reporting.mockRestore();
+    }
+  });
+});
+
+/** Target the plan's source-state keys without changing unrelated Map operations. */
+function isStateOf(key: unknown, source: KeptSource<unknown>): boolean {
+  return typeof key === "object" && key !== null && "source" in key && key.source === source;
+}
+
+/* eslint-disable @typescript-eslint/unbound-method -- Keep method identity for restoration and always call originals with an explicit Map receiver. */
+const mapGet: (this: Map<unknown, unknown>, key: unknown) => unknown = Map.prototype.get;
+const mapHas: (this: Map<unknown, unknown>, key: unknown) => boolean = Map.prototype.has;
+const mapKeys: (this: Map<unknown, unknown>) => MapIterator<unknown> = Map.prototype.keys;
+const mapValues: (this: Map<unknown, unknown>) => MapIterator<unknown> = Map.prototype.values;
+const mapEntries: (this: Map<unknown, unknown>) => MapIterator<[unknown, unknown]> = Map.prototype[Symbol.iterator];
+/* eslint-enable @typescript-eslint/unbound-method */
+
+describe("kept plans across deck callbacks", () => {
+  it.each(["loaded", "load-deferred"] as const)("keeps and settles the validated %s write after overtaking due work", async timing => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { due, edit } = defineActions({ due: action(() => undefined), edit: action(() => undefined) });
+    const moment = later(1000);
+    const clock = defineKeptSource({ name: "clock", shape: { n: "integer" }, initial: { n: 0 }, due: (): DueWork => ({ at: moment, perform: () => due() }) });
+    const recording = recordingWorld();
+    const load = Promise.withResolvers<unknown>();
+    const reporting = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], dueSources: [clock] }), {
+      at: MONDAY,
+      world: { ...recording.world, load: source => source === note && timing === "load-deferred" ? load.promise : recording.world.load(source) },
+      log: () => undefined,
+    });
+    try {
+      await flush();
+      running.advanceTo(moment);
+      running.perform(edit());
+      const [scheduled, editor] = recording.runs;
+      if (scheduled === undefined || editor === undefined) throw new Error("Expected both runs to dispatch");
+      if (timing === "loaded") await editor.request.context.write(note, () => ({ n: 2 }));
+      let dueOutcome = "waiting";
+      const parked = scheduled.request.context.write(note, () => ({ n: 99 })).then(() => { dueOutcome = "applied"; }, () => { dueOutcome = "refused"; });
+      await flush();
+      expect(dueOutcome).toBe("waiting");
+      scheduled.request.context.signal.addEventListener("abort", () => {
+        Map.prototype.get = function (key: unknown): unknown {
+          if (!isStateOf(key, note)) return mapGet.call(this, key);
+          if (timing === "load-deferred") throw new Error("the validated write must survive this callback");
+          return { n: "outside the shape" };
+        };
+      }, { once: true });
+
+      let outcome = "pending";
+      void editor.request.context.write(note, () => ({ n: 3 })).then(() => { outcome = "applied"; }, () => { outcome = "refused"; });
+      if (timing === "load-deferred") load.resolve(undefined);
+      await flush();
+      await parked;
+      Map.prototype.get = mapGet;
+      running.stop();
+      await flush();
+
+      expect(dueOutcome).toBe("refused");
+      expect(scheduled.request.context.signal.aborted).toBe(true);
+      expect(outcome).toBe("applied");
+      expect(recording.stored.get("note")).toEqual({ n: 3 });
+    } finally {
+      Map.prototype.get = mapGet;
+      running.stop();
+      reporting.mockRestore();
+    }
+  });
+
+  it("keeps a replacement's expectation when its predecessor changes how Map values are enumerated", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { first, replace } = defineActions({ exclusive: true }, {
+      first: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }),
+      replace: action(() => undefined, { expect: () => note.patch(() => ({ n: 2 })) }),
+    });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    try {
+      running.read(note);
+      await flush();
+      running.perform(first());
+      const [predecessor] = recording.runs;
+      if (predecessor === undefined) throw new Error("Expected the predecessor to dispatch");
+      predecessor.request.context.signal.addEventListener("abort", () => {
+        Map.prototype.values = function (): MapIterator<unknown> {
+          return mapValues.call(isStateOf(mapKeys.call(this).next().value, note) ? new Map() : this);
+        };
+      }, { once: true });
+      running.perform(replace());
+      Map.prototype.values = mapValues;
+      await flush();
+
+      expect(recording.runs.map(run => run.request.action)).toEqual(["first", "replace"]);
+      expect(running.read(note)).toMatchObject({ value: { n: 2 }, expected: true });
+      expect(recording.stored.get("note")).toEqual({ n: 2 });
+    } finally {
+      Map.prototype.values = mapValues;
+      running.stop();
+    }
+  });
+
+  it("takes back a failed run when its failure log changes Map membership tests", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { change } = defineActions({ change: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }) });
+    const recording = recordingWorld();
+    const reporting = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world, log: line => {
+      if (line !== "change failed: offline") return;
+      Map.prototype.has = function (key: unknown): boolean {
+        if (!isStateOf(key, note)) return mapHas.call(this, key);
+        Map.prototype.has = mapHas;
+        throw new Error("take-back must use the captured value");
+      };
+    } });
+    try {
+      running.read(note);
+      await flush();
+      running.perform(change());
+      const [run] = recording.runs;
+      if (run === undefined) throw new Error("Expected the run to dispatch");
+      run.fail("offline");
+      await flush();
+      Map.prototype.has = mapHas;
+
+      expect(running.read(note)).toMatchObject({ value: { n: 0 }, expected: false });
+      expect(recording.stored.get("note")).toEqual({ n: 0 });
+    } finally {
+      Map.prototype.has = mapHas;
+      running.stop();
+      reporting.mockRestore();
+    }
+  });
+
+  it("uses the validated press update without an extra Map lookup after its patch", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { change } = defineActions({ change: action(() => undefined, { expect: () => note.patch(() => {
+      Map.prototype.get = function (key: unknown): unknown {
+        if (isStateOf(key, note)) throw new Error("extra lookup after the patch");
+        return mapGet.call(this, key);
+      };
+      return { n: 1 };
+    }) }) });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    try {
+      running.read(note);
+      await flush();
+      running.perform(change());
+      Map.prototype.get = mapGet;
+      await flush();
+
+      expect(recording.stored.get("note")).toEqual({ n: 1 });
+    } finally {
+      Map.prototype.get = mapGet;
+      running.stop();
+    }
+  });
+
+  it("uses a restored press value when a deck callback makes membership truthy", async () => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { first, replace } = defineActions({ exclusive: true }, {
+      first: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }),
+      replace: action(() => undefined, { expect: () => {
+        Object.defineProperty(Map.prototype, "has", { value(this: Map<unknown, unknown>, key: unknown) {
+          const present = mapHas.call(this, key);
+          return present && isStateOf(key, note) ? 1 : present;
+        } });
+        return note.patch(data => ({ n: data.n + 2 }));
+      } }),
+    });
+    const recording = recordingWorld();
+    const running = mountDeck(onePage(), { at: MONDAY, world: recording.world });
+    try {
+      running.read(note);
+      await flush();
+      running.perform(first());
+      running.perform(replace());
+      Map.prototype.has = mapHas;
+      await flush();
+
+      expect(recording.stored.get("note")).toEqual({ n: 2 });
+    } finally {
+      Map.prototype.has = mapHas;
+      running.stop();
+    }
+  });
+
+  it("carries due readiness forward without enumerating its staged values after a patch", async () => {
+    const moment = later(1000);
+    let calls = 0;
+    const { change } = defineActions({ change: action(() => undefined, { expect: () => note.patch(() => {
+      calls += 1;
+      if (calls === 1) {
+        Map.prototype[Symbol.iterator] = function (): MapIterator<[unknown, unknown]> {
+          if (isStateOf(mapKeys.call(this).next().value, note)) throw new Error("extra enumeration after readiness's patch");
+          return mapEntries.call(this);
+        };
+      } else Map.prototype[Symbol.iterator] = mapEntries;
+      return { n: 1 };
+    }) }) });
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 }, due: (): DueWork => ({ at: moment, perform: () => change() }) });
+    const recording = recordingWorld();
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], dueSources: [note] }), {
+      at: MONDAY, world: recording.world, log: () => undefined,
+    });
+    try {
+      await flush();
+      running.advanceTo(moment);
+      Map.prototype[Symbol.iterator] = mapEntries;
+      await flush();
+
+      expect(recording.runs.map(run => run.request.action)).toEqual(["change"]);
+      expect(recording.stored.get("note")).toEqual({ n: 1 });
+    } finally {
+      Map.prototype[Symbol.iterator] = mapEntries;
+      running.stop();
     }
   });
 });

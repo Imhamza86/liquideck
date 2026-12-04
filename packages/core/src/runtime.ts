@@ -1375,30 +1375,25 @@ interface PlannedRestoration<State> {
   readonly value: Readonly<Record<string, unknown>>;
 }
 
-/** Read this step's value, falling back to earlier readiness steps and then the held value. */
-function plannedValue<State extends KeptPlanState>(state: State, values: ReadonlyMap<State, unknown>, preview?: ReadonlyMap<State, unknown>): unknown {
-  if (values.has(state)) return values.get(state);
-  return preview?.has(state) === true ? preview.get(state) : state.value;
-}
-
-/** Each cancellation sees what earlier cancellations would restore, in their commit order. */
-function planTakeBacks<State extends KeptPlanState>(runs: readonly KeptPlanRun<State>[], preview?: ReadonlyMap<State, unknown>): {
-  readonly values: Map<State, unknown>;
-  readonly restorations: readonly PlannedRestoration<State>[];
-} {
-  const values = new Map<State, unknown>();
+/** Capture restoration writes in order. Each cancellation sees what earlier cancellations restored. */
+function takeBackWrites<State extends KeptPlanState>(runs: readonly KeptPlanRun<State>[]): readonly PlannedRestoration<State>[] {
+  const after = new Map<State, Readonly<Record<string, unknown>>>();
   const restorations: PlannedRestoration<State>[] = [];
   for (const run of runs) {
-    for (const takeBack of run.takeBacks) {
-      const { state, before, written } = takeBack;
-      const current = { value: plannedValue(state, values, preview) };
-      const { value } = restoreFields(before, written, current, preview === undefined ? "restore" : "preview");
+    for (const { state, before, written } of run.takeBacks) {
+      const current = { value: after.get(state) ?? state.value };
+      const { value } = restoreFields(before, written, current, "restore");
       if (value === undefined) continue;
       restorations.push({ state, value });
-      values.set(state, value);
+      after.set(state, value);
     }
   }
-  return { values, restorations };
+  return restorations;
+}
+
+/** The last restoration of each source is the base for a live press or body write. */
+function valuesAfterTakeBacks<State extends KeptPlanState>(runs: readonly KeptPlanRun<State>[]): ReadonlyMap<State, unknown> {
+  return new Map(takeBackWrites(runs).map(({ state, value }) => [state, value]));
 }
 
 /** Apply one updater and retain shape diagnostics for the caller that reports the refusal. */
@@ -1414,40 +1409,89 @@ function keptChange(state: KeptPlanState, value: unknown, change: (data: unknown
   return refusal(composeDiagnostic("a write outside its shape was refused: ", joinDiagnostics(violations, "; ")));
 }
 
-/** The values this step would replace, and the before/written pair of each source it explicitly changes. */
-interface KeptChangePlan<State> {
-  readonly values: ReadonlyMap<State, unknown>;
-  readonly changes: ReadonlyMap<State, TakeBack<State>>;
+/** An ordered expectation and the runtime's way to resolve each source as it reaches it. */
+interface KeptSequence<Input, State> {
+  readonly ordered: Iterable<KeptChange<Input>>;
+  readonly stateOf: (source: Input) => State;
 }
 
+/** A press plans its explicit writes after the runs it would cancel. */
+interface KeptPressPlan<Input, State> extends KeptSequence<Input, State> {
+  readonly kind: "press";
+  readonly runs: readonly KeptPlanRun<State>[];
+}
+
+/** Readiness advances one staged value per source across a due effect set. */
+interface KeptReadinessPlan<Input, State> extends KeptSequence<Input, State> {
+  readonly kind: "readiness";
+  /** Only an exclusive effect has predecessors to simulate. */
+  readonly superseded: KeptPlanRun<State> | undefined;
+  readonly staged: Map<State, unknown>;
+}
+
+/** A body write has one known destination and one updater. */
+interface KeptWritePlan<Input, State> extends KeptChange<Input> {
+  readonly kind: "write";
+  readonly runs: readonly KeptPlanRun<State>[];
+  readonly state: State;
+}
+
+/** Readiness carries this action's first input and latest written value to a later exclusive sibling. */
+interface PreviewedChange {
+  readonly before: unknown;
+  written: unknown;
+}
+
+/** Plan the ordered values a press will write. @internal */
+export function planKeptChanges<Input, State extends KeptPlanState, Rejected>(plan: KeptPressPlan<Input, State>, refuse: (source: Input, why: Refusal) => Rejected): ReadonlyMap<State, unknown> | Rejected;
+/** Update readiness's staged values and return this action's take-back pairs. @internal */
+export function planKeptChanges<Input, State extends KeptPlanState, Rejected>(plan: KeptReadinessPlan<Input, State>, refuse: (source: Input, why: Refusal) => Rejected): ReadonlyMap<State, PreviewedChange> | Rejected;
+/** Plan the validated value of a single body write. @internal */
+export function planKeptChanges<Input, State extends KeptPlanState, Rejected>(plan: KeptWritePlan<Input, State>, refuse: (source: Input, why: Refusal) => Rejected): { readonly value: unknown } | Rejected;
 /**
- * Simulate cancellation, then check each change against the value it would receive.
- * A readiness preview supplies values from earlier effects in the set. The
- * returned pairs describe this step only, and no plan cancels a run or writes data.
- * The caller handles a refusal inside the original iteration, where the
- * deck's iterator can observe that handling when it closes.
+ * Simulate cancellation and validate against the resulting data. The original
+ * expectation iterator owns its close, so refusal handling happens inside it.
+ * Only readiness needs before/written pairs. Presses and body writes carry
+ * their validated results into dispatch without a second lookup by source.
  * @internal
  */
 export function planKeptChanges<Input, State extends KeptPlanState, Rejected>(
-  runs: readonly KeptPlanRun<State>[],
-  ordered: Iterable<KeptChange<Input>>,
-  stateOf: (source: Input) => State,
+  plan: KeptPressPlan<Input, State> | KeptReadinessPlan<Input, State> | KeptWritePlan<Input, State>,
   refuse: (source: Input, why: Refusal) => Rejected,
-  preview?: ReadonlyMap<State, unknown>,
-): KeptChangePlan<State> | Rejected {
-  const { values } = planTakeBacks(runs, preview);
-  const changes = new Map<State, TakeBack<State>>();
+): ReadonlyMap<State, unknown> | { readonly value: unknown } | Rejected {
+  if (plan.kind === "write") {
+    const { runs, state, source, change } = plan;
+    const after = valuesAfterTakeBacks(runs);
+    const next = keptChange(state, after.has(state) ? after.get(state) : state.value, change);
+    return "refused" in next ? refuse(source, next) : next;
+  }
+
+  const after = plan.kind === "press" ? valuesAfterTakeBacks(plan.runs) : undefined;
+  const values = plan.kind === "readiness" ? plan.staged : new Map<State, unknown>();
+  if (plan.kind === "readiness" && plan.superseded !== undefined) {
+    const prior = plan.superseded.takeBacks;
+    for (const { state, before, written } of prior) {
+      const current = { value: values.has(state) ? values.get(state) : state.value };
+      const { value } = restoreFields(before, written, current, "preview");
+      if (value !== undefined) values.set(state, value);
+    }
+  }
+  const changes = plan.kind === "readiness" ? new Map<State, PreviewedChange>() : undefined;
+  const { ordered, stateOf } = plan;
   for (const { source, change } of ordered) {
     const state = stateOf(source);
     if (state.kept === undefined) continue;
-    const value = plannedValue(state, values, preview);
+    const value = values.has(state) ? values.get(state) : after?.has(state) ? after.get(state) : state.value;
     const next = keptChange(state, value, change);
     if ("refused" in next) return refuse(source, next);
-    const previous = changes.get(state);
-    changes.set(state, { state, before: previous === undefined ? value : previous.before, written: next.value });
+    if (changes !== undefined) {
+      const existing = changes.get(state);
+      if (existing === undefined) changes.set(state, { before: value, written: next.value });
+      else existing.written = next.value;
+    }
     values.set(state, next.value);
   }
-  return { values, changes };
+  return changes ?? values;
 }
 
 /** Validate an obligation without consuming its attempt or losing its method receiver. */
@@ -2964,24 +3008,21 @@ class Running {
       if (state.kept?.status === "unreadable") return unreadable(state);
     }
     const values = new Map<SourceState, unknown>();
-    const siblings = new Map<GroupInternals, KeptPlanRun<SourceState>>();
+    const siblings = new Map<GroupInternals, readonly TakeBack[]>();
     for (const { effect, expected } of admitted) {
       const target = doTarget(effect);
       if (target.kind !== "action") continue;
-      let superseded: readonly KeptPlanRun<SourceState>[] = [];
+      let superseded: KeptPlanRun<SourceState> | undefined;
       if (target.group.exclusive) {
         // Simulate sibling take-back as well as any still-open predecessor
         // from this piece, so validation sees dispatch's actual starting data.
-        const prior = siblings.get(target.group) ?? {
-          takeBacks: [...this.held].filter(run => run.target.group === target.group && run.status === "open").flatMap(run => run.takeBacks),
-        };
-        superseded = [prior];
+        const prior = siblings.get(target.group) ?? [...this.held].filter(run => run.target.group === target.group && run.status === "open").flatMap(run => run.takeBacks);
+        superseded = { takeBacks: prior };
       }
-      const plan = planKeptChanges(superseded, expected, source => this.sourceState(source), (source, why): never => {
+      const changes = planKeptChanges({ kind: "readiness", superseded, staged: values, ordered: expected, stateOf: source => this.sourceState(source) }, (source, why): never => {
         throw refusalError(prefixRefusal(`${source.name}: `, why));
-      }, values);
-      for (const [state, value] of plan.values) values.set(state, value);
-      if (target.group.exclusive) siblings.set(target.group, { takeBacks: [...plan.changes.values()] });
+      });
+      if (target.group.exclusive) siblings.set(target.group, [...changes].map(([state, value]) => ({ state, ...value })));
     }
     return undefined;
   }
@@ -3366,11 +3407,11 @@ class Running {
     // is cancelled or written: a refused press leaves everything as it was.
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
     const overtaken = operation.due === undefined ? this.dueRunsOvertaken(kept, arrivedAt, superseded) : [];
-    const plan = planKeptChanges([...superseded, ...overtaken], expected, source => this.sourceState(source), (source, why) => {
+    const values = planKeptChanges({ kind: "press", runs: [...superseded, ...overtaken], ordered: expected, stateOf: source => this.sourceState(source) }, (source, why) => {
       logRefusal(this.log, prefixRefusal(`${target.name} was not performed: ${source.name}: `, why));
       this.endOperation(operation);
     });
-    if (plan === undefined) return;
+    if (values === undefined) return;
     for (const each of superseded) {
       const sameSet = operation.due !== undefined && each.operation.due === operation.due;
       if (sameSet) this.dueLog(operation.due, `${each.action} was superseded by ${target.name} in the same set`, true);
@@ -3383,9 +3424,9 @@ class Running {
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
     // Complete the validated cancellations before any expected source is
     // written. A piece can have expected fields on several of these sources.
-    for (const state of plan.changes.keys()) if (operation.due === undefined) this.overtakeDueWrites(state, arrivedAt);
+    for (const state of values.keys()) if (operation.due === undefined) this.overtakeDueWrites(state, arrivedAt);
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController(), operation };
-    for (const { state, written } of plan.changes.values()) {
+    for (const [state, written] of values) {
       const hold = state.kept;
       if (hold === undefined) continue;
       // Cancellation and earlier saves can run callbacks. Take-back owns
@@ -3723,13 +3764,14 @@ class Running {
       }
       // Validate against the same restored fields that cancellation will
       // keep. Invalid changes leave the due piece and its requests untouched.
-      const plan = planKeptChanges(this.dueRunsOvertaken([state], calledAt), [{ source, change }], () => state, (source, why) => {
+      const next = planKeptChanges({ kind: "write", runs: this.dueRunsOvertaken([state], calledAt), source, state, change }, (source, why) => {
         fail(prefixRefusal(`${source.name}: `, why));
       });
-      if (plan === undefined) return;
+      if (next === undefined) return;
+      const { value } = next;
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
       this.overtakeDueWrites(state, calledAt);
-      void this.keepValue(state, plan.values.get(state)).then(() => { resolve(); });
+      void this.keepValue(state, value).then(() => { resolve(); });
       // The enclosing operation or due check settles its reactions once its
       // changes are complete; a standalone write must wake the deck itself.
       if (!this.stopped && this.operation === undefined && !this.checkingDue) this.notify();
@@ -4014,7 +4056,7 @@ class Running {
 
   /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
   private takeBack(run: Run, failure?: string): void {
-    const { restorations } = planTakeBacks([run]);
+    const writes = takeBackWrites([run]);
     const piece = run.operation.due;
     if (piece !== undefined && failure !== undefined) {
       for (const { before, written, state } of run.takeBacks) {
@@ -4029,7 +4071,7 @@ class Running {
       }
     }
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
-    for (const { state, value } of restorations) {
+    for (const { state, value } of writes) {
       if (piece !== undefined) this.carryOwnProgress(piece, state, value);
       const observe = piece === undefined || failure === undefined ? undefined : (outcome: SaveOutcome) => {
         if (!outcome.kept) this.dueLog(piece, `take-back of ${state.source.name} was not kept: ${outcome.why ?? "the save did not complete"}`, true);
