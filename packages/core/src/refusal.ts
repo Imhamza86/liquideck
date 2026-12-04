@@ -8,26 +8,35 @@ export interface Refusal {
   readonly diagnostic?: Diagnostic;
 }
 
-/** Keep plain text on its own path, including messages supplied by untyped JavaScript. */
-export function plainRefusal(text: string): Refusal {
-  return { refused: text };
+/** A thrown proxy can reject prototype inspection, so test for an error defensively. */
+export function isRefusalError(reason: unknown): reason is Error {
+  try { return reason instanceof Error; }
+  catch { return false; }
 }
 
-/** Keep a forwarded error's message and recover any diagnostic it still carries. */
+/** Capture thrown values as text before they can interrupt reporting or settlement. */
+export function refusalMessage(reason: unknown): string {
+  try { return String(isRefusalError(reason) ? reason.message : reason); }
+  catch { return "<unprintable value>"; }
+}
+
+/** Keep a thrown value's own text for callers that use it even when the log has a diagnostic. */
+export function thrownRefusal(reason: unknown): Refusal {
+  const refused = refusalMessage(reason);
+  const diagnostic = diagnosticOf(reason);
+  return diagnostic === undefined ? { refused } : { refused, diagnostic };
+}
+
+/** Build a refusal from known text, an existing error, or a captured diagnostic. */
 export function refusal(reason: string | Error | Diagnostic): Refusal {
-  if (typeof reason === "string") return plainRefusal(reason);
-  if (reason instanceof Error) {
-    const refused = reason.message;
-    const diagnostic = diagnosticOf(reason);
-    return diagnostic === undefined ? plainRefusal(refused) : { refused, diagnostic };
-  }
+  if (typeof reason === "string") return { refused: reason };
+  if (reason instanceof Error) return thrownRefusal(reason);
   return { refused: renderDiagnostic(reason, text => text, false), diagnostic: reason };
 }
 
-/** For logging an existing error, an attached diagnostic supplies the whole message. */
-export function refusalForLog(error: Error): Refusal {
-  const diagnostic = diagnosticOf(error);
-  return diagnostic === undefined ? plainRefusal(error.message) : refusal(diagnostic);
+/** An attached diagnostic supplies a log reason without consulting the thrown value's message. */
+export function refusalForLog(reason: unknown): Refusal {
+  return refusal(diagnosticOf(reason) ?? refusalMessage(reason));
 }
 
 /** Add context without collapsing the diagnostic's captured values into plain text. */

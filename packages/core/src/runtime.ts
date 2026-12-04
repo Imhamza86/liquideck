@@ -90,7 +90,7 @@ import { diagnostic as composeDiagnostic, joinDiagnostics, renderDiagnostic, typ
 import { MissingSecretError } from "./secret-store.js";
 import { logSecretReads } from "./log-secret-reads.js";
 import { diagnosticOf } from "./diagnostic-error.js";
-import { logRefusal, plainRefusal, prefixRefusal, refusal, refusalError, refusalForLog, type Refusal } from "./refusal.js";
+import { isRefusalError, logRefusal, prefixRefusal, refusal, refusalError, refusalForLog, refusalMessage, thrownRefusal, type Refusal } from "./refusal.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
@@ -3148,7 +3148,7 @@ class Running {
       return admitted;
     } catch (error) {
       piece.entry.attempted.add(piece.at);
-      this.cancelDue(piece, prefixRefusal("its effects were refused: ", refusal(error instanceof Error ? error : String(error))), false);
+      this.cancelDue(piece, prefixRefusal("its effects were refused: ", thrownRefusal(error)), false);
       return undefined;
     }
   }
@@ -3329,7 +3329,7 @@ class Running {
         try { effects = effectsOf(entry.description?.work.perform(this.now())); }
         catch (error) {
           entry.attempted.add(piece.at);
-          this.cancelDue(piece, refusal(`perform failed: ${error instanceof Error ? error.message : String(error)}`), false);
+          this.cancelDue(piece, refusal(`perform failed: ${refusalMessage(error)}`), false);
           continue;
         }
         const admitted = this.planDue(piece, effects);
@@ -3630,7 +3630,7 @@ class Running {
     const failed = (error: unknown) => {
       hold.status = "unreadable";
       if (!hold.internals.protected) state.value = undefined;
-      hold.readFailure = error instanceof Error ? error.message : String(error);
+      hold.readFailure = refusalMessage(error);
       this.logFailure(state, `could not be read: ${hold.readFailure}`);
     };
     const settled = (succeeded: boolean) => {
@@ -3655,7 +3655,7 @@ class Running {
     try {
       asked = this.world.load(hold.internals.source);
     } catch (error) {
-      asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+      asked = Promise.reject(isRefusalError(error) ? error : new Error(refusalMessage(error)));
     }
     asked.then(
       (json) => {
@@ -3705,7 +3705,7 @@ class Running {
     try {
       next = change(value);
     } catch (error) {
-      return plainRefusal(error instanceof Error ? error.message : String(error));
+      return refusal(refusalMessage(error));
     }
     const violations = state.kept === undefined ? [] : keptDiagnostics(state.kept.internals.schema, next);
     if (violations.length === 0) return { value: normalizeKept(next) };
@@ -3849,11 +3849,10 @@ class Running {
       reject(why);
     };
     /** Preserve the original error from source lookup when there already is one. */
-    const fail = (why: Refusal | Error) => {
-      const error = why instanceof Error ? why : refusalError(why);
-      logRefusal(this.log, prefixRefusal(`${source.name}: a write from the run of ${run.action} failed: `, why instanceof Error ? refusalForLog(why) : why));
+    const fail = (why: Refusal, rejected = refusalError(why)) => {
+      logRefusal(this.log, prefixRefusal(`${source.name}: a write from the run of ${run.action} failed: `, why));
       written.catch(() => undefined);
-      reject(error);
+      reject(rejected);
     };
     /** Why a write is dropped now: the abort's reason, the deck's stop, or, unless `held`, the run having settled. */
     const ended = (held: boolean): Error | undefined => {
@@ -3866,7 +3865,8 @@ class Running {
     try {
       state = this.writableKeptState(source);
     } catch (error) {
-      fail(error instanceof Error ? error : new Error(String(error)));
+      const rejected = isRefusalError(error) ? error : new Error(refusalMessage(error));
+      fail(refusalForLog(rejected), rejected);
       return written;
     }
     const apply = (held: boolean) => {
@@ -4005,14 +4005,17 @@ class Running {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     void promise.catch(() => undefined);
     const subscription: { request?: DueWrite } = {};
-    const refuse = (why: Refusal | Error, error?: Error) => {
+    const refuse = (why: Refusal, error?: Error) => {
       remove();
       // Final stop owns the last due outcome. Late body callbacks lose
       // authority without extending that already-published report.
-      if (!this.stopped) this.dueLog(piece, prefixRefusal(`${run.action}: its write of ${source.name} was refused: `, why instanceof Error ? refusalForLog(why) : why), true);
-      reject(error ?? (why instanceof Error ? why : refusalError(why)));
+      if (!this.stopped) this.dueLog(piece, prefixRefusal(`${run.action}: its write of ${source.name} was refused: `, why), true);
+      reject(error ?? refusalError(why));
     };
-    const aborted = () => { refuse(refusal(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted")); };
+    const aborted = () => {
+      const reason: unknown = run.controller.signal.reason;
+      refuse(refusal(isRefusalError(reason) ? refusalMessage(reason) : "its run was aborted"));
+    };
     // The callback subscribes to the shared read, not the storage operation.
     // Removing it on cancellation prevents a later read from reviving authority.
     const loaded = () => { queueMicrotask(() => { this.settleStep(() => { this.notify(); }); }); };
@@ -4042,7 +4045,10 @@ class Running {
       }
       state = this.writableKeptState(source);
     } catch (error) {
-      refuse(error instanceof Error ? error : refusal(String(error)));
+      if (!isRefusalError(error)) refuse(refusal(refusalMessage(error)));
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A world's load can stop the deck synchronously.
+      else if (this.stopped) reject(error);
+      else refuse(refusalForLog(error), error);
       return promise;
     }
     if (this.refuseCrossPiece(source, run, piece, refuse)) return promise;
@@ -4273,7 +4279,7 @@ class Running {
     let execution: Promise<Effects | undefined>;
     try {
       execution = run.target.undo === undefined ? dispatch(payload) : this.performUndo(run, run.target.undo, payload, dispatch);
-    } catch (error) { execution = Promise.reject(error instanceof Error ? error : new Error(String(error))); }
+    } catch (error) { execution = Promise.reject(isRefusalError(error) ? error : new Error(refusalMessage(error))); }
     const settle = (next: Effects | undefined, error?: { readonly why: unknown }) => {
       run.settled = true;
       this.release(run);
@@ -4285,7 +4291,8 @@ class Running {
           return;
         }
         if (error !== undefined) {
-          this.failRunWith(run, refusal(error.why instanceof Error ? error.why : String(error.why)));
+          // Only due take-back reports use the original failure text alongside a diagnostic.
+          this.failRunWith(run, due === undefined ? refusalForLog(error.why) : thrownRefusal(error.why));
           if (due !== undefined) {
             const why = refusal(`the remaining work was cancelled after ${run.action}'s failure`);
             this.dropDueEffects(due, run.followOn, why);

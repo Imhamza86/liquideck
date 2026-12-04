@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { diagnostic } from "../../src/diagnostic.js";
 import { diagnosticError } from "../../src/diagnostic-error.js";
 import { action, defineActions, defineDeck, defineKeptSource, mountDeck, page, STREAM_DECK_PLUS_XL, type DueWork, type World } from "../../src/index.js";
-import { flush, later, MONDAY, recordingWorld } from "./helpers.js";
+import { flush, later, MONDAY, onePage, recordingWorld } from "./helpers.js";
 
 type Origin = "ordinary" | "due";
 
@@ -39,6 +39,34 @@ function writeOutcome(writing: Promise<void>): Promise<unknown> {
 }
 
 describe("kept write refusals", () => {
+  it.each(["symbol", "throwing getter"] as const)("logs an attached diagnostic and persists take-back when its error has a %s message", async message => {
+    const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
+    const { change } = defineActions({ change: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }) });
+    const recording = recordingWorld();
+    const lines: string[] = [];
+    const running = mountDeck(onePage(), { at: MONDAY, log: line => lines.push(line), world: {
+      ...recording.world,
+      perform: request => request.context.write(note, () => ({ n: 1.5 })).then(() => undefined, (error: unknown) => {
+        if (!(error instanceof Error)) throw error;
+        // A custom world forwards the write's original diagnostic error after changing its message.
+        Object.defineProperty(error, "message", message === "symbol" ? { value: Symbol("refusal") }
+          : { get: () => { throw new Error("message getter was read"); } });
+        throw error;
+      }),
+    } });
+    try {
+      running.read(note);
+      await flush();
+      running.perform(change());
+      expect(running.read(note).value).toEqual({ n: 1 });
+      await flush();
+
+      expect(lines).toContain("change failed: note: a write outside its shape was refused: $.n: expected an integer, got 1.5");
+      expect(running.read(note).value).toEqual({ n: 0 });
+      expect(recording.saves).toEqual([{ source: "note", data: { n: 1 } }, { source: "note", data: { n: 0 } }]);
+    } finally { running.stop(); }
+  });
+
   it.each(["ordinary", "due"] as const)("rejects a write when the %s run's updater throws an Error with a numeric message", async origin => {
     const { clock, lines, open, running } = writer(origin);
     try {
@@ -50,6 +78,57 @@ describe("kept write refusals", () => {
       expect(lines).toEqual([origin === "ordinary"
         ? "clock: a write from the run of change failed: clock: 42"
         : `clock: what was due at ${later(1000).toISOString()}: change: its write of clock was refused: clock: 42`]);
+    } finally { running.stop(); }
+  });
+
+  it("rejects a due write even when the updater's thrown value cannot be printed", async () => {
+    const { clock, lines, open, running } = writer("due");
+    try {
+      const { write } = await open();
+      const thrown = { toString() { throw new Error("cannot print failure"); } };
+      expect(await writeOutcome(write(clock, () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Deck JavaScript can throw arbitrary values.
+        throw thrown;
+      }))).toBeInstanceOf(Error);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("its write of clock was refused");
+    } finally { running.stop(); }
+  });
+
+  it("refuses a parked due write during abort even when an earlier listener changes the reason's message", async () => {
+    const moment = later(1000);
+    const { change, replace } = defineActions({ exclusive: true }, { change: action(() => undefined), replace: action(() => undefined) });
+    const clock = defineKeptSource({ name: "clock", shape: { n: "integer" }, initial: { n: 0 }, due: () => ({ at: moment, perform: () => change() }) });
+    const slow = defineKeptSource({ name: "slow", shape: { n: "integer" }, initial: { n: 0 } });
+    const pending = Promise.withResolvers<unknown>();
+    const recording = recordingWorld();
+    const lines: string[] = [];
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], dueSources: [clock] }), {
+      at: MONDAY, world: { ...recording.world, load: source => source === slow ? pending.promise : recording.world.load(source) }, log: line => lines.push(line),
+    });
+    try {
+      await flush();
+      running.advanceTo(moment);
+      const context = recording.runs[0]?.request.context;
+      if (context === undefined) throw new Error("Expected the write's due run to dispatch");
+      const { signal, write } = context;
+      signal.addEventListener("abort", () => {
+        if (signal.reason instanceof Error) Object.defineProperty(signal.reason, "message", { value: 42 });
+      }, { once: true });
+
+      const writing = write(slow, () => ({ n: 1 }));
+      expect(await writeOutcome(writing)).toBe("write still pending");
+      let reportedDuringAbort = false;
+      signal.addEventListener("abort", () => {
+        reportedDuringAbort = lines.some(line => line.includes("its write of slow was refused"));
+      }, { once: true });
+      running.perform(replace());
+
+      expect(reportedDuringAbort).toBe(true);
+      expect(await writeOutcome(writing)).toBeInstanceOf(Error);
+      pending.resolve(undefined);
+      await flush();
+      expect(recording.saves).toEqual([]);
     } finally { running.stop(); }
   });
 
