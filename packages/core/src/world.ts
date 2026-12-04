@@ -31,6 +31,7 @@ import { secretStoreRecorder } from "./secret-recorder.js";
 import type { Run, RunContext } from "./actions.js";
 import { sourceInternals, type KeptInternals } from "./source.js";
 import type { Effects, Feed, KeptSource, Source } from "./types.js";
+import { pendingUndo } from "./undo.js";
 
 /**
  * One run of an action, as the deck hands it to the world to perform.
@@ -163,13 +164,14 @@ export interface World {
    * permission withdrawn, waiting presses proceed to their read-failure refusal.
    *
    * @param source - The kept source.
-   * @returns What is kept. Rejects when it cannot be read; the deck then
-   * shows no value, marked stale.
+   * @returns What is kept. A rejected read marks the source stale. A
+   * protected slot can display its last confirmed value. A command needs
+   * a successful reload before using the slot again.
    */
   load(source: KeptSource<unknown>): Promise<unknown>;
   /**
-   * Keep a kept source's data, as plain JSON, replacing what was kept. The
-   * deck asks for one save of a kept source at a time.
+   * Keep an ordinary kept source's data, as plain JSON, replacing what
+   * was kept. The deck asks for one save of a kept source at a time.
    *
    * @param source - The kept source.
    * @param data - Its data as plain JSON: dates as ISO strings, an
@@ -179,6 +181,17 @@ export interface World {
    * source stale.
    */
   keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
+  /**
+   * Conditionally save the complete protected slot. Fulfillment certifies that
+   * the exact replacement is durable and authorizes a prepared start. A world
+   * without this capability cannot authorize a protected start.
+   *
+   * @param source - The protected kept source.
+   * @param data - The replacement slot as plain JSON.
+   * @param previousId - The ID the slot must contain, or `null` for an empty slot.
+   * @returns A promise that fulfills after durable replacement, or rejects if it cannot confirm it.
+   */
+  keepUndo?(source: KeptSource<unknown>, data: unknown, previousId: string | null): Promise<void>;
 }
 
 /**
@@ -223,7 +236,7 @@ export interface KeptStore {
    * The text kept under a name.
    *
    * @param name - A kept source's name: 1 to 64 letters and digits,
-   * starting with a letter. Names are case-sensitive: `focus` and `Focus`
+   * starting with a letter, with `.undo` appended for protected slots. Names are case-sensitive: `focus` and `Focus`
    * are two kept sources, so a store whose keys ignore case, like a file
    * name on macOS's default volume, must still keep each in its own place.
    * @returns The text, or `undefined` when none was kept. Rejects when it cannot be read.
@@ -239,6 +252,16 @@ export interface KeptStore {
    * @returns A promise that settles when the text is kept. Rejects when it could not be kept.
    */
   write(name: string, text: string): Promise<void>;
+  /**
+   * Replace a protected slot only if it still contains the previously read
+   * text, and acknowledge only after the replacement and its publication
+   * metadata are durable. Without this method a live world refuses to save undo.
+   *
+   * @param name - The kept source's name with `.undo` appended.
+   * @param text - The whole new slot.
+   * @param previous - The exact text previously read or saved, or `undefined` for an absent slot.
+   */
+  writeDurably?(name: string, text: string, previous: string | undefined): Promise<void>;
 }
 
 /**
@@ -389,7 +412,12 @@ export function liveWorld(options: LiveWorldOptions): World {
       }
     },
     async load(source) {
-      const { schema } = keptInternals(source);
+      const internals = keptInternals(source);
+      if (internals.protected) {
+        const text = await keptStore.read(`${source.name}.undo`);
+        const json: unknown = text === undefined ? undefined : JSON.parse(text);
+        return json;
+      }
       const text = await keptStore.read(source.name);
       if (text === undefined) return undefined;
       let json: unknown;
@@ -402,18 +430,31 @@ export function liveWorld(options: LiveWorldOptions): World {
         unfit.set(source.name, text);
         return text;
       }
-      if ("violations" in readKept(schema, json)) unfit.set(source.name, text);
+      if ("violations" in readKept(internals.schema, json)) unfit.set(source.name, text);
       else unfit.delete(source.name);
       return json;
     },
     async keep(source, data) {
-      keptInternals(source);
+      const internals = keptInternals(source);
+      if (internals.protected) throw new Error("a protected undo slot requires a durable save");
       const setAside = unfit.get(source.name);
       if (setAside !== undefined) {
         await keptStore.write(`${source.name}.set-aside`, setAside);
         unfit.delete(source.name);
       }
       await keptStore.write(source.name, JSON.stringify(data));
+    },
+    async keepUndo(source, data, previousId) {
+      const internals = keptInternals(source);
+      if (!internals.protected) throw new Error("the undo slot is not protected");
+      if (keptStore.writeDurably === undefined) throw new Error("the kept store cannot confirm a durable undo save");
+      const name = `${source.name}.undo`;
+      const previous = await keptStore.read(name);
+      const json: unknown = previous === undefined ? {} : JSON.parse(previous);
+      const read = readKept(internals.schema, json);
+      if ("violations" in read) throw new Error("the saved undo does not fit its shape");
+      if ((pendingUndo(read.data)?.id ?? null) !== previousId) throw new Error("the saved undo slot changed before publication");
+      await keptStore.writeDurably(name, JSON.stringify(data), previous);
     },
   };
   return world;

@@ -303,6 +303,8 @@ export interface ActionTarget {
   readonly run: Run<unknown, string>;
   readonly expect: ((payload: unknown) => ExpectedChange | readonly ExpectedChange[]) | undefined;
   readonly group: GroupInternals;
+  /** The protected slot that must authorize this callback and own its completion. */
+  readonly undo?: { readonly source: KeptSource<unknown>; readonly kind: "start" | "undo" };
 }
 
 /** What a `Do` made by a UI state's message carries for the runtime. */
@@ -358,7 +360,7 @@ export function makeDo(target: MessageTarget | PageTarget, payload: unknown, has
  * @param has - Whether a payload was given.
  * @returns The `Do`, frozen.
  */
-function makeActionDo(target: ActionTarget, payload: unknown, has: boolean): ActionDo {
+export function makeActionDo(target: ActionTarget, payload: unknown, has: boolean): ActionDo {
   const whenWorked = (effects: Effects): Do => {
     const followOn = isNothing(effects) ? [] : isList(effects) ? [...effects] : [effects];
     for (const effect of followOn) {
@@ -436,6 +438,19 @@ function recordOf(effect: Do): DoRecord {
 /** A secret's portable name: shared by source declarations and action groups. */
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
+/** Build one action group's execution policy and register its validated secrets for log protection. */
+export function actionGroup(options: ActionGroupOptions<string>): GroupInternals {
+  const secrets = options.secrets ?? [];
+  for (const [index, name] of secrets.entries()) {
+    if (!SECRET_NAME.test(name)) {
+      throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "goveeApiKey".`);
+    }
+    if (secrets.indexOf(name) !== index) throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)} twice.`);
+  }
+  declareSecretNames(secrets);
+  return Object.freeze({ secrets: [...secrets], exclusive: options.exclusive === true });
+}
+
 /**
  * Actions, named by their keys. Calling one makes a `Do`, which runs
  * nothing until a press returns it.
@@ -484,15 +499,7 @@ export function defineActions<const Secret extends string, const Specs extends R
 ): Actions<Specs>;
 export function defineActions(first: object, second?: object): Readonly<Record<string, unknown>> {
   const [options, named] = (second === undefined ? [{}, first] : [first, second]) as [ActionGroupOptions<string>, Readonly<Record<string, object>>];
-  const secrets = options.secrets ?? [];
-  for (const [index, name] of secrets.entries()) {
-    if (!SECRET_NAME.test(name)) {
-      throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)}; a secret's name is letters and digits, starting with a letter, such as "goveeApiKey".`);
-    }
-    if (secrets.indexOf(name) !== index) throw new RangeError(`A group of actions declares the secret ${JSON.stringify(name)} twice.`);
-  }
-  declareSecretNames(secrets);
-  const group: GroupInternals = Object.freeze({ secrets: [...secrets], exclusive: options.exclusive === true });
+  const group = actionGroup(options);
   const out: Record<string, unknown> = {};
   for (const [name, spec] of Object.entries(named)) {
     const internals = specs.get(spec);

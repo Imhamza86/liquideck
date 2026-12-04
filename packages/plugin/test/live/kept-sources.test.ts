@@ -54,6 +54,8 @@ export const count = defineKeptSource({ name: "count", shape: { n: "integer" }, 
 
 /** What a deck build does beyond counting, for the hand-over cases. */
 interface DeckOptions {
+  /** Include a key that starts or reverses a synthetic effect through a protected slot. */
+  readonly undo?: boolean;
   /**
    * While no file exists at this path, every rename of a kept-data file in
    * this build's worker waits, so a save stays under way at the push. The
@@ -98,6 +100,21 @@ interface DeckOptions {
  * stopping the worker cannot cut short.
  */
 function deckSource(label: string, release: string, options: DeckOptions = {}): string {
+  const protectedKey = options.undo === true ? ts`
+const light = defineUndo({
+  name: "light", shape: {},
+  start: () => { console.info("LIGHT_STARTED"); },
+  undo: () => undefined,
+});
+const undoKey = key({
+  read: view => view.data(light.source),
+  show: ({ value }) => ({ type: "text", x: 72, y: 72, children: [value === undefined ? "undo loading" : value.pending === undefined ? "undo ready" : "undo owed"] }),
+  tap: ({ value }) => {
+    if (value === undefined) return undefined;
+    return value.pending === undefined ? light.start({}, new Date("2026-12-04T00:00:00Z")) : light.undo(value.pending.id);
+  },
+});
+` : "";
   const holdSaves = options.holdSavesUntil === undefined ? "" : ts`
 import { syncBuiltinESMExports } from "node:module";
 import fsPromises from "node:fs/promises";
@@ -146,7 +163,7 @@ syncTraced();
   return ts`
 import { execSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, key, page } from "@liquideck/core";
+import { STREAM_DECK_PLUS_XL, action, at, defineActions, defineDeck, ${options.undo === true ? "defineUndo, " : ""}key, page } from "@liquideck/core";
 ${holdSaves}
 ${traceKept}
 import { count } from "./sources/count.js";
@@ -191,8 +208,9 @@ const crashing = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["cr
 const leaving = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["leave behind"] }), tap: leaveBehind() });
 const forgetting = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["fire and forget"] }), tap: fireAndForget() });
 const nativelyBlocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block natively"] }), tap: blockNatively() });
+${protectedKey}
 
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving), at(0, 5, forgetting), at(0, 6, nativelyBlocking)])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving), at(0, 5, forgetting), at(0, 6, nativelyBlocking)${options.undo === true ? ", at(0, 7, undoKey)" : ""}])] });
 `;
 }
 
@@ -841,6 +859,48 @@ it("keeps core-coalesced saves behind a zero-run push while independent successo
   expect(running.logs.filter(line => line.includes("could not be kept"))).toEqual([]);
 }, 30_000);
 
+
+it("loads a protected slot after the outgoing completion publishes and its writer releases", async () => {
+  const p = await keptProject();
+  const gate = join(p.root, "allow-completion");
+  const directory = join(p.state, "kept-deck");
+  const slot = join(directory, "light.undo.json");
+  const old = '{"pending":{"id":"old","at":"2026-12-04T00:00:00.000Z","data":{}}}';
+  await mkdir(directory, { recursive: true });
+  await writeFile(slot, old);
+  await writeFile(p.deckModule, deckSource("old", p.release, { undo: true, holdSavesUntil: gate }));
+  const messages = vi.spyOn(Worker.prototype, "postMessage");
+  const running = await install(p);
+  await until(() => { expect(image(running.app, 7)).toContain(">undo owed<"); });
+  const firstHold = messages.mock.calls.findIndex(([message]: readonly [unknown, ...unknown[]]) => isMessage(message, "hold"));
+  const oldWorker = messages.mock.contexts[firstHold];
+  if (!(oldWorker instanceof Worker)) throw new Error("The outgoing worker must hold the protected slot.");
+  const nativeJoin = delayTermination(oldWorker);
+  try {
+    running.app.tap({ row: 0, column: 7 });
+    await until(async () => { expect((await readdir(directory)).some(name => name.startsWith("light.undo.json.") && name.endsWith(".tmp"))).toBe(true); });
+    freezeRetirement(true);
+    await writeFile(p.deckModule, deckSource("pushed", p.release, { undo: true }));
+    expect((await push(p)).code).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await nativeJoin.started;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await shows(running.app, "pushed 0");
+    expect(image(running.app, 7)).toContain(">undo loading<");
+    expect(await text(slot)).toBe(old);
+    await writeFile(gate, "");
+    await until(() => { expect(image(running.app, 7)).toContain(">undo ready<"); });
+    expect(await text(slot)).toBe("{}");
+    running.app.tap({ row: 0, column: 7 });
+    await until(() => { expect(running.logs).toContain("[info] LIGHT_STARTED"); });
+    await until(() => { expect(image(running.app, 7)).toContain(">undo owed<"); });
+    expect(await text(slot)).not.toContain('"id":"old"');
+  } finally {
+    await writeFile(gate, "");
+    await nativeJoin.finish();
+    vi.restoreAllMocks(); vi.useRealTimers();
+  }
+}, 45_000);
 
 it("forwards unknown profile evidence across pushes until a late old save finally releases", async () => {
   const p = await keptProject();

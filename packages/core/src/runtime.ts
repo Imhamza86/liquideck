@@ -45,6 +45,8 @@
  *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
+ *   An undo slot reserves its write before loading and only exposes the new
+ *   value after its exact save succeeds. Its start needs that same confirmation.
  * - **Due work.** Explicitly registered kept sources describe one owed
  *   moment. Pure planning is refreshed at admission; unavailable prerequisites
  *   reserve no input order. Selected actions share ordinary dispatch,
@@ -92,6 +94,7 @@ import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedCh
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
+import { pendingUndo } from "./undo.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
 
@@ -962,6 +965,8 @@ interface KeptHold {
   saving: boolean;
   /** The next save, asked for while one was in flight, and what waits for it to settle. */
   queued: KeptSave | undefined;
+  /** The protected slot is reserved from command admission through save settlement. */
+  undoEditing: boolean;
 }
 
 /** A covering save's observed result; fulfillment alone is not persistence evidence. */
@@ -2163,8 +2168,11 @@ class Running {
     for (const state of this.sourceStates.values()) {
       const hold = state.kept;
       if (hold === undefined) continue;
-      if (hold.writes === 0 && reports.has(state.source.name)) continue;
-      const unknown = (this.predecessorStorage !== undefined || this.storageInvalidated) && hold.writes === 0;
+      // Protected loads occur only after hand-over. Their own evidence
+      // replaces an inherited receipt even before the first confirmed write.
+      const loadedUndo = hold.internals.protected && hold.loadedRevision !== undefined;
+      if (!loadedUndo && hold.writes === 0 && reports.has(state.source.name)) continue;
+      const unknown = !loadedUndo && (this.predecessorStorage !== undefined || this.storageInvalidated) && hold.writes === 0;
       reports.set(state.source.name, { name: state.source.name,
         held: this.keptRevision(hold.current),
         saved: unknown ? undefined : this.keptRevision(hold.saved),
@@ -2184,7 +2192,7 @@ class Running {
     for (const state of this.sourceStates.values()) this.bindKept(state);
   }
 
-  /** Confirmation warns per source and changes evidence, never held data; future receipt delivery cannot undo it. */
+  /** Confirmation discards ordinary save evidence from the overlap without changing held data. */
   private invalidateKeptReceipt(): void {
     if (this.stopped) return;
     this.storageInvalidated = true;
@@ -2194,7 +2202,7 @@ class Running {
     }
     for (const state of this.sourceStates.values()) {
       const hold = state.kept;
-      if (hold === undefined) continue;
+      if (hold === undefined || hold.internals.protected) continue;
       hold.saved = undefined;
       hold.savedDigest = undefined;
       this.bindKept(state);
@@ -2513,9 +2521,9 @@ class Running {
     const hold = state.kept;
     if (hold !== undefined) {
       return {
-        value: hold.status === "loaded" ? state.value : undefined,
+        value: hold.internals.protected ? structuredClone(state.value) : hold.status === "loaded" ? state.value : undefined,
         stale: hold.readFailure !== undefined || hold.saveFailure !== undefined,
-        expected: hold.takeBacks.size > 0 || hold.pressesWaiting > 0,
+        expected: hold.undoEditing || hold.takeBacks.size > 0 || hold.pressesWaiting > 0,
         missingSecret: undefined,
       };
     }
@@ -2572,7 +2580,7 @@ class Running {
         backoffMs: 1_000,
         kept:
           internals.kind === "kept"
-            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, savedDigest: undefined, loadedDigest: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined }
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, savedDigest: undefined, loadedDigest: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined, undoEditing: false }
             : undefined,
       };
       state = created;
@@ -3571,8 +3579,9 @@ class Running {
 
   /**
    * Read what is kept for a kept source from the world. Data that no longer
-   * fits the shape is logged once and replaced by `initial`; a failed read
-   * leaves no value, marked stale. Either way, what waits for the load runs.
+   * fits an ordinary shape is logged once and replaced by `initial`. A
+   * failed protected read retains any earlier confirmed value for display,
+   * marked stale and unavailable to commands. Either way, waiting work resumes.
    */
   private load(state: SourceState): void {
     const hold = state.kept;
@@ -3581,7 +3590,7 @@ class Running {
     // kept-data operations. A closed store cannot be bypassed by another path.
     if (hold.status === "unreadable" && this.world.canRetryLoad?.() === false) return;
     hold.status = "loading";
-    const loaded = (json: unknown) => {
+    const loaded = (read: ReturnType<typeof readKeptDiagnostics> | undefined) => {
       this.reported(state);
       hold.status = "loaded";
       hold.recovering = true;
@@ -3593,31 +3602,29 @@ class Running {
       // while present data is fingerprinted only after validation and conversion
       // to the same JSON form the save path records.
       hold.loadedDigest = undefined;
-      if (json === undefined) {
+      if (read === undefined) {
         state.value = hold.internals.initial;
         hold.loadedDigest = reportDigest(undefined);
+      } else if ("data" in read) {
+        state.value = read.data;
+        hold.loadedDigest = reportDigest(keptJson(read.data));
       } else {
-        const read = readKeptDiagnostics(hold.internals.schema, json);
-        if ("data" in read) {
-          state.value = read.data;
-          hold.loadedDigest = reportDigest(keptJson(read.data));
-        } else {
-          state.value = hold.internals.initial;
-          hold.reset = true;
-          hold.saved = undefined;
-          this.log(composeDiagnostic(`${state.source.name}: what was kept does not fit its shape (`, joinDiagnostics(read.violations, "; "), "); starting from its initial value"));
-        }
+        state.value = hold.internals.initial;
+        hold.reset = true;
+        hold.saved = undefined;
+        this.log(composeDiagnostic(`${state.source.name}: what was kept does not fit its shape (`, joinDiagnostics(read.violations, "; "), "); starting from its initial value"));
       }
       hold.savedDigest = hold.loadedDigest;
       this.bindKept(state);
-      if (hold.readFailure !== undefined) {
+      if (hold.readFailure !== undefined || (hold.internals.protected && hold.saveFailure !== undefined)) {
         hold.readFailure = undefined;
+        if (hold.internals.protected) hold.saveFailure = undefined;
         if (hold.saveFailure === undefined) this.logRecovery(state);
       }
     };
     const failed = (error: unknown) => {
       hold.status = "unreadable";
-      state.value = undefined;
+      if (!hold.internals.protected) state.value = undefined;
       hold.readFailure = error instanceof Error ? error.message : String(error);
       this.logFailure(state, `could not be read: ${hold.readFailure}`);
     };
@@ -3646,7 +3653,15 @@ class Running {
       asked = Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
     asked.then(
-      (json) => { try { this.settleStep(() => { loaded(json); }); } finally { settled(true); } },
+      (json) => {
+        const read = json === undefined ? undefined : readKeptDiagnostics(hold.internals.schema, json);
+        // An unreadable undo could still be owed. Never replace it with an empty slot.
+        if (hold.internals.protected && read !== undefined && "violations" in read) {
+          try { this.settleStep(() => { failed(new Error("the saved undo does not fit its shape")); }); } finally { settled(false); }
+        } else {
+          try { this.settleStep(() => { loaded(read); }); } finally { settled(true); }
+        }
+      },
       (error: unknown) => { try { this.settleStep(() => { failed(error); }); } finally { settled(false); } },
     );
   }
@@ -3672,6 +3687,13 @@ class Running {
     return this.sourceState(source);
   }
 
+  /** Ordinary write authority excludes protected slots, including from untyped and due actions. */
+  private writableKeptState(source: Source<unknown>): SourceState {
+    const internals = sourceInternals(source);
+    if (internals.kind === "kept" && internals.protected) throw new TypeError(`${source.name} is a protected undo slot; it cannot be changed by write.`);
+    return this.keptState(source);
+  }
+
   /** A change applied to kept data, checked against the shape: the new value, or why it is refused. */
   private keptChange(state: SourceState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | { readonly refused: string; readonly diagnostic?: Diagnostic } {
     let next: unknown;
@@ -3694,7 +3716,7 @@ class Running {
       const forget = () => { signal?.removeEventListener("abort", aborted); };
       const delivered = () => {
         forget();
-        if (state.kept?.status === "loaded") resolve(state.value);
+        if (state.kept?.status === "loaded") resolve(state.kept.internals.protected ? this.reading(state).value : state.value);
         else reject(new Error(`${source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`));
       };
       const aborted = () => {
@@ -3707,6 +3729,87 @@ class Running {
       signal?.addEventListener("abort", aborted, { once: true });
       this.whenLoaded(state, delivered);
     });
+  }
+
+  /** A protected command may use only the current committed mount. */
+  private ensureUndoActive(run: Run): void {
+    run.controller.signal.throwIfAborted();
+    if (this.stopped || this.retired || !this.committed) throw new Error("this deck cannot perform protected undo commands");
+  }
+
+  /** Reserve the slot before any asynchronous work. One edit owns one exact, uncoalesced save. */
+  private async editUndo(run: Run, state: SourceState, change: (before: unknown) => unknown): Promise<unknown> {
+    const hold = state.kept;
+    if (hold?.internals.protected !== true) throw new Error("the undo slot is not protected");
+    if (hold.undoEditing) throw new Error("the undo slot is already saving");
+    hold.undoEditing = true;
+    this.bumpSource(state);
+    try {
+      if (hold.status !== "loaded") await this.readKept(hold.internals.source, run.controller.signal);
+      this.ensureUndoActive(run);
+      const before = state.value;
+      const proposed = change(before);
+      if (proposed === before) return before;
+      const next = this.keptChange(state, before, () => proposed);
+      if ("refused" in next) throw new Error(next.refused);
+      // Read the proposed JSON by the same shape as a fresh mount. The
+      // callbacks and readings can only observe what that JSON reproduces.
+      const json = keptJson(next.value);
+      const canonical = readKeptDiagnostics(hold.internals.schema, json);
+      if ("violations" in canonical) throw new Error("the proposed undo does not fit its saved shape");
+      const digest = reportDigest(json);
+      hold.saving = true;
+      try {
+        if (this.world.keepUndo === undefined) throw new Error("the world cannot confirm a durable undo save");
+        await this.world.keepUndo(hold.internals.source, json, pendingUndo(before)?.id ?? null);
+      } catch (error: unknown) {
+        // A failed reply may follow publication. Retain the confirmed value
+        // for display and require a fresh load before another command.
+        hold.status = "unreadable";
+        hold.saved = undefined;
+        hold.savedDigest = undefined;
+        hold.saveFailure = error instanceof Error ? error.message : String(error);
+        this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
+        throw new Error(`could not save the undo slot: ${hold.saveFailure}`, { cause: error });
+      }
+      hold.writes += 1;
+      hold.current = { lineage: hold.lineage, revision: hold.writes };
+      hold.saved = this.keptRevision(hold.current);
+      hold.savedDigest = digest;
+      state.value = canonical.data;
+      return canonical.data;
+    } finally {
+      hold.saving = false;
+      hold.undoEditing = false;
+      this.bumpSource(state);
+      if (!this.stopped) this.settleStep(() => { this.notify(); });
+    }
+  }
+
+  /** The world sees only callbacks authorized by the saved record, and a successful undo can clear only its own ID. */
+  private async performUndo(run: Run, command: NonNullable<ActionTarget["undo"]>, payload: unknown, dispatch: (record: unknown, guard: () => void) => Promise<Effects | undefined>): Promise<Effects | undefined> {
+    this.ensureUndoActive(run);
+    const state = this.keptState(command.source);
+    const record = command.kind === "start"
+      ? pendingUndo(await this.editUndo(run, state, before => {
+        if (pendingUndo(before) !== undefined) throw new Error("an undo is already owed");
+        if (!isPlainRecord(payload)) throw new TypeError("start requires undo data and a deadline");
+        return { pending: { id: globalThis.crypto.randomUUID(), at: payload["at"], data: payload["data"] } };
+      }))
+      : pendingUndo(await this.readKept(command.source, run.controller.signal));
+    if (record === undefined || (command.kind === "undo" && payload !== record.id)) throw new Error("no undo with that ID is owed");
+    const guard = () => {
+      this.ensureUndoActive(run);
+      if (state.kept?.status !== "loaded" || state.kept.undoEditing || pendingUndo(state.value)?.id !== record.id) {
+        throw new Error("the saved undo is no longer available for this command");
+      }
+    };
+    guard();
+    const effects = await dispatch(structuredClone(record), guard);
+    if (command.kind === "undo") {
+      await this.editUndo(run, state, before => pendingUndo(before)?.id === record.id ? {} : before);
+    }
+    return effects;
   }
 
   /**
@@ -3756,7 +3859,7 @@ class Running {
     };
     let state: SourceState;
     try {
-      state = this.keptState(source);
+      state = this.writableKeptState(source);
     } catch (error) {
       fail(error instanceof Error ? error : new Error(String(error)));
       return written;
@@ -3932,7 +4035,7 @@ class Running {
         refuse("it would wait after this build detached");
         return promise;
       }
-      state = this.keptState(source);
+      state = this.writableKeptState(source);
     } catch (error) {
       refuse(error instanceof Error ? error : String(error));
       return promise;
@@ -4151,10 +4254,15 @@ class Running {
       read: <Data>(source: KeptSource<Data>) => this.readKept(source, run.operation.due === undefined ? undefined : signal) as Promise<Data>,
       write: <Data>(source: KeptSource<Data>, change: (data: Data) => Data) => this.writeKept(source, change as (data: unknown) => unknown, run),
     };
+    const dispatch = (bodyPayload: unknown, guard?: () => void) => this.world.perform({
+      action: run.action, payload: bodyPayload, hasPayload, secrets: run.target.group.secrets,
+      expects: [...run.overlays.map(overlay => overlay.source), ...run.takeBacks.map(takeBack => takeBack.state.source)],
+      run: guard === undefined ? run.target.run : (value, context) => { guard(); return run.target.run(value, context); },
+      context,
+    });
     let execution: Promise<Effects | undefined>;
     try {
-      execution = this.world.perform({ action: run.action, payload, hasPayload, secrets: run.target.group.secrets,
-        expects: [...run.overlays.map(overlay => overlay.source), ...run.takeBacks.map(takeBack => takeBack.state.source)], run: run.target.run, context });
+      execution = run.target.undo === undefined ? dispatch(payload) : this.performUndo(run, run.target.undo, payload, dispatch);
     } catch (error) { execution = Promise.reject(error instanceof Error ? error : new Error(String(error))); }
     const settle = (next: Effects | undefined, error?: { readonly why: unknown }) => {
       run.settled = true;
