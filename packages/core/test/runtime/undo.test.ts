@@ -1,4 +1,4 @@
-/** A protected effect starts only after durable preparation and stays owed until durable completion. */
+/** A protected effect starts only after durable preparation, and its slot reports each visible transition to the surface. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
@@ -37,9 +37,17 @@ function fixture() {
     ),
     tap: () => slot.start({ target: "desk" }, later(1_000)),
   });
-  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, button)])], undos: [slot] });
+  const reverse = key({
+    read: view => view.data(slot.source).value?.pending,
+    show: () => label("reverse"),
+    tap: pending => pending === undefined ? undefined : slot.undo(pending.id),
+  });
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, button), at(0, 1, reverse)])], undos: [slot] });
   const world = liveWorld({ secrets: noSecrets, kept: store });
-  const mount = (kept?: KeptStore, at = MONDAY) => mountDeck(deck, { at, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line) });
+  const mount = (kept?: KeptStore, at = MONDAY, changed?: () => void): MountedDeck => mountDeck(deck, {
+    at, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line),
+    ...(changed === undefined ? {} : { changed }),
+  });
   return { mount, slot, store, light, writes, stored, lines };
 }
 
@@ -60,6 +68,111 @@ async function wake(running: MountedDeck): Promise<void> {
   running.advanceTo(next);
   await flush();
 }
+
+/** Decode the image the surface received for the key that reports the slot's reading. */
+function undoImage(frame: ReturnType<MountedDeck["frame"]>): string | undefined {
+  const image = frame.changed.find(({ control }) => control.kind === "key" && control.row === 0 && control.column === 0)?.image;
+  return image === undefined ? undefined : Buffer.from(image.slice(image.indexOf(",") + 1), "base64").toString("utf8");
+}
+
+/** After its first draw the headless surface draws again only when the deck notifies it. */
+function watchUndoSurface({ mount }: ReturnType<typeof fixture>, kept?: KeptStore) {
+  const images: (string | undefined)[] = [];
+  const changed = vi.fn(() => { images.push(undoImage(running.frame())); });
+  const running = mount(kept, MONDAY, changed);
+  const first = undoImage(running.frame());
+  return { running, first, changed, images };
+}
+
+describe("undo surface", () => {
+  it("draws preparation saving before the durable start reply, then draws the owed record", async () => {
+    const f = fixture();
+    const { running, first, changed, images } = watchUndoSurface(f);
+    try {
+      await flush();
+      expect(first).toContain(">ready</text>");
+      changed.mockClear();
+      images.length = 0;
+
+      tap(running, 0, 0);
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(changed).toHaveBeenCalled();
+      expect(images).toContainEqual(expect.stringContaining(">saving</text>"));
+
+      f.writes[0]?.acknowledge();
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">undo owed</text>"));
+    } finally { running.stop(); }
+  });
+
+  it.each(["pressed", "automatic"] as const)("draws confirmed %s undo while its completion save is pending", async how => {
+    const f = fixture();
+    const record = owe(f);
+    const reply = Promise.withResolvers<undefined>();
+    f.light.undo.mockReturnValueOnce(reply.promise);
+    const { running, changed, images } = watchUndoSurface(f);
+    try {
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">undo owed</text>"));
+      if (how === "pressed") tap(running, 0, 1);
+      else running.advanceTo(record.at);
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(f.writes).toHaveLength(0);
+      changed.mockClear();
+      images.length = 0;
+
+      reply.resolve(undefined);
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      expect(f.light.on).toBe(false);
+      expect(changed).toHaveBeenCalled();
+      expect(images).toContainEqual(expect.stringContaining(">undone, saving</text>"));
+
+      f.writes[0]?.fail();
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">undone, could not save</text>"));
+      await wake(running);
+      expect(f.writes).toHaveLength(2);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">ready</text>"));
+    } finally { running.stop(); }
+  });
+
+  it("draws an unreadable slot when its initial read fails", async () => {
+    const f = fixture();
+    const reply = Promise.withResolvers<string | undefined>();
+    const { running, first, changed, images } = watchUndoSurface(f, { ...f.store, read: () => reply.promise });
+    try {
+      expect(first).toContain(">ready</text>");
+      expect(changed).not.toHaveBeenCalled();
+      reply.resolve('{"pending":{"id":"broken"}}');
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">could not save</text>"));
+    } finally { running.stop(); }
+  });
+
+  it("does not notify after stop with a protected save pending", async () => {
+    const f = fixture();
+    const { running, changed } = watchUndoSurface(f);
+    try {
+      await flush();
+      tap(running, 0, 0);
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      changed.mockClear();
+      running.stop();
+      f.writes[0]?.acknowledge();
+      await flush();
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+    } finally { running.stop(); }
+  });
+});
 
 describe("protected undo", () => {
   it("does not let a world with only ordinary keep acknowledge protected preparation", async () => {

@@ -3856,6 +3856,9 @@ class Running {
     if (hold.undoEditing) throw new Error("the undo slot is already saving");
     hold.undoEditing = true;
     this.bumpSource(state);
+    // The reservation changes the reading for both preparation and confirmed
+    // reversal. Publish it after the enclosing turn, without waiting for I/O.
+    queueMicrotask(() => { this.settleStep(() => { this.notify(); }); });
     try {
       if (hold.status !== "loaded") await this.readKept(hold.internals.source, run.controller.signal);
       this.ensureUndoActive(run);
