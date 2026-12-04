@@ -29,14 +29,15 @@ function fixture() {
     undo: async (record, { signal }) => { light.signals.push(signal); await light.undo(record); if (light.id === record.id) light.on = false; },
   });
   const lines: string[] = [];
-  const deck = oneKey(key({
+  const button = key({
     read: view => view.data(slot.source),
     show: ({ value, expected, stale }) => label(
       expected ? value === undefined || value.pending !== undefined ? "saving" : stale ? "undone, could not save" : "undone, saving"
         : stale ? "could not save" : value?.pending === undefined ? "ready" : "undo owed",
     ),
     tap: () => slot.start({ target: "desk" }, later(1_000)),
-  }));
+  });
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, button)])], undos: [slot] });
   const world = liveWorld({ secrets: noSecrets, kept: store });
   const mount = (kept?: KeptStore, at = MONDAY) => mountDeck(deck, { at, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line) });
   return { mount, slot, store, light, writes, stored, lines };
@@ -76,7 +77,8 @@ describe("protected undo", () => {
     };
     const start = vi.fn();
     const slot = defineUndo({ name: "light", shape: {}, start, undo: () => undefined });
-    const running = mountDeck(oneKey(key({ show: () => label("light") })), { at: MONDAY, world, log: () => undefined });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], undos: [slot] });
+    const running = mountDeck(deck, { at: MONDAY, world, log: () => undefined });
     try {
       running.perform(slot.start({}, later(1_000)));
       await flush();
@@ -104,9 +106,10 @@ describe("protected undo", () => {
         if (active.get(target) === id) active.delete(target);
       },
     });
-    const mount = () => mountDeck(oneKey(key({ show: () => label("light") })), { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: store }) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], undos: [slot] });
+    const mount = () => mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: store }) });
     const first = mount();
-    const second = mount();
+    let second: MountedDeck | undefined;
     try {
       first.perform(slot.start({ zone: undefined, when: later(50) }, later(1_000)));
       await flush();
@@ -118,7 +121,7 @@ describe("protected undo", () => {
       expect(Object.hasOwn(record.data, "zone")).toBe(false);
       expect(record.data.when).toEqual(later(50));
       first.stop();
-      second.read(slot.source);
+      second = mount();
       await flush();
       expect(second.read(slot.source).value?.pending).toStrictEqual(record);
       second.perform(slot.undo(record.id));
@@ -128,7 +131,7 @@ describe("protected undo", () => {
       expect(targets).toEqual(["porch", "porch"]);
       expect(active.size).toBe(0);
       expect(stored.get("light.undo")).toBe("{}");
-    } finally { first.stop(); second.stop(); }
+    } finally { first.stop(); second?.stop(); }
   });
 
   it("lets the service fence a late start after automatic undo while the start callback is still waiting", async () => {
@@ -141,7 +144,8 @@ describe("protected undo", () => {
       start: async ({ id }) => { await ready.promise; if (!ended.has(id)) active.add(id); },
       undo: ({ id }) => { ended.add(id); active.delete(id); },
     });
-    const running = mountDeck(oneKey(key({ show: () => label("light") })), { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: store }) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], undos: [slot] });
+    const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: store }) });
     try {
       running.perform(slot.start({}, later(1_000)));
       await flush();
@@ -384,20 +388,79 @@ describe("protected undo", () => {
 });
 
 describe("automatic undo", () => {
-  it("loads a slot from a static start command on another page at mount", async () => {
+  it.each(["closed page", "dynamic key"] as const)("loads an overdue slot used only by a %s", async where => {
     const f = fixture();
     const record = owe(f, "off-page", MONDAY);
-    const button = key({ show: () => label("light"), tap: f.slot.start({ target: "desk" }, later(1_000)) });
-    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("light", [at(0, 0, button)])] });
+    const start = f.slot.start({ target: "desk" }, later(1_000));
+    const button = key({ show: () => label("light"), tap: where === "closed page" ? start : () => start });
+    const pages = where === "closed page" ? [page("home", []), page("light", [at(0, 0, button)])] : [page("home", [at(0, 0, button)])];
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages, undos: [f.slot] });
     const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }) });
     try {
       await flush();
       expect(running.page).toBe("home");
       expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(f.light.start).not.toHaveBeenCalled();
       expect(f.writes).toHaveLength(1);
       f.writes[0]?.acknowledge();
       await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
     } finally { running.stop(); }
+  });
+
+  it.each([false, true])("refuses an unlisted start before dispatch or save (same registered name: %s)", async sameName => {
+    const f = fixture();
+    const other = defineUndo({ name: f.slot.source.name, shape: {}, start: vi.fn(), undo: vi.fn() });
+    const button = key({ show: () => label("light"), tap: () => f.slot.start({ target: "desk" }, later(1_000)) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, button)])], undos: sameName ? [other] : [] });
+    const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }), log: line => f.lines.push(line) });
+    try {
+      tap(running, 0, 0);
+      await flush();
+      for (const write of f.writes) write.acknowledge();
+      await flush();
+      expect(f.writes).toHaveLength(0);
+      expect(f.stored.size).toBe(0);
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(f.light.undo).not.toHaveBeenCalled();
+      expect(f.lines.join("\n")).toMatch(/light.*list.*slot.*deck's undos/i);
+    } finally { running.stop(); }
+  });
+
+  it("does not discover an unlisted slot from a fixed press or a read", async () => {
+    const f = fixture();
+    owe(f, "unlisted", MONDAY);
+    const button = key({ show: () => label("light"), tap: f.slot.start({ target: "desk" }, later(1_000)) });
+    const running = mountDeck(oneKey(button), { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }) });
+    try {
+      await flush();
+      expect(() => running.read(f.slot.source)).toThrow(/light.*list.*slot.*deck's undos/i);
+      expect(f.light.undo).not.toHaveBeenCalled();
+      expect(f.writes).toHaveLength(0);
+    } finally { running.stop(); }
+  });
+
+  it.each([false, true])("rejects repeated undo registrations before loading (distinct slots: %s)", distinct => {
+    const f = fixture();
+    const other = defineUndo({ name: f.slot.source.name, shape: {}, start: vi.fn(), undo: vi.fn() });
+    owe(f, "ambiguous", MONDAY);
+    const read = vi.fn((name: string) => f.store.read(name));
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], undos: [f.slot, distinct ? other : f.slot] });
+    expect(() => mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: { ...f.store, read } }) }))
+      .toThrow("The deck's undos lists light more than once or repeats its name.");
+    expect(read).not.toHaveBeenCalled();
+    expect(f.writes).toHaveLength(0);
+  });
+
+  it("rejects a kept source in the undo list before loading any slot", () => {
+    const f = fixture();
+    const read = vi.fn((name: string) => f.store.read(name));
+    const reminder = defineKeptSource({ name: "reminder", shape: {}, initial: {} });
+    // @ts-expect-error JavaScript authors can pass a source where an undo slot is required.
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], undos: [f.slot, reminder] });
+    expect(() => mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: { ...f.store, read } }) }))
+      .toThrow(new TypeError("An entry in the deck's undos must be an undo slot made by defineUndo."));
+    expect(read).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("reverses a saved effect at the deadline or on an overdue remount (remount: %s)", async (restart) => {
@@ -478,7 +541,7 @@ describe("automatic undo", () => {
     const scheduled = defineKeptSource({ name: "scheduled", shape: {}, initial: {}, due: () => ({ at: later(500), perform: () => group.blocked() }) });
     const timer = defineKeptSource({ name: "timer", shape: {}, initial: {}, due: () => ({ at: later(500), perform: () => background.due() }) });
     const button = key({ read: view => view.data(f.slot.source), show: () => label("light"), tap: () => group.open() });
-    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, button)])], dueSources: [timer, scheduled] });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, button)])], dueSources: [timer, scheduled], undos: [f.slot] });
     const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }), log: () => undefined });
     try {
       tap(running, 0, 0);

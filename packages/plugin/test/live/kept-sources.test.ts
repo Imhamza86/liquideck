@@ -214,7 +214,7 @@ const forgetting = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["
 const nativelyBlocking = key({ show: () => ({ type: "text", x: 72, y: 72, children: ["block natively"] }), tap: blockNatively() });
 ${protectedKey}
 
-export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving), at(0, 5, forgetting), at(0, 6, nativelyBlocking)${options.undo === true ? ", at(0, 7, undoKey)" : ""}])] });
+export default defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("Home", [at(0, 0, counter), at(0, 1, handing), at(0, 2, blocking), at(0, 3, crashing), at(0, 4, leaving), at(0, 5, forgetting), at(0, 6, nativelyBlocking)${options.undo === true ? ", at(0, 7, undoKey)" : ""}])]${options.undo === true ? ", undos: [light]" : ""} });
 `;
 }
 

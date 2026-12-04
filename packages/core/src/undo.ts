@@ -5,12 +5,21 @@ import type { DataOf, DataShape } from "./shape.js";
 import { undoSource } from "./source.js";
 import type { ActionDo, Source } from "./types.js";
 
-/** The saved source identifies its callback when the clock initiates the undo without a press. */
-const undoActions = new WeakMap<Source<unknown>, ActionTarget>();
+/** A slot carries its recovery action so each mount can register it without a shared registry. */
+const undoRegistration = Symbol("undo registration");
 
-/** Find the same protected action used by an explicit undo command. @internal */
-export function undoActionFor(source: Source<unknown>): ActionTarget | undefined {
-  return undoActions.get(source);
+/** The saved source and the action that can reverse its pending record. */
+interface UndoRegistration {
+  readonly source: Source<unknown>;
+  readonly action: ActionTarget;
+}
+
+/** Validate an explicitly listed slot and recover the same target used by its early undo command. @internal */
+export function undoRegistrationOf(slot: unknown): UndoRegistration {
+  if (slot === null || typeof slot !== "object" || !Object.hasOwn(slot, undoRegistration)) {
+    throw new TypeError("An entry in the deck's undos must be an undo slot made by defineUndo.");
+  }
+  return (slot as { readonly [undoRegistration]: UndoRegistration })[undoRegistration];
 }
 
 /** The saved identity, deadline and data shared by both callbacks of an undo. @public */
@@ -50,10 +59,9 @@ export interface Undo<Data> {
 /**
  * Define the saved slot for an action with an undo. A press supplies the data
  * and deadline. The world must confirm a durable save before it runs the
- * start. While the deck runs, it attempts an overdue undo on its clock,
- * including after remount. To load the slot at mount, read it with
- * `view.data` or use one of its commands as a fixed key or dial press.
- * Read it in a deck reaction if its usual reader might be closed.
+ * start. List the returned slot in {@link DeckSpec.undos} so the deck loads
+ * it on mount regardless of which controls are visible. While the deck
+ * runs, it attempts an overdue undo on its clock, including after remount.
  * An explicit undo can ask to end the effect early.
  *
  * A failed or unanswered undo is tried again. A retry can reach the service
@@ -94,11 +102,12 @@ export function defineUndo<const Shape extends DataShape, const Secret extends s
   };
   const start = target("start");
   const undo = target("undo");
-  undoActions.set(source, undo);
-  return Object.freeze({
+  const slot: Undo<DataOf<Shape>> = {
     // Only the runtime holds the kept-write brand. At runtime patch always refuses.
     source: source as unknown as Undo<DataOf<Shape>>["source"],
     start: (data: DataOf<Shape>, at: Date) => makeActionDo(start, { data, at }, true),
     undo: (id: string) => makeActionDo(undo, id, true),
-  });
+  };
+  const registration: UndoRegistration = { source, action: undo };
+  return Object.freeze(Object.defineProperty(slot, undoRegistration, { value: registration }));
 }

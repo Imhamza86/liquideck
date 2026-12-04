@@ -35,8 +35,9 @@
  *   laid over it. An expected change lasts from the press
  *   until the first report *fetched after* its run finished, and is dropped
  *   at once if the run fails or is superseded in an exclusive group.
- * - **Kept data.** What each kept source holds, loaded from the world when
- *   it is first read and saved back one save at a time. A press's expected
+ * - **Kept data.** Ordinary kept sources load on demand and save one change
+ *   at a time. The deck loads registered due sources and undo slots at
+ *   mount, even when nothing reads them. A press's expected
  *   change to a kept source is written at the press rather than laid over
  *   the data, and taken back if its run fails or is superseded before
  *   writing the kept source itself. Changed top-level fields still equal
@@ -45,10 +46,10 @@
  *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
- *   A protected undo slot reserves its exact save before loading. Its start
- *   needs durable confirmation. Its overdue record runs on the same clock
- *   independently of scheduled work and input holds. Service confirmation
- *   is remembered until completion is saved.
+ *   A protected undo command reserves an exact save before waiting for
+ *   storage. Its start needs durable confirmation. Its overdue record runs
+ *   on the same clock independently of scheduled work and input holds.
+ *   Service confirmation is remembered until completion is saved.
  * - **Due work.** Explicitly registered kept sources describe one owed
  *   moment. Pure planning is refreshed at admission; unavailable prerequisites
  *   reserve no input order. Selected actions share ordinary dispatch,
@@ -96,7 +97,7 @@ import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedCh
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
-import { pendingUndo, undoActionFor } from "./undo.js";
+import { pendingUndo, undoRegistrationOf } from "./undo.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
 
@@ -664,7 +665,8 @@ export interface MountedDeck {
    * @param source - The source, feed or kept source, whether or not any key reads it.
    * @returns The reading at the deck clock. On the first ask, before the
    * source has answered, `value` is `undefined` and `stale` is `false`.
-   * @throws Error when another source or feed of the deck already has the source's name, or after `stop`.
+   * @throws Error for an unlisted undo slot, a source name already claimed
+   * by another source or feed, or a read after `stop`.
    *
    * @example
    * ```ts
@@ -1510,7 +1512,7 @@ export function heldDueHolds(deck: MountedDeck, source: KeptSource<unknown>): nu
  * and the strip layer and their follow-ons; a press that is a function, or
  * a value in a container's content, is checked when it is pressed, as
  * {@link MountedDeck} lists), a reaction listed twice, a reaction whose
- * initial read throws, invalid due-source registration, and UI state made while the first frame draws.
+ * initial read throws, invalid due-source or undo registration, and UI state made while the first frame draws.
  *
  * @public
  */
@@ -1614,6 +1616,8 @@ class Running {
   private reacting = false;
   /** Registration order breaks ties between independent scheduled moments. */
   private readonly dueEntries = new Map<Source<unknown>, DueEntry>();
+  /** The exact saved sources this mount may use, with their key-independent recovery actions. */
+  private readonly undoEntries = new Map<Source<unknown>, ActionTarget>();
   /** Conservative whole-operation waits never enter the ordinary press/write walk. */
   private readonly operations = new Set<Operation>();
   private operation: Operation | undefined;
@@ -1646,7 +1650,8 @@ class Running {
     this.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
     this.checkDueSources();
-    const undoSources = this.checkPresses();
+    this.checkUndoSlots();
+    this.checkPresses();
     const sink = logSink(options);
     const secretReads = logSecretReads(options.world.secrets, sink);
     this.refreshLogSecrets = () => { secretReads.refresh(); };
@@ -1656,7 +1661,7 @@ class Running {
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
-      for (const source of undoSources) this.sourceState(source);
+      for (const source of this.undoEntries.keys()) this.sourceState(source);
       this.drawEverything();
       this.readReactions(true, true);
       this.fireDue();
@@ -1796,13 +1801,11 @@ class Running {
    * names and each other's, but not claimed (see `checkFollowOns`).
    * A press that is a function cannot be read, so a key placed
    * twice may not have one: the refusal is decided here, at mount, never on
-   * the device at press time. Static protected commands also identify slots
-   * to load even if their keys never read them.
+   * the device at press time.
    */
-  private checkPresses(): ReadonlySet<Source<unknown>> {
+  private checkPresses(): void {
     // Follow-ons are checked once every value press has claimed its own names, so a follow-on meets them whichever control is read first; their own names are only seen, never claimed (see checkFollowOns).
     const followOns: { readonly effects: readonly Do[]; readonly who: string }[] = [];
-    const undoSources = new Set<Source<unknown>>();
     const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
       for (const press of presses) {
         if (press === undefined || typeof press === "function") continue;
@@ -1813,10 +1816,6 @@ class Running {
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
         followOns.push({ effects: effects.flatMap((effect) => doFollowOn(effect)), who: `a follow-on in ${who.charAt(0).toLowerCase()}${who.slice(1)}` });
-        for (const effect of withFollowOns(effects)) {
-          const target = doTarget(effect);
-          if (target.kind === "action" && target.undo !== undefined) undoSources.add(target.undo.source);
-        }
       }
     };
     for (const [placed, where] of this.places) {
@@ -1837,7 +1836,6 @@ class Running {
     if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
     const seen = new Map<string, ClaimedAction>();
     for (const { effects, who } of followOns) this.checkFollowOns(effects, who, seen);
-    return undoSources;
   }
 
   // ------------------------------------------------------------ the clock
@@ -2588,15 +2586,18 @@ class Running {
 
   /**
    * What the deck knows of a source, starting its polling or connection the
-   * first time it is asked. A source first read while drawing or pressing
-   * is fetched or connected once that read is over, not at the next moment
-   * something falls due, so a control that starts reading it does not wait
-   * for the clock to move.
+   * first time it is asked. A protected source is usable only if the mount
+   * took responsibility for recovering it. A source first read while drawing
+   * or pressing is fetched or connected once that read is over, so a control
+   * that starts reading it does not wait for the clock to move.
    */
   private sourceState(source: Source<unknown>): SourceState {
     let state = this.sourceStates.get(source);
     if (state === undefined) {
       const internals = sourceInternals(source);
+      if (internals.kind === "kept" && internals.protected && !this.undoEntries.has(source)) {
+        throw new Error(`${source.name} is a protected undo slot. List the slot in the deck's undos.`);
+      }
       this.refuseClashingName(source);
       this.sourceNames.set(source.name, source);
       const created: SourceState = {
@@ -2906,6 +2907,19 @@ class Running {
       if (definition.kind !== "kept" || definition.due === undefined) throw new TypeError(`${source.name} in dueSources must be a kept source with due work.`);
       names.add(source.name);
       this.dueEntries.set(source, { source, attempted: new Set(), version: -1, failure: undefined, description: undefined, piece: undefined, checked: false, dirtyExternal: false, externalMoment: undefined, holds: [] });
+    }
+  }
+
+  /** Validate every slot before loading any, so one saved name has exactly one recovery action. */
+  private checkUndoSlots(): void {
+    const names = new Set<string>();
+    for (const slot of this.spec.undos ?? []) {
+      const { source, action } = undoRegistrationOf(slot);
+      if (names.has(source.name)) {
+        throw new Error(`The deck's undos lists ${source.name} more than once or repeats its name.`);
+      }
+      names.add(source.name);
+      this.undoEntries.set(source, action);
     }
   }
 
@@ -3797,7 +3811,7 @@ class Running {
         this.load(state);
         continue;
       }
-      const target = undoActionFor(state.source);
+      const target = this.undoEntries.get(state.source);
       const id = hold?.undoWork?.id ?? pendingUndo(state.value)?.id;
       if (target === undefined || id === undefined) continue;
       const operation: Operation = { sources: new Set(), pending: 1, due: undefined };
@@ -3893,7 +3907,7 @@ class Running {
     }
   }
 
-  /** The world sees only callbacks authorized by the slot's saved record. */
+  /** The world sees only callbacks authorized by a registered slot's saved record. */
   private async performUndo(run: Run, command: NonNullable<ActionTarget["undo"]>, payload: unknown, dispatch: (record: unknown, guard: () => void) => Promise<Effects | undefined>): Promise<Effects | undefined> {
     this.ensureUndoActive(run);
     const state = this.keptState(command.source);
