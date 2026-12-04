@@ -1414,7 +1414,7 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     if (isStopped()) return;
     let request = incoming;
     if (selected !== undefined) {
-      const latest = await readJson<unknown>(requestPath);
+      const latest = await readJson<unknown>(join(options.folder, "request.json"));
       // The scan checks request identity first when it rereads after activation.
       if (latest === null) throw new TypeError("Cannot read properties of null (reading 'requestId')");
       request = parsePushRequest(latest);
