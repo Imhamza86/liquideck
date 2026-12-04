@@ -2595,7 +2595,8 @@ class Running {
    * cadence after this one answers, so a slow fetch is never doubled. A
    * fetch superseded by a newer one of the same source (a replug) answers to
    * nobody: only the newest fetch's answer counts and schedules. Validate
-   * the deck's own snapshot so producers can reuse their result objects.
+   * the deck's snapshot at this boundary, because a host can replace or
+   * mutate a result that the live world has already checked.
    * Data that cannot be captured or is outside the source's shape is a failed
    * fetch: the source keeps its last data, marked stale. A failure is
    * logged once, again only when its reason changes, and a recovery is logged
@@ -2635,7 +2636,17 @@ class Running {
         if (this.stopped || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.clock + cadence;
-        failed(diagnosticOf(error) ?? (error instanceof Error ? error.message : String(error)), missingSecretOf(error));
+        let why: string | Diagnostic;
+        let missingSecret: MissingSecret | undefined;
+        try {
+          why = diagnosticOf(error) ?? (error instanceof Error ? error.message : String(error));
+          missingSecret = missingSecretOf(error);
+        } catch {
+          // A rejection's own getters or conversion can throw again. The
+          // poll still owes its reading and notification a settled failure.
+          why = "<unprintable value>";
+        }
+        failed(why, missingSecret);
         this.settleStep(() => { this.notify(); });
       },
     );
