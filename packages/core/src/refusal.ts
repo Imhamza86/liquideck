@@ -8,15 +8,26 @@ export interface Refusal {
   readonly diagnostic?: Diagnostic;
 }
 
+/** Keep plain text on its own path, including messages supplied by untyped JavaScript. */
+export function plainRefusal(text: string): Refusal {
+  return { refused: text };
+}
+
 /** Keep a forwarded error's message and recover any diagnostic it still carries. */
 export function refusal(reason: string | Error | Diagnostic): Refusal {
-  if (typeof reason === "string") return { refused: reason };
+  if (typeof reason === "string") return plainRefusal(reason);
   if (reason instanceof Error) {
     const refused = reason.message;
     const diagnostic = diagnosticOf(reason);
-    return diagnostic === undefined ? { refused } : { refused, diagnostic };
+    return diagnostic === undefined ? plainRefusal(refused) : { refused, diagnostic };
   }
   return { refused: renderDiagnostic(reason, text => text, false), diagnostic: reason };
+}
+
+/** For logging an existing error, an attached diagnostic supplies the whole message. */
+export function refusalForLog(error: Error): Refusal {
+  const diagnostic = diagnosticOf(error);
+  return diagnostic === undefined ? plainRefusal(error.message) : refusal(diagnostic);
 }
 
 /** Add context without collapsing the diagnostic's captured values into plain text. */

@@ -90,7 +90,7 @@ import { diagnostic as composeDiagnostic, joinDiagnostics, renderDiagnostic, typ
 import { MissingSecretError } from "./secret-store.js";
 import { logSecretReads } from "./log-secret-reads.js";
 import { diagnosticOf } from "./diagnostic-error.js";
-import { logRefusal, prefixRefusal, refusal, refusalError, type Refusal } from "./refusal.js";
+import { logRefusal, plainRefusal, prefixRefusal, refusal, refusalError, refusalForLog, type Refusal } from "./refusal.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
@@ -3705,7 +3705,7 @@ class Running {
     try {
       next = change(value);
     } catch (error) {
-      return refusal(error instanceof Error ? error.message : String(error));
+      return plainRefusal(error instanceof Error ? error.message : String(error));
     }
     const violations = state.kept === undefined ? [] : keptDiagnostics(state.kept.internals.schema, next);
     if (violations.length === 0) return { value: normalizeKept(next) };
@@ -3849,8 +3849,9 @@ class Running {
       reject(why);
     };
     /** Preserve the original error from source lookup when there already is one. */
-    const fail = (why: Refusal, error = refusalError(why)) => {
-      logRefusal(this.log, prefixRefusal(`${source.name}: a write from the run of ${run.action} failed: `, why));
+    const fail = (why: Refusal | Error) => {
+      const error = why instanceof Error ? why : refusalError(why);
+      logRefusal(this.log, prefixRefusal(`${source.name}: a write from the run of ${run.action} failed: `, why instanceof Error ? refusalForLog(why) : why));
       written.catch(() => undefined);
       reject(error);
     };
@@ -3865,8 +3866,7 @@ class Running {
     try {
       state = this.writableKeptState(source);
     } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      fail(refusal(failure), failure);
+      fail(error instanceof Error ? error : new Error(String(error)));
       return written;
     }
     const apply = (held: boolean) => {
@@ -4005,12 +4005,12 @@ class Running {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     void promise.catch(() => undefined);
     const subscription: { request?: DueWrite } = {};
-    const refuse = (why: Refusal, error?: Error) => {
+    const refuse = (why: Refusal | Error, error?: Error) => {
       remove();
       // Final stop owns the last due outcome. Late body callbacks lose
       // authority without extending that already-published report.
-      if (!this.stopped) this.dueLog(piece, prefixRefusal(`${run.action}: its write of ${source.name} was refused: `, why), true);
-      reject(error ?? refusalError(why));
+      if (!this.stopped) this.dueLog(piece, prefixRefusal(`${run.action}: its write of ${source.name} was refused: `, why instanceof Error ? refusalForLog(why) : why), true);
+      reject(error ?? (why instanceof Error ? why : refusalError(why)));
     };
     const aborted = () => { refuse(refusal(run.controller.signal.reason instanceof Error ? run.controller.signal.reason.message : "its run was aborted")); };
     // The callback subscribes to the shared read, not the storage operation.
@@ -4042,8 +4042,7 @@ class Running {
       }
       state = this.writableKeptState(source);
     } catch (error) {
-      if (error instanceof Error) refuse(refusal(error), error);
-      else refuse(refusal(String(error)));
+      refuse(error instanceof Error ? error : refusal(String(error)));
       return promise;
     }
     if (this.refuseCrossPiece(source, run, piece, refuse)) return promise;
@@ -4051,7 +4050,12 @@ class Running {
       remove();
       if (state.kept?.status !== "loaded") { refuse(unreadable(state)); return; }
       const next = this.keptChange(state, state.value, change);
-      if ("refused" in next) { refuse(prefixRefusal(`${source.name}: `, next)); return; }
+      if ("refused" in next) {
+        const why = prefixRefusal(`${source.name}: `, next);
+        // Capture a shape error's stack before the log callback can run.
+        refuse(why, why.diagnostic === undefined ? undefined : refusalError(why));
+        return;
+      }
       for (const takeBack of run.takeBacks.filter(each => each.state === state)) this.endTakeBack(run, takeBack);
       void this.keepValue(state, next.value).then(() => { resolve(); });
     } };
