@@ -389,7 +389,11 @@ export class SourceHub<Kept, Report, Run extends OverlayRun<Run>> {
     state.openFetch = thisFetch;
     const startedAt = this.host.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    const failed = (why: string | Diagnostic, missingSecret?: MissingSecret) => { this.failSource(state, why, missingSecret); };
+    // Failure reporting may run authored conversions, including formatting
+    // the source name. A reporting error must not skip host notification.
+    const failed = (why: string | Diagnostic, missingSecret?: MissingSecret) => {
+      this.host.settleStep(() => { this.failSource(state, why, missingSecret); });
+    };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.host.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.host.stopped() || state.openFetch !== thisFetch) return;
@@ -401,7 +405,9 @@ export class SourceHub<Kept, Report, Run extends OverlayRun<Run>> {
           const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaDiagnostics(schema, snapshot.value);
           if (violations.length > 0) failed(composeDiagnostic("fetched data outside its shape: ", joinDiagnostics(violations, "; ")));
           else {
-            this.logRecovery(state);
+            // Keep recovery logging ahead of report publication, while a
+            // formatting error cannot turn a valid report into a failure.
+            this.host.settleStep(() => { this.logRecovery(state); });
             this.takeReport(state, snapshot.value, startedAt);
           }
         } catch (error: unknown) {

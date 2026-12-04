@@ -46,11 +46,15 @@ export function logSink(options: { readonly log?: (line: string) => void }): { w
     values: () => values,
     write(line) {
       queue.push({ pending: new Set(holds), write: () => {
-        const matcher = scrub();
-        const safe = typeof line === "string" ? matcher.text(line) : renderProtectedDiagnostic(line, matcher);
-        try { (options.log ?? console.error)(safe); }
-        catch (error) {
-          if (safe.includes(": what was due at ") || safe.includes(": what is due could not be worked out: ")) {
+        let safe: string | undefined;
+        try {
+          // A held line can reach formatting after its caller has settled.
+          // Protect formatting failures as well as output callback failures.
+          const matcher = scrub();
+          safe = typeof line === "string" ? matcher.text(line) : renderProtectedDiagnostic(line, matcher);
+          (options.log ?? console.error)(safe);
+        } catch (error) {
+          if (safe !== undefined && (safe.includes(": what was due at ") || safe.includes(": what is due could not be worked out: "))) {
             try { console.error(scrub().text(`${safe.split(":")[0] ?? "deck"}: due work reporting failed: ${error instanceof Error ? error.message : String(error)}`)); } catch { /* The error sink is best effort. */ }
           } else report(error);
         }

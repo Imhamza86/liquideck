@@ -7,10 +7,10 @@ import { defineSource, key, liveWorld, mountDeck, noSecrets, type Source, type W
 import { MONDAY, flush, later, oneKey, storeWith } from "./helpers.js";
 
 /** Observe a counter through the same public reading and log a host uses. */
-function mountCounter(source: Source<{ n: number }>, world: World) {
+function mountCounter(source: Source<{ n: number }>, world: World, changed: () => void = () => undefined) {
   const lines: string[] = [];
   const deck = mountDeck(oneKey(key({ read: view => view.data(source), show: () => null })), {
-    at: MONDAY, world, log: line => lines.push(line),
+    at: MONDAY, world, log: line => lines.push(line), changed,
   });
   return { deck, lines };
 }
@@ -174,5 +174,86 @@ it("settles a failed poll whose rejection cannot be converted to text", async ()
     expect(lines).toEqual(["counter: <unprintable value>", "counter: recovered"]);
   } finally {
     deck.stop();
+  }
+});
+
+it("notifies and schedules after an unprintable rejection and a name that throws a secret", async () => {
+  const token = 'fixture-name-token"\\value';
+  const name = {
+    [Symbol.toPrimitive](): never { throw new Error(`cannot print source ${token}`); },
+  };
+  const source = defineSource({
+    // Runtime declarations can come from JavaScript with no type checker.
+    name: name as unknown as string, shape: { n: "integer" }, cadenceMs: 1_000,
+    secrets: ["unprintablePollNameToken"], fetch: () => Promise.resolve({ n: 7 }),
+  });
+  const live = liveWorld({ secrets: storeWith({ unprintablePollNameToken: token }) });
+  const fetch = vi.fn(() => Promise.resolve({ n: 8 }))
+    .mockResolvedValueOnce({ n: 7 })
+    .mockRejectedValueOnce(Object.create(null));
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const wakes: (Date | undefined)[] = [];
+  let nextDue: () => Date | undefined = () => undefined;
+  const { deck, lines } = mountCounter(source, { ...live, fetch }, () => { wakes.push(nextDue()); });
+  nextDue = () => deck.nextDue();
+  try {
+    expect(source.name).toBe(name);
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: false });
+
+    deck.advanceTo(later(1_000));
+    expect(deck.nextDue()).toBeUndefined();
+    wakes.length = 0;
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true });
+    expect(deck.nextFetch(source)).toEqual(later(2_000));
+    expect(wakes).toEqual([later(2_000)]);
+
+    // Use only the wake that the host saw during notification to resume polling.
+    const wake = wakes[0];
+    if (wake === undefined) throw new Error("the host did not receive a retry wake");
+    deck.advanceTo(wake);
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 8 }, stale: false });
+    const output = `${lines.join("\n")}\n${consoleError.mock.calls.flat().join("\n")}`;
+    expect(output).toContain("cannot print source [secret unprintablePollNameToken]");
+    expect(output).not.toContain(token);
+    expect(output).not.toContain(JSON.stringify(token).slice(1, -1));
+  } finally {
+    deck.stop();
+    consoleError.mockRestore();
+  }
+});
+
+it("contains exceptions from formatting a poll failure after the log's secret reads", async () => {
+  const token = "fixture-deferred-poll-token";
+  const source = defineSource({
+    name: "counter", shape: { n: "integer" }, secrets: ["deferredPollToken"], cadenceMs: 1_000,
+    fetch: () => Promise.resolve({ n: 7 }),
+  });
+  const hostile = new Error();
+  const format = vi.fn((): never => { throw new Error(`cannot format reason ${token}`); });
+  // An untyped host can give Error.message a value that looks like a diagnostic.
+  Object.defineProperty(hostile, "message", { value: { parts: [{ text: "reason", format }] } });
+  const fetch = vi.fn(() => Promise.resolve({ n: 7 })).mockRejectedValueOnce(hostile);
+  const world = { ...liveWorld({ secrets: storeWith({ deferredPollToken: token }) }), fetch };
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const marks: number[] = [];
+  const { deck, lines } = mountCounter(source, world, () => { marks.push(format.mock.calls.length); });
+  try {
+    await flush();
+    expect(deck.read(source).stale).toBe(true);
+    expect(marks.at(-1)).toBe(0);
+    expect(format).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls.flat().join("\n")).toContain("cannot format reason [secret deferredPollToken]");
+    expect(consoleError.mock.calls.flat().join("\n")).not.toContain(token);
+
+    deck.advanceTo(later(1_000));
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: false });
+    expect(lines).toEqual(["counter: recovered"]);
+  } finally {
+    deck.stop();
+    consoleError.mockRestore();
   }
 });
