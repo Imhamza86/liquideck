@@ -2,13 +2,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { action, at, defineActions, defineDeck, defineKeptSource, defineUndo, key, liveWorld, mountDeck, noSecrets, page, STREAM_DECK_PLUS_XL, type KeptStore, type MountedDeck, type Source, type World } from "../../src/index.js";
+import { action, at, defineActions, defineDeck, defineKeptSource, defineUndo, key, liveWorld, mountDeck, noSecrets, page, STREAM_DECK_PLUS_XL, type KeptStore, type MountedDeck, type SecretStore, type Source, type World } from "../../src/index.js";
 import { flush, label, later, MONDAY, oneKey, tap } from "./helpers.js";
 
 /** Each durable write can fail, become visible without a reply, or acknowledge publication. */
-function fixture() {
+function fixture(secret?: { readonly name: string; readonly store: SecretStore }) {
   const stored = new Map<string, string>();
-  const writes: { readonly name: string; publish(): void; acknowledge(): void; fail(): void }[] = [];
+  const writes: { readonly name: string; publish(): void; acknowledge(): void; fail(...reason: [] | [unknown]): void }[] = [];
   const store: KeptStore = {
     read: name => Promise.resolve(stored.get(name)),
     write: () => Promise.reject(new Error("ordinary writes cannot save undo")),
@@ -16,7 +16,8 @@ function fixture() {
       if (stored.get(name) !== previous) return Promise.reject(new Error("slot changed"));
       const reply = Promise.withResolvers<undefined>();
       const publish = () => { stored.set(name, text); };
-      writes.push({ name, publish, acknowledge: () => { publish(); reply.resolve(undefined); }, fail: () => { reply.reject(new Error("could not confirm save")); } });
+      writes.push({ name, publish, acknowledge: () => { publish(); reply.resolve(undefined); },
+        fail: (...reason) => { reply.reject(reason.length === 0 ? new Error("could not confirm save") : reason[0]); } });
       return reply.promise;
     },
   };
@@ -25,6 +26,7 @@ function fixture() {
   const slot = defineUndo({
     name: "light",
     shape: { target: "string" },
+    secrets: secret === undefined ? [] : [secret.name],
     start: record => { light.start(record); light.on = true; light.id = record.id; },
     undo: async (record, { signal }) => { light.signals.push(signal); await light.undo(record); if (light.id === record.id) light.on = false; },
   });
@@ -43,9 +45,10 @@ function fixture() {
     tap: pending => pending === undefined ? undefined : slot.undo(pending.id),
   });
   const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [at(0, 0, button), at(0, 1, reverse)])], undos: [slot] });
-  const world = liveWorld({ secrets: noSecrets, kept: store });
+  const secrets = secret?.store ?? noSecrets;
+  const world = liveWorld({ secrets, kept: store });
   const mount = (kept?: KeptStore, at = MONDAY, changed?: () => void): MountedDeck => mountDeck(deck, {
-    at, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line),
+    at, world: kept === undefined ? world : liveWorld({ secrets, kept }), log: line => lines.push(line),
     ...(changed === undefined ? {} : { changed }),
   });
   return { mount, slot, store, light, writes, stored, lines };
@@ -83,6 +86,123 @@ function watchUndoSurface({ mount }: ReturnType<typeof fixture>, kept?: KeptStor
   const first = undoImage(running.frame());
   return { running, first, changed, images };
 }
+
+/** Refusal values exercise the adapter boundary independently of whether storage published. */
+function saveRefusals(): readonly { readonly kind: string; readonly failure: unknown; readonly reason: string }[] {
+  const unprintable = { toString() { throw new Error("conversion error"); } };
+  const hostile = new Proxy({}, { getPrototypeOf() { throw new Error("prototype inspection error"); } });
+  return [
+    { kind: "undefined message", failure: Object.defineProperty(new Error(), "message", { value: undefined }), reason: "undefined" },
+    { kind: "null message", failure: Object.defineProperty(new Error(), "message", { value: null }), reason: "null" },
+    { kind: "symbol message", failure: Object.defineProperty(new Error(), "message", { value: Symbol("save refused") }), reason: "Symbol(save refused)" },
+    { kind: "unprintable message", failure: Object.defineProperty(new Error(), "message", { value: unprintable }), reason: "<unprintable value>" },
+    { kind: "throwing message getter", failure: Object.defineProperty(new Error(), "message", { get() { throw new Error("message getter error"); } }), reason: "<unprintable value>" },
+    { kind: "bare undefined", failure: undefined, reason: "undefined" },
+    { kind: "bare unprintable object", failure: unprintable, reason: "<unprintable value>" },
+    { kind: "bare hostile object", failure: hostile, reason: "[object Object]" },
+  ];
+}
+
+describe("undo refusal boundary", () => {
+  /** A declared value exercises the live world's redaction without any real secret store. */
+  const secret = { name: "LIGHTTEST", store: { read: () => Promise.resolve("test-token"), howToStore: () => "use the test store" } };
+
+  it.each(saveRefusals())("reports $kind from preparation and rereads the slot on retry", async ({ failure, reason }) => {
+    const f = fixture();
+    const { running, images } = watchUndoSurface(f);
+    try {
+      await flush();
+      tap(running, 0, 0);
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      f.writes[0]?.fail(failure);
+      await flush();
+
+      expect(images).toContainEqual(expect.stringContaining(">could not save</text>"));
+      expect(running.read(f.slot.source)).toMatchObject({ value: {}, stale: true, expected: false });
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(f.lines).toEqual([`light: could not be kept: ${reason}`, "light.start failed: could not save the undo slot"]);
+
+      await wake(running);
+      expect(images).toContainEqual(expect.stringContaining(">ready</text>"));
+      expect(f.writes).toHaveLength(1);
+      expect(f.light.start).not.toHaveBeenCalled();
+    } finally { running.stop(); }
+  });
+
+  it.each(saveRefusals())("reports $kind from automatic completion and retries only the save", async ({ failure, reason }) => {
+    const f = fixture();
+    const record = owe(f);
+    const { running, images } = watchUndoSurface(f);
+    try {
+      await flush();
+      running.advanceTo(record.at);
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      expect(f.light.on).toBe(false);
+      f.writes[0]?.fail(failure);
+      await flush();
+
+      expect(images).toContainEqual(expect.stringContaining(">undone, could not save</text>"));
+      expect(running.read(f.slot.source)).toMatchObject({ value: {}, stale: true, expected: true });
+      expect(f.lines).toEqual([`light: could not be kept: ${reason}`, "light.undo failed: could not save the undo slot"]);
+
+      await wake(running);
+      expect(f.writes).toHaveLength(2);
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(images).toContainEqual(expect.stringContaining(">ready</text>"));
+      expect(running.nextDue()).toBeUndefined();
+    } finally { running.stop(); }
+  });
+
+  it("reports a start callback's reason when its cause getter throws during secret redaction", async () => {
+    const f = fixture(secret);
+    f.light.start.mockImplementationOnce(() => {
+      throw Object.defineProperty(new Error("test-token rejected the start"), "cause", { get() { throw new Error("cause getter error"); } });
+    });
+    const running = f.mount();
+    try {
+      await flush();
+      tap(running, 0, 0);
+      await flush();
+      f.writes[0]?.acknowledge();
+      await flush();
+
+      expect(running.key(0, 0).texts).toEqual(["undo owed"]);
+      expect(f.lines).toEqual(["light.start failed: [secret LIGHTTEST] rejected the start"]);
+      await wake(running);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(running.key(0, 0).texts).toEqual(["ready"]);
+    } finally { running.stop(); }
+  });
+
+  it("keeps a failed undo owed and retries when the callback rejects with an unprintable message", async () => {
+    const f = fixture(secret);
+    const record = owe(f);
+    f.light.undo.mockRejectedValueOnce(Object.defineProperty(new Error(), "message", {
+      value: { toString() { throw new Error("conversion error"); } },
+    }));
+    const running = f.mount();
+    try {
+      await flush();
+      tap(running, 0, 1);
+      await flush();
+
+      expect(running.key(0, 0).texts).toEqual(["undo owed"]);
+      expect(f.lines).toEqual(["light.undo failed: <unprintable value>"]);
+      expect(f.writes).toHaveLength(0);
+      await wake(running);
+      expect(f.light.undo.mock.calls).toEqual([[record], [record]]);
+      f.writes[0]?.acknowledge();
+      await flush();
+      expect(running.key(0, 0).texts).toEqual(["ready"]);
+    } finally { running.stop(); }
+  });
+});
 
 describe("undo surface", () => {
   it("draws preparation saving before the durable start reply, then draws the owed record", async () => {
@@ -693,6 +813,7 @@ describe("automatic undo", () => {
       await wake(running);
       expect(running.clock).toEqual(latest);
       expect(f.light.signals[0]?.aborted).toBe(true);
+      expect(f.lines).toEqual(["light.undo failed: the undo service did not answer in time"]);
       expect(running.nextDue()).toBeUndefined();
       running.advanceTo(latest);
       await flush();

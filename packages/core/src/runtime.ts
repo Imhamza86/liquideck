@@ -938,9 +938,11 @@ interface SourceState {
   readonly kept: KeptHold | undefined;
 }
 
-/** An unavailable kept source names the failed read, or the absence of a completed load. */
+/** A protected slot reports its read reason in the storage log. Waiters report that it is unavailable. */
 function unreadable(state: SourceState): Refusal {
-  return refusal(`${state.source.name} could not be read: ${refusalText(state.kept?.readFailure ?? "it has not loaded")}`);
+  const hold = state.kept;
+  const reason = hold?.internals.protected === true ? undefined : hold?.readFailure;
+  return refusal(`${state.source.name} could not be read: ${refusalText(reason ?? "it has not loaded")}`);
 }
 
 /** What the deck holds of a kept source, beside its value in the source's state. */
@@ -965,7 +967,7 @@ interface KeptHold {
   recovering: boolean;
   /** Whether its data is loaded, is being read from the world, or could not be read. */
   status: "loading" | "loaded" | "unreadable";
-  /** The last read's failure reason, before formatting. Only a defined reason contributes to stale status. */
+  /** The last read refusal. Protected slots retain text so even an absent message marks them stale. */
   readFailure: unknown;
   /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
   saveFailure: string | undefined;
@@ -1385,8 +1387,11 @@ const isList = (effects: Do | readonly Do[]): effects is readonly Do[] => Array.
  */
 const effectsOf = (effects: Effects | Nothing): readonly Do[] => (isNothing(effects) ? [] : isList(effects) ? effects : [effects]);
 
-/** An abort's reason as the error `after` rejects with. */
-const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
+/** Keep an abort's own reason when a wait must reject with an error. */
+function abortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return isRefusalError(reason) ? reason : new Error(reason === undefined ? "The run was aborted." : refusalMessage(reason));
+}
 
 /** The deck-clock wait for an undo call, including secret lookup. */
 const UNDO_WAIT_MS = 10_000;
@@ -2297,7 +2302,7 @@ class Running {
 
   /** One input or a consulted source's successful report may recover another failed read. */
   private mayRetry(source: Source<unknown>, retry: ReactionRetry): boolean {
-    return this.world.canRetryLoad?.() !== false && (retry.input || [...retry.reports].some(reported => reported !== source));
+    return (retry.input || [...retry.reports].some(reported => reported !== source)) && this.canRetryKeptLoad(this.sourceStates.get(source));
   }
 
   /**
@@ -3632,18 +3637,47 @@ class Running {
 
   // ------------------------------------------------------------ kept data
 
+  /** Retain failed protected storage as unresolved work even when the reason has no message. */
+  private failKeptLoad(state: SourceState, hold: KeptHold, error: unknown): void {
+    hold.status = "unreadable";
+    if (hold.internals.protected) {
+      hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
+      hold.readFailure = refusalMessage(error);
+    } else {
+      state.value = undefined;
+      hold.readFailure = refusalValue(error);
+    }
+    this.logFailure(state, `could not be read: ${refusalText(hold.readFailure)}`);
+  }
+
+  /** An ownership check that throws leaves a protected read closed until another check succeeds. */
+  private canRetryKeptLoad(state: SourceState | undefined): boolean {
+    try {
+      return this.world.canRetryLoad?.() !== false;
+    } catch (error) {
+      const hold = state?.kept;
+      if (state === undefined || hold?.internals.protected !== true) throw error;
+      this.failKeptLoad(state, hold, error);
+      return false;
+    }
+  }
+
   /**
    * Read what is kept for a kept source from the world. Data that no longer
    * fits an ordinary shape is logged once and replaced by `initial`. A
    * failed protected read retains any earlier confirmed value for display,
    * marked stale and unavailable to commands. Either way, waiting work resumes.
    */
-  private load(state: SourceState): void {
+  private load(state: SourceState, waiting?: () => void): void {
     const hold = state.kept;
     if (hold === undefined) return;
     // Retry authority applies equally to reaction reads, replug and explicit
     // kept-data operations. A closed store cannot be bypassed by another path.
-    if (hold.status === "unreadable" && this.world.canRetryLoad?.() === false) return;
+    if (hold.status === "unreadable" && !this.canRetryKeptLoad(state)) {
+      waiting?.();
+      return;
+    }
+    if (waiting !== undefined) hold.waiting.push(waiting);
     hold.status = "loading";
     const loaded = (read: ReturnType<typeof readKeptDiagnostics> | undefined) => {
       this.reported(state);
@@ -3678,13 +3712,6 @@ class Running {
         if (hold.saveFailure === undefined) this.logRecovery(state);
       }
     };
-    const failed = (error: unknown) => {
-      hold.status = "unreadable";
-      if (!hold.internals.protected) state.value = undefined;
-      else hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
-      hold.readFailure = refusalValue(error);
-      this.logFailure(state, `could not be read: ${refusalText(hold.readFailure)}`);
-    };
     const settled = (succeeded: boolean) => {
       this.bumpSource(state);
       for (const waiting of hold.waiting.splice(0)) this.settleStep(waiting);
@@ -3714,12 +3741,12 @@ class Running {
         const read = json === undefined ? undefined : readKeptDiagnostics(hold.internals.schema, json);
         // An unreadable undo could still be owed. Never replace it with an empty slot.
         if (hold.internals.protected && read !== undefined && "violations" in read) {
-          try { this.settleStep(() => { failed(new Error("the saved undo does not fit its shape")); }); } finally { settled(false); }
+          try { this.settleStep(() => { this.failKeptLoad(state, hold, new Error("the saved undo does not fit its shape")); }); } finally { settled(false); }
         } else {
           try { this.settleStep(() => { loaded(read); }); } finally { settled(true); }
         }
       },
-      (error: unknown) => { try { this.settleStep(() => { failed(error); }); } finally { settled(false); } },
+      (error: unknown) => { try { this.settleStep(() => { this.failKeptLoad(state, hold, error); }); } finally { settled(false); } },
     );
   }
 
@@ -3730,12 +3757,9 @@ class Running {
    */
   private whenLoaded(state: SourceState, then: () => void): void {
     const hold = state.kept;
-    if (hold === undefined || hold.status === "loaded" || (hold.status === "unreadable" && this.world.canRetryLoad?.() === false)) {
-      then();
-      return;
-    }
-    hold.waiting.push(then);
-    if (hold.status === "unreadable") this.load(state);
+    if (hold === undefined || hold.status === "loaded") then();
+    else if (hold.status === "unreadable") this.load(state, then);
+    else hold.waiting.push(then);
   }
 
   /** The deck's state of a kept source, starting it when first asked. */
@@ -3888,9 +3912,10 @@ class Running {
         hold.saved = undefined;
         hold.savedDigest = undefined;
         hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
-        hold.saveFailure = error instanceof Error ? error.message : String(error);
+        hold.saveFailure = refusalMessage(error);
         this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
-        throw new Error(`could not save the undo slot: ${hold.saveFailure}`, { cause: error });
+        // The storage log owns the adapter reason. The action reports which step it could not complete.
+        throw new Error("could not save the undo slot", { cause: error });
       }
       hold.writes += 1;
       hold.current = { lineage: hold.lineage, revision: hold.writes };

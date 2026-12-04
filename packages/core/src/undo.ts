@@ -1,6 +1,7 @@
 /** Authoring for a single saved undo. The runtime alone can open the slot, issue its start, and accept completion. */
 import { actionGroup, makeActionDo, type ActionTarget, type RunContext } from "./actions.js";
 import { isPlainRecord } from "./plain-record.js";
+import { refusalError, refusalForLog } from "./refusal.js";
 import type { DataOf, DataShape } from "./shape.js";
 import { undoSource } from "./source.js";
 import type { ActionDo, Source } from "./types.js";
@@ -99,7 +100,14 @@ export function defineUndo<const Shape extends DataShape, const Secret extends s
   const target = (kind: "start" | "undo"): ActionTarget => {
     const run = spec[kind];
     return { kind: "action", name: `${source.name}.${kind}`, group, expect: undefined, undo: { source, kind },
-      run: (record, context) => run(record as UndoRecord<DataOf<Shape>>, context) };
+      run: async (record, context) => {
+        try {
+          await run(record as UndoRecord<DataOf<Shape>>, context);
+        } catch (error) {
+          // Carry only the refusal across the world boundary so redaction can safely inspect it.
+          throw refusalError(refusalForLog(error));
+        }
+      } };
   };
   const start = target("start");
   const undo = target("undo");
