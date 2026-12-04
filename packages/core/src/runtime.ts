@@ -742,11 +742,12 @@ export interface MountedDeck {
    * rounds up to a positive whole millisecond before it is added to the
    * clock. When it has a dwell, that wake-up then rounds up to the frame
    * grid. Finally, every due moment, including fractional `after` timers
-   * and poll cadences, rounds up to a whole millisecond a `Date` can
-   * represent. An exact one-shot start keeps its declared millisecond.
+   * and poll cadences, rounds up to a whole millisecond. A wake beyond
+   * the range of `Date` can never elapse and is omitted. An exact one-shot
+   * start keeps its declared millisecond.
    * After `stop` no source's fetch or reconnection is due, as `nextFetch` says.
    *
-   * @returns The next such moment after the clock, or `undefined` when nothing is due.
+   * @returns The next representable moment after the clock, or `undefined` when there is none.
    */
   nextDue(): Date | undefined;
   /**
@@ -1382,7 +1383,7 @@ const effectsOf = (effects: Effects | Nothing): readonly Do[] => (isNothing(effe
 /** An abort's reason as the error `after` rejects with. */
 const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
 
-/** Bound how long the deck counts an undo call as live, including secret lookup. */
+/** The deck-clock wait for an undo call, including secret lookup. */
 const UNDO_WAIT_MS = 10_000;
 /** Space recovery attempts while storage or the service is unavailable. */
 const UNDO_RETRY_MS = 1_000;
@@ -5039,10 +5040,13 @@ class Running {
       advanceTo: (moment) => { self.event(() => { self.advanceTo(moment); }, undefined, false); },
       nextDue: () => {
         const next = earliest(self.nextDue(), self.nextAnimationStart());
+        if (next === undefined) return undefined;
         // Dates store whole milliseconds. Round fractional wake-ups upward
         // and keep the result strictly after the clock even when epoch-scale
         // floating-point precision has erased a positive remainder.
-        return next === undefined ? undefined : new Date(Math.max(self.clock + 1, Math.ceil(next)));
+        const moment = new Date(Math.max(self.clock + 1, Math.ceil(next)));
+        // An unrepresentable wake cannot elapse on the deck clock.
+        return Number.isNaN(moment.getTime()) ? undefined : moment;
       },
       nextFetch: (source) => {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;

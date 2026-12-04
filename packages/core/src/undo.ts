@@ -64,9 +64,10 @@ export interface Undo<Data> {
  * runs, it attempts an overdue undo on its clock, including after remount.
  * An explicit undo can ask to end the effect early.
  *
- * A failed or unanswered undo is tried again. A retry can reach the service
- * while an earlier request for that ID is still running. The service must
- * safely resolve the same undo repeatedly and
+ * An unanswered undo can time out, and a failed or timed-out undo can retry,
+ * when the deck clock can reach the scheduled moment. A retry can reach the
+ * service while an earlier request for that ID is still running. The service
+ * must safely resolve the same undo repeatedly and
  * reject a late start for the same ID after undo succeeds.
  * Once the service confirms undo, the running deck retries only saving the
  * completion. A remount can ask the service again.

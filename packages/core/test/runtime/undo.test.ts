@@ -529,6 +529,49 @@ describe("automatic undo", () => {
     } finally { hung.resolve(undefined); running.stop(); }
   });
 
+  it("omits an unanswered undo's timeout beyond the last valid clock moment", async () => {
+    const latest = new Date(8_640_000_000_000_000);
+    const f = fixture();
+    const record = owe(f, "owed", latest);
+    const hung = Promise.withResolvers<undefined>();
+    f.light.undo.mockReturnValue(hung.promise);
+    const running = f.mount(undefined, latest);
+    try {
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(running.nextDue()).toBeUndefined();
+      running.advanceTo(latest);
+      await flush();
+      expect(f.light.signals[0]?.aborted).toBe(false);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(running.nextDue()).toBeUndefined();
+    } finally { running.stop(); hung.resolve(undefined); }
+  });
+
+  it("reports a timeout at the last valid clock moment and omits the retry beyond it", async () => {
+    const latest = new Date(8_640_000_000_000_000);
+    // The full service wait can elapse here, but the delay before retrying cannot.
+    const deadline = new Date(latest.getTime() - 10_000);
+    const f = fixture();
+    const record = owe(f, "owed", deadline);
+    const hung = Promise.withResolvers<undefined>();
+    f.light.undo.mockReturnValue(hung.promise);
+    const running = f.mount(undefined, deadline);
+    try {
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(running.nextDue()).toEqual(latest);
+      await wake(running);
+      expect(running.clock).toEqual(latest);
+      expect(f.light.signals[0]?.aborted).toBe(true);
+      expect(running.nextDue()).toBeUndefined();
+      running.advanceTo(latest);
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(running.nextDue()).toBeUndefined();
+    } finally { running.stop(); hung.resolve(undefined); }
+  });
+
   it("runs while an exclusive key group and ordinary scheduled work are open", async () => {
     const f = fixture();
     owe(f);
