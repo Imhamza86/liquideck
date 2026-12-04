@@ -1650,8 +1650,7 @@ class Running {
     if (startPage === undefined) throw new Error("A deck needs at least one page.");
     this.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
-    this.checkDueSources();
-    this.checkUndoSlots();
+    this.checkRegisteredSources();
     this.checkPresses();
     const sink = logSink(options);
     const secretReads = logSecretReads(options.world.secrets, sink);
@@ -2572,12 +2571,10 @@ class Running {
 
   /**
    * Refuse a source whose name another source or feed of the deck already has
-   * (in the deck, or in `pending`, the names an unperformed set would add).
-   * This is the one copy of that rule: reading a source and admitting an
-   * expected change both call it, so neither leaves a name claimed by a source
-   * that was refused.
+   * (in the deck, or among the `pending` names under validation). Registration
+   * and expected changes can check a group before claiming names or reading.
    */
-  private refuseClashingName(source: Source<unknown>, pending?: Map<string, Source<unknown>>): void {
+  private refuseClashingName(source: Source<unknown>, pending?: ReadonlyMap<string, Source<unknown>>): void {
     assertListedDue(this.spec.dueSources ?? [], source);
     const named = this.sourceNames.get(source.name) ?? pending?.get(source.name);
     if (named !== undefined && named !== source) {
@@ -2899,27 +2896,25 @@ class Running {
 
   // ------------------------------------------------------------ due work
 
-  /** Validate the complete membership list before any registered source begins loading. */
-  private checkDueSources(): void {
-    const names = new Set<string>();
+  /** Validate both registration lists before loading because they share one source namespace. */
+  private checkRegisteredSources(): void {
+    const dueNames = new Map<string, Source<unknown>>();
     for (const source of this.spec.dueSources ?? []) {
-      if (this.dueEntries.has(source) || names.has(source.name)) throw new Error(`The deck's dueSources lists ${source.name} more than once or repeats its name.`);
+      if (this.dueEntries.has(source) || dueNames.has(source.name)) throw new Error(`The deck's dueSources lists ${source.name} more than once or repeats its name.`);
       const definition = sourceInternals(source);
       if (definition.kind !== "kept" || definition.due === undefined) throw new TypeError(`${source.name} in dueSources must be a kept source with due work.`);
-      names.add(source.name);
+      dueNames.set(source.name, source);
       this.dueEntries.set(source, { source, attempted: new Set(), version: -1, failure: undefined, description: undefined, piece: undefined, checked: false, dirtyExternal: false, externalMoment: undefined, holds: [] });
     }
-  }
 
-  /** Validate every slot before loading any, so one saved name has exactly one recovery action. */
-  private checkUndoSlots(): void {
-    const names = new Set<string>();
+    const undoNames = new Set<string>();
     for (const slot of this.spec.undos ?? []) {
       const { source, action } = undoRegistrationOf(slot);
-      if (names.has(source.name)) {
+      if (undoNames.has(source.name)) {
         throw new Error(`The deck's undos lists ${source.name} more than once or repeats its name.`);
       }
-      names.add(source.name);
+      this.refuseClashingName(source, dueNames);
+      undoNames.add(source.name);
       this.undoEntries.set(source, action);
     }
   }

@@ -452,6 +452,22 @@ describe("automatic undo", () => {
     expect(f.writes).toHaveLength(0);
   });
 
+  it("rejects a name shared by a due source and an undo slot before touching storage", () => {
+    const due = defineKeptSource({ name: "light", shape: {}, initial: {}, due: () => undefined });
+    const slot = defineUndo({ name: "light", shape: {}, start: vi.fn(), undo: vi.fn() });
+    const kept = {
+      read: vi.fn(() => Promise.resolve(undefined)),
+      write: vi.fn(() => Promise.resolve()),
+      writeDurably: vi.fn(() => Promise.resolve()),
+    } satisfies KeptStore;
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], dueSources: [due], undos: [slot] });
+    expect(() => mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept }) }))
+      .toThrow('Two sources or feeds are named "light". Give each source and feed its own name.');
+    expect(kept.read).not.toHaveBeenCalled();
+    expect(kept.write).not.toHaveBeenCalled();
+    expect(kept.writeDurably).not.toHaveBeenCalled();
+  });
+
   it("rejects a kept source in the undo list before loading any slot", () => {
     const f = fixture();
     const read = vi.fn((name: string) => f.store.read(name));
