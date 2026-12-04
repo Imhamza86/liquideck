@@ -88,6 +88,7 @@ port.on("message", (message: ToWorker) => {
   else if (message.type === "invalidateKeptReceipt") {
     receiptEvidence.invalidated = true;
     hosted?.invalidateKeptReceipt();
+    kept?.confirmProtectedAccess();
   }
   else if (message.type === "release") {
     // The ordered host drain has ended. Stop fences further body writes and

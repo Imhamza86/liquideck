@@ -301,7 +301,7 @@ export class DeckWorker {
   /** Confirmed release or successful native termination fences this writer; a timed-out join does neither. */
   get filesRevoked(): boolean { return this.revoked; }
 
-  /** File provenance is invalidated after an uncertain writer finally stops, without rewriting held values. */
+  /** Confirmation opens protected slots and invalidates earlier ordinary file evidence. */
   invalidateKeptReceipt(): void {
     if (!this.healthy) return;
     try { this.send({ type: "invalidateKeptReceipt" }); }
@@ -902,8 +902,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
       uncertainWriters.add(worker);
       void worker.revocation.then(() => {
         uncertainWriters.delete(worker);
-        // Confirmation forbids later old writes, but cannot certify a successor
-        // save made before it. Resume evidence only from later successful saves.
+        // All old writers are fenced. A successor can open protected slots
+        // now, while ordinary saves made during uncertainty remain unproven.
         if (uncertainWriters.size !== 0) return;
         // During replay active can be the candidate while accepted is still
         // its predecessor. Both must discard pre-confirmation evidence; an
@@ -1298,8 +1298,8 @@ export async function startShell(app: StreamDeckApp, options: ShellOptions): Pro
     // Post-commit cleanup never retires the active worker: only a predecessor
     // this activation retired is retired, never one re-acknowledged in place.
     // File readiness is independent of reaction commitment and ordinary input.
-    // The successor reads only after the predecessor's bounded drain/release;
-    // an unconfirmed old writer makes the entire profile's evidence unknown.
+    // The successor reads ordinary files after the bounded drain/release.
+    // Its protected files wait for all earlier writers to be fenced.
     const committedCandidate = isCommitted() ? candidate : undefined;
     const handOver = committedCandidate === undefined ? undefined : (async () => {
       const release = await released;

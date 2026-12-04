@@ -14,16 +14,106 @@
  * @see ../../../../docs/kept-sources.md
  */
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile, chmod } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { defineDeck, defineUndo, liveWorld, mountDeck, noSecrets, page, STREAM_DECK_PLUS_XL } from "@liquideck/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RELEASED, keptFileStem, keptFiles, keptFolder } from "../../src/live/kept-files.js";
 import { userHome } from "../../src/live/user-home.js";
 
 const cleanup: string[] = [];
-afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.mocked(open).mockReset();
+  vi.mocked(rename).mockReset();
+  for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true });
+});
+
+vi.mock("node:fs/promises", async importOriginal => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...real, open: vi.fn(real.open), rename: vi.fn(real.rename) };
+});
+
+/** Protected replacements use the same ownership barrier and a separate file name. */
+it("publishes an undo into a new profile and refuses durable writes after release", async () => {
+  const home = dirname(await folder());
+  const profileName = "kept-deck";
+  const directory = keptFolder(home, profileName);
+  const files = keptFiles(directory, { home, profileName });
+  const record = '{"pending":{"id":"one"}}';
+  const publish = files.storage.writeDurably?.("light.undo", record, undefined);
+  expect(publish).toBeDefined();
+  expect(await readdir(home)).toEqual([]);
+  files.hold(true);
+  await publish;
+  expect(await files.storage.read("light.undo")).toBe(record);
+  await expect(files.storage.writeDurably?.("light.undo", '{}', undefined)).rejects.toThrow(/changed/);
+  await expect(files.storage.write("light.undo", '{}')).rejects.toThrow(/protected/);
+  await files.storage.write("light", '{}');
+  expect((await readdir(directory)).sort()).toEqual(["light.json", "light.undo.json"]);
+  await files.release();
+  const clear = files.storage.writeDurably?.("light.undo", '{}', record);
+  await expect(clear).rejects.toThrow(RELEASED);
+  expect(await files.storage.read("light.undo")).toBe(record);
+});
+
+it("refuses a protected write while an outgoing completion is still able to publish", async () => {
+  const directory = await folder();
+  const outgoing = keptFiles(directory);
+  const incoming = keptFiles(directory);
+  const paused = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const { rename: actualRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const name = "light.undo";
+  const old = '{"pending":{"id":"old"}}';
+  outgoing.hold(true);
+  await outgoing.storage.writeDurably?.(name, old, undefined);
+  vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+    paused.resolve(undefined);
+    await resume.promise;
+    await actualRename(from, to);
+  });
+  const completion = outgoing.storage.writeDurably?.(name, '{}', old);
+  await paused.promise;
+  const release = outgoing.release();
+  try {
+    incoming.hold(false);
+    await expect(incoming.storage.writeDurably?.(name, '{}', old)).rejects.toThrow(/previous.*writer/i);
+    expect(await readFile(join(directory, name + ".json"), "utf8")).toBe(old);
+    await incoming.storage.write("ordinary", '{}');
+    expect(await incoming.storage.read("ordinary")).toBe('{}');
+  } finally {
+    resume.resolve(undefined);
+    await Promise.all([completion, release, incoming.release()]);
+  }
+});
+
+it.each(["file", "directory"])("grants no start permission when the %s flush fails", async phase => {
+  const directory = await folder();
+  const files = keptFiles(directory);
+  files.hold(true);
+  const { open: actualOpen } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+    const handle = await actualOpen(path, flags, mode);
+    if (phase === "file" ? flags === "wx" : path === directory) {
+      vi.spyOn(handle, "sync").mockRejectedValueOnce(new Error("injected flush failure"));
+    }
+    return handle;
+  });
+  const start = vi.fn();
+  const slot = defineUndo({ name: "light", shape: {}, start, undo: () => undefined });
+  const at = new Date("2026-11-02T12:00:00Z");
+  const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])] });
+  const running = mountDeck(deck, { at, world: liveWorld({ secrets: noSecrets, kept: files.storage }), log: () => undefined });
+  try {
+    running.perform(slot.start({}, at));
+    await expect.poll(() => running.read(slot.source)).toMatchObject({ stale: true, expected: false });
+    expect(start).not.toHaveBeenCalled();
+    const visible = await files.storage.read("light.undo");
+    expect(visible !== undefined).toBe(phase === "directory");
+  } finally { running.stop(); await files.release(); }
+});
 
 /** An empty temporary folder standing in for a profile's kept-data folder. */
 async function folder(): Promise<string> {

@@ -26,8 +26,9 @@ export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { read
  * first `retire` request, then release stops core before revoking file access.
  * `released` carries source-bound saved revisions independently of the frozen
  * reaction frontier; `hold` forwards them before kept reads. `invalidateKeptReceipt`
- * discards earlier file evidence after an uncertain old writer finally stops.
- * It changes no held data and dispatches no repair save. `commit` starts the candidate's reactions
+ * discards earlier ordinary file evidence after all uncertain writers stop
+ * and opens the protected slots for their first read. It changes no held
+ * ordinary data and dispatches no repair save. `commit` starts the candidate's reactions
  * after the predecessor answers `retire`, independently of that later
  * kept-data hand-over. Retirement retires reactions without aborting explicit
  * work and returns their observations plus the per-source held/saved revision

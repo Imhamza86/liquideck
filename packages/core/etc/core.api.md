@@ -218,6 +218,15 @@ export function defineSource<const Shape extends DataShape, const Secret extends
 export function defineStyle<RoleName extends string, Look>(roles: Roles<RoleName>, spec: StyleSpec<RoleName, Look>): Style;
 
 // @public
+export function defineUndo<const Shape extends DataShape, const Secret extends string = never>(spec: {
+    readonly name: string;
+    readonly shape: Shape;
+    readonly secrets?: readonly Secret[];
+    readonly start: (record: UndoRecord<DataOf<Shape>>, context: RunContext<Secret>) => void | Promise<void>;
+    readonly undo: (record: UndoRecord<DataOf<Shape>>, context: RunContext<Secret>) => void | Promise<void>;
+}): Undo<DataOf<Shape>>;
+
+// @public
 export function describeDeck(deck: Deck): DeckDescription;
 
 // @public
@@ -457,6 +466,7 @@ export interface KeptStore {
     canRetryRead?(): boolean;
     read(name: string): Promise<string | undefined>;
     write(name: string, text: string): Promise<void>;
+    writeDurably?(name: string, text: string, previous: string | undefined): Promise<void>;
 }
 
 // @public
@@ -860,6 +870,24 @@ export interface TreeProjection {
 }
 
 // @public
+export interface Undo<Data> {
+    readonly source: Source<{
+        readonly pending?: UndoRecord<Data> | undefined;
+    }> & {
+        readonly patch: never;
+    };
+    start(data: Data, at: Date): ActionDo;
+    undo(id: string): ActionDo;
+}
+
+// @public
+export interface UndoRecord<Data> {
+    readonly at: Date;
+    readonly data: Data;
+    readonly id: string;
+}
+
+// @public
 export interface View {
     data<Data>(source: Source<Data>): Reading<Data>;
     readonly now: Date;
@@ -887,6 +915,7 @@ export interface World {
     connect(source: Feed<unknown>, connection: Connection): Promise<void>;
     fetch(source: Source<unknown>, reads: Pick<FetchContext<never>, "read">): Promise<unknown>;
     keep(source: KeptSource<unknown>, data: unknown): Promise<void>;
+    keepUndo?(source: KeptSource<unknown>, data: unknown, previousId: string | null): Promise<void>;
     load(source: KeptSource<unknown>): Promise<unknown>;
     perform(request: RunRequest): Promise<Effects | undefined>;
     readonly secrets: SecretStore;
