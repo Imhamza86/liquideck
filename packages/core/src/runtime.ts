@@ -990,8 +990,8 @@ interface KeptSave {
 }
 
 /** A press's change to a kept source that may still be taken back: one per kept source the press changed, however many changes it made to it. */
-interface TakeBack {
-  readonly state: SourceState;
+interface TakeBack<State = SourceState> {
+  readonly state: State;
   /** The value from just before the press. */
   readonly before: unknown;
   /** The press's result, so each changed field can be compared against what is held now. */
@@ -1406,29 +1406,135 @@ function ownField(record: Readonly<Record<string, unknown>>, field: string): unk
   return Object.hasOwn(record, field) ? record[field] : undefined;
 }
 
+/** The matching fields that can be taken back, and the counts used to report the outcome. */
+interface FieldRestoration {
+  /** A replacement is produced only for a restoration with at least one matching field. */
+  readonly value: Record<string, unknown> | undefined;
+  /** The number of top-level fields whose values the press changed. */
+  readonly changed: number;
+  /** The number still matching the press's written values. */
+  readonly restored: number;
+}
+
 /**
  * Restore a press's still-matching changed fields without touching other
- * current fields. Nested values are indivisible. Undefined means no field
- * can be taken back, so the caller need not make another kept write.
+ * current fields. Nested values are indivisible. Live take-back requires
+ * records, while readiness and reporting can skip a non-record triple.
+ * Reporting only compares fields the press changed, so a log callback's
+ * edits to unrelated current fields cannot affect the count.
  */
-function restoreFields(before: Readonly<Record<string, unknown>>, written: Readonly<Record<string, unknown>>, current: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
-  const restored = { ...current };
+function restoreFields(before: unknown, written: unknown, current: unknown, mode: "restore" | "preview" | "report"): FieldRestoration {
+  if (!isPlainRecord(before) || !isPlainRecord(written) || !isPlainRecord(current)) {
+    if (mode !== "restore") return { value: undefined, changed: 0, restored: 0 };
+    throw new TypeError("Kept-source data must be a plain object.");
+  }
+  const value = mode === "report" ? undefined : { ...current };
   // Null-prototype records must not acquire inherited fields during a
   // take-back. The spread supplies fresh, writable own data properties.
-  const prototype: unknown = Object.getPrototypeOf(current);
-  if (prototype === null) Object.setPrototypeOf(restored, null);
-  let changed = false;
+  if (value !== undefined && Object.getPrototypeOf(current) === null) Object.setPrototypeOf(value, null);
+  let changed = 0;
+  let restored = 0;
   for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
     const oldValue = ownField(before, field);
     const writtenValue = ownField(written, field);
-    if (sameValue(oldValue, writtenValue) || !sameValue(ownField(current, field), writtenValue)) continue;
+    if (sameValue(oldValue, writtenValue)) continue;
+    changed += 1;
+    if (!sameValue(ownField(current, field), writtenValue)) continue;
+    restored += 1;
+    if (value === undefined) continue;
     // Preserve optional-field absence and make every name an own data
     // property, including __proto__, rather than invoking a prototype setter.
-    if (Object.hasOwn(before, field)) Object.defineProperty(restored, field, { value: oldValue, enumerable: true, configurable: true, writable: true });
-    else Reflect.deleteProperty(restored, field);
-    changed = true;
+    if (Object.hasOwn(before, field)) Object.defineProperty(value, field, { value: oldValue, enumerable: true, configurable: true, writable: true });
+    else Reflect.deleteProperty(value, field);
   }
-  return changed ? restored : undefined;
+  return { value: restored === 0 ? undefined : value, changed, restored };
+}
+
+/** The source data and shape needed to plan kept changes independently of the running deck. */
+interface KeptPlanState {
+  readonly value: unknown;
+  /** Other sources take overlays instead of kept changes. */
+  readonly kept: { readonly internals: Pick<KeptInternals, "schema"> } | undefined;
+}
+
+/** An admitted patch or body write awaiting validation against the value it would receive. */
+interface KeptChange<State> {
+  readonly state: State;
+  readonly change: (data: unknown) => unknown;
+}
+
+/** A run contributes its still-open expectations in the order they were written. */
+interface KeptPlanRun<State> {
+  readonly takeBacks: readonly TakeBack<State>[];
+}
+
+/** The outcome of one take-back, including attempts that will make no write. */
+interface PlannedRestoration<State> extends FieldRestoration {
+  readonly takeBack: TakeBack<State>;
+}
+
+/** Read this step's value, falling back to earlier readiness steps and then the held value. */
+function plannedValue<State extends KeptPlanState>(state: State, values: ReadonlyMap<State, unknown>, preview?: ReadonlyMap<State, unknown>): unknown {
+  if (values.has(state)) return values.get(state);
+  return preview?.has(state) === true ? preview.get(state) : state.value;
+}
+
+/** Each cancellation sees what earlier cancellations would restore, in their commit order. */
+function planTakeBacks<State extends KeptPlanState>(runs: readonly KeptPlanRun<State>[], preview?: ReadonlyMap<State, unknown>): {
+  readonly values: Map<State, unknown>;
+  readonly restorations: readonly PlannedRestoration<State>[];
+} {
+  const values = new Map<State, unknown>();
+  const restorations: PlannedRestoration<State>[] = [];
+  for (const run of runs) {
+    for (const takeBack of run.takeBacks) {
+      const { state, before, written } = takeBack;
+      const result = restoreFields(before, written, plannedValue(state, values, preview), preview === undefined ? "restore" : "preview");
+      if (result.value !== undefined) values.set(state, result.value);
+      restorations.push({ takeBack, ...result });
+    }
+  }
+  return { values, restorations };
+}
+
+/** Apply one updater and retain shape diagnostics for the caller that reports the refusal. */
+function keptChange(state: KeptPlanState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | Refusal {
+  let next: unknown;
+  try {
+    next = change(value);
+  } catch (error) {
+    return refusal(refusalMessage(error));
+  }
+  const violations = state.kept === undefined ? [] : keptDiagnostics(state.kept.internals.schema, next);
+  if (violations.length === 0) return { value: normalizeKept(next) };
+  return refusal(composeDiagnostic("a write outside its shape was refused: ", joinDiagnostics(violations, "; ")));
+}
+
+/** The values this step would replace, and the before/written pair of each source it explicitly changes. */
+interface KeptChangePlan<State> {
+  readonly values: ReadonlyMap<State, unknown>;
+  readonly changes: ReadonlyMap<State, TakeBack<State>>;
+}
+
+/**
+ * Simulate cancellation, then check each change against the value it would receive.
+ * A readiness preview supplies values from earlier effects in the set. The
+ * returned pairs describe this step only, and no plan cancels a run or writes data.
+ * @internal
+ */
+export function planKeptChanges<State extends KeptPlanState>(runs: readonly KeptPlanRun<State>[], ordered: readonly KeptChange<State>[], preview?: ReadonlyMap<State, unknown>): KeptChangePlan<State> | { readonly state: State; readonly refusal: Refusal } {
+  const { values } = planTakeBacks(runs, preview);
+  const changes = new Map<State, TakeBack<State>>();
+  for (const { state, change } of ordered) {
+    if (state.kept === undefined) continue;
+    const value = plannedValue(state, values, preview);
+    const next = keptChange(state, value, change);
+    if ("refused" in next) return { state, refusal: next };
+    const previous = changes.get(state);
+    changes.set(state, { state, before: previous === undefined ? value : previous.before, written: next.value });
+    values.set(state, next.value);
+  }
+  return { values, changes };
 }
 
 /** Validate an obligation without consuming its attempt or losing its method receiver. */
@@ -3094,35 +3200,23 @@ class Running {
       if (state.kept?.status === "unreadable") return unreadable(state);
     }
     const values = new Map<SourceState, unknown>();
-    const siblings = new Map<GroupInternals, readonly TakeBack[]>();
+    const siblings = new Map<GroupInternals, KeptPlanRun<SourceState>>();
     for (const { effect, expected } of admitted) {
       const target = doTarget(effect);
       if (target.kind !== "action") continue;
+      let superseded: readonly KeptPlanRun<SourceState>[] = [];
       if (target.group.exclusive) {
         // Simulate sibling take-back as well as any still-open predecessor
         // from this piece, so validation sees dispatch's actual starting data.
-        const prior = siblings.get(target.group) ?? [...this.held].filter(run => run.target.group === target.group && run.status === "open").flatMap(run => run.takeBacks);
-        for (const takeBack of prior) {
-          const current = values.has(takeBack.state) ? values.get(takeBack.state) : takeBack.state.value;
-          if (isPlainRecord(takeBack.before) && isPlainRecord(takeBack.written) && isPlainRecord(current)) {
-            const restored = restoreFields(takeBack.before, takeBack.written, current);
-            if (restored !== undefined) values.set(takeBack.state, restored);
-          }
-        }
+        const prior = siblings.get(target.group) ?? {
+          takeBacks: [...this.held].filter(run => run.target.group === target.group && run.status === "open").flatMap(run => run.takeBacks),
+        };
+        superseded = [prior];
       }
-      const changes = new Map<SourceState, { readonly before: unknown; written: unknown }>();
-      for (const { source, change } of expected) {
-        const state = this.sourceState(source);
-        if (state.kept === undefined) continue;
-        const value = values.has(state) ? values.get(state) : state.value;
-        const next = this.keptChange(state, value, change);
-        if ("refused" in next) throw refusalError(prefixRefusal(`${source.name}: `, next));
-        const existing = changes.get(state);
-        if (existing === undefined) changes.set(state, { before: value, written: next.value });
-        else existing.written = next.value;
-        values.set(state, next.value);
-      }
-      if (target.group.exclusive) siblings.set(target.group, [...changes].map(([state, value]) => ({ state, ...value })));
+      const plan = planKeptChanges(superseded, expected.map(({ source, change }) => ({ state: this.sourceState(source), change })), values);
+      if ("refusal" in plan) throw refusalError(prefixRefusal(`${plan.state.source.name}: `, plan.refusal));
+      for (const [state, value] of plan.values) values.set(state, value);
+      if (target.group.exclusive) siblings.set(target.group, { takeBacks: [...plan.changes.values()] });
     }
     return undefined;
   }
@@ -3507,19 +3601,11 @@ class Running {
     // is cancelled or written: a refused press leaves everything as it was.
     const kept = [...new Set(expected.filter(({ source }) => sourceInternals(source).kind === "kept").map(({ source }) => this.sourceState(source)))];
     const overtaken = operation.due === undefined ? this.dueRunsOvertaken(kept, arrivedAt, superseded) : [];
-    const after = new Map(this.takeBackWrites([...superseded, ...overtaken]).map(({ state, value }) => [state, value]));
-    const values = new Map<SourceState, unknown>();
-    for (const { source, change } of expected) {
-      const state = this.sourceState(source);
-      if (state.kept === undefined) continue;
-      const value = values.has(state) ? values.get(state) : after.has(state) ? after.get(state) : state.value;
-      const next = this.keptChange(state, value, change);
-      if ("refused" in next) {
-        logRefusal(this.log, prefixRefusal(`${target.name} was not performed: ${source.name}: `, next));
-        this.endOperation(operation);
-        return;
-      }
-      values.set(state, next.value);
+    const plan = planKeptChanges([...superseded, ...overtaken], expected.map(({ source, change }) => ({ state: this.sourceState(source), change })));
+    if ("refusal" in plan) {
+      logRefusal(this.log, prefixRefusal(`${target.name} was not performed: ${plan.state.source.name}: `, plan.refusal));
+      this.endOperation(operation);
+      return;
     }
     for (const each of superseded) {
       const sameSet = operation.due !== undefined && each.operation.due === operation.due;
@@ -3533,14 +3619,16 @@ class Running {
     if (target.group.exclusive) this.dropHeldWrites(target.group, arrivedAt);
     // Complete the validated cancellations before any expected source is
     // written. A piece can have expected fields on several of these sources.
-    for (const state of values.keys()) if (operation.due === undefined) this.overtakeDueWrites(state, arrivedAt);
+    for (const state of plan.changes.keys()) if (operation.due === undefined) this.overtakeDueWrites(state, arrivedAt);
     const run: Run = { target, action: target.name, status: "open", settled: false, overlays: [], followOn: doFollowOn(effect), takeBacks: [], finishedAt: undefined, controller: new AbortController(), operation };
-    for (const [state, next] of values) {
+    for (const { state, written } of plan.changes.values()) {
       const hold = state.kept;
       if (hold === undefined) continue;
+      // Cancellation and earlier saves can run callbacks. Take-back owns
+      // the value actually displaced by this write, at the point it happens.
       const before = state.value;
-      void this.keepValue(state, next);
-      const takeBack: TakeBack = { state, before, written: next };
+      void this.keepValue(state, written);
+      const takeBack: TakeBack = { state, before, written };
       run.takeBacks.push(takeBack);
       hold.takeBacks.add(takeBack);
     }
@@ -3700,17 +3788,7 @@ class Running {
   }
 
   /** A change applied to kept data, checked against the shape: the new value, or why it is refused. */
-  private keptChange(state: SourceState, value: unknown, change: (data: unknown) => unknown): { readonly value: unknown } | Refusal {
-    let next: unknown;
-    try {
-      next = change(value);
-    } catch (error) {
-      return refusal(refusalMessage(error));
-    }
-    const violations = state.kept === undefined ? [] : keptDiagnostics(state.kept.internals.schema, next);
-    if (violations.length === 0) return { value: normalizeKept(next) };
-    return refusal(composeDiagnostic("a write outside its shape was refused: ", joinDiagnostics(violations, "; ")));
-  }
+  private readonly keptChange = keptChange;
 
   /** What a kept source holds, once loaded: a run's and a fetch's `read`. */
   private readKept(source: Source<unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -3881,15 +3959,14 @@ class Running {
       }
       // Validate against the same restored fields that cancellation will
       // keep. Invalid changes leave the due piece and its requests untouched.
-      const after = new Map(this.takeBackWrites(this.dueRunsOvertaken([state], calledAt)).map(({ state: restored, value }) => [restored, value]));
-      const next = this.keptChange(state, after.has(state) ? after.get(state) : state.value, change);
-      if ("refused" in next) {
-        fail(prefixRefusal(`${source.name}: `, next));
+      const plan = planKeptChanges(this.dueRunsOvertaken([state], calledAt), [{ state, change }]);
+      if ("refusal" in plan) {
+        fail(prefixRefusal(`${source.name}: `, plan.refusal));
         return;
       }
       for (const takeBack of run.takeBacks.filter((each) => each.state === state)) this.endTakeBack(run, takeBack);
       this.overtakeDueWrites(state, calledAt);
-      void this.keepValue(state, next.value).then(() => { resolve(); });
+      void this.keepValue(state, plan.values.get(state)).then(() => { resolve(); });
       // The enclosing operation or due check settles its reactions once its
       // changes are complete; a standalone write must wake the deck itself.
       if (!this.stopped && this.operation === undefined && !this.checkingDue) this.notify();
@@ -4174,65 +4251,32 @@ class Running {
 
   /** A run failed or was superseded: restore only its changed fields that still equal what it wrote. */
   private takeBack(run: Run, failure?: string): void {
-    const writes = this.takeBackWrites([run]);
+    const { restorations } = planTakeBacks([run]);
     const piece = run.operation.due;
     if (piece !== undefined && failure !== undefined) {
-      for (const takeBack of run.takeBacks) {
-        const { before, written, state } = takeBack;
-        let changed = 0;
-        let restored = 0;
-        if (isPlainRecord(before) && isPlainRecord(written) && isPlainRecord(state.value)) {
-          for (const field of new Set([...Object.keys(before), ...Object.keys(written)])) {
-            if (sameValue(ownField(before, field), ownField(written, field))) continue;
-            changed += 1;
-            if (sameValue(ownField(state.value, field), ownField(written, field))) restored += 1;
-          }
-        }
-        const disposition = restored === 0 ? "no changed fields restored" : restored === changed ? "all changed fields restored" : "some changed fields restored";
-        this.dueLog(piece, `${run.action} failed: ${failure}; take-back of ${state.source.name}: ${disposition} in memory`, true);
+      for (const [index, planned] of restorations.entries()) {
+        // A log callback can change later sources, including making a field
+        // unreadable. Each recount is independent of the planned take-back.
+        this.settleStep(() => {
+          const { before, written, state } = planned.takeBack;
+          const { changed, restored } = index === 0 ? planned : restoreFields(before, written, state.value, "report");
+          const disposition = restored === 0 ? "no changed fields restored" : restored === changed ? "all changed fields restored" : "some changed fields restored";
+          this.dueLog(piece, `${run.action} failed: ${failure}; take-back of ${state.source.name}: ${disposition} in memory`, true);
+        });
       }
       if (!run.takeBacks.some(takeBack => takeBack.state.source === piece.entry.source)) {
         this.dueLog(piece, `${run.action} failed: ${failure}; take-back of ${piece.entry.source.name}: no expected change`, true);
       }
     }
     for (const takeBack of [...run.takeBacks]) this.endTakeBack(run, takeBack);
-    for (const { state, value } of writes) {
+    for (const { takeBack: { state }, value } of restorations) {
+      if (value === undefined) continue;
       if (piece !== undefined) this.carryOwnProgress(piece, state, value);
       const observe = piece === undefined || failure === undefined ? undefined : (outcome: SaveOutcome) => {
         if (!outcome.kept) this.dueLog(piece, `take-back of ${state.source.name} was not kept: ${outcome.why ?? "the save did not complete"}`, true);
       };
       void this.keepValue(state, value, observe);
     }
-  }
-
-  /**
-   * The writes that taking back these runs, in turn, would make, without
-   * making them. A plain record's changed top-level fields return to their
-   * values before the press only while they still deeply equal what it
-   * wrote. Nested values are indivisible. Other fields retain their current
-   * values. Admitted kept values are plain records with independent
-   * top-level fields.
-   *
-   * Every planned write supplies the value for the next
-   * run, matching successive `takeBack` calls during exclusive supersession.
-   * Preflight must see the same data that actual supersession will keep.
-   */
-  private takeBackWrites(runs: readonly Run[]): readonly { readonly state: SourceState; readonly value: unknown }[] {
-    const after = new Map<SourceState, Readonly<Record<string, unknown>>>();
-    const planned: { readonly state: SourceState; readonly value: unknown }[] = [];
-    for (const run of runs) {
-      for (const { state, before, written } of run.takeBacks) {
-        const current = after.get(state) ?? state.value;
-        // SourceState also serves fetched data. Kept initialization, load
-        // and write admission guarantee these generic values are records.
-        if (!isPlainRecord(before) || !isPlainRecord(written) || !isPlainRecord(current)) throw new TypeError("Kept-source data must be a plain object.");
-        const value = restoreFields(before, written, current);
-        if (value === undefined) continue;
-        planned.push({ state, value });
-        after.set(state, value);
-      }
-    }
-    return planned;
   }
 
   /** A run worked: its press's changes stay kept and can no longer be taken back. */
