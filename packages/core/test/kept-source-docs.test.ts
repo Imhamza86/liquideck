@@ -10,10 +10,11 @@
  * @see ../../../docs/research/kept-sources.md §1 (the name's cost) and §3 (what survives what)
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-const entry = new URL("../src/index.ts", import.meta.url).pathname;
+const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 
 const program = ts.createProgram([entry], { strict: true, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2024, jsx: ts.JsxEmit.ReactJSX, jsxImportSource: "@liquideck/core", noEmit: true });
 const checker = program.getTypeChecker();

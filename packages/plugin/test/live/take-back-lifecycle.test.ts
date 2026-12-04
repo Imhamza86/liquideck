@@ -7,6 +7,7 @@
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { emulateStreamDeckApp, profileLayout, type EmulatedStreamDeckApp } from "@liquideck/stream-deck-app";
 import { afterEach, expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ import { freezeRetirement } from "./retirement-clock.js";
 useTemporaryHome();
 
 /** Installed workspace dependencies are reused without fetching packages. */
-const sample = new URL("../../../../examples/sample-deck", import.meta.url).pathname;
+const sample = fileURLToPath(new URL("../../../../examples/sample-deck", import.meta.url));
 /** Stable profile identity keeps successive builds on the same data file. */
 const PROFILE = "take-back";
 /** Worker execution needs only system commands; all inputs are local files. */
