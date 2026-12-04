@@ -72,15 +72,11 @@
  */
 import { keptReceiptOf, decodeKeptReceipt, type KeptReceipt, type RetirementReport, historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
 import { doFollowOn, doPayload, doTarget, effectsOf, type ActionTarget, type DoTarget, type GroupInternals, type RunContext } from "./actions.js";
-import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
-import { controlSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
-import { isMoving, nextMotionStart, poseSignature } from "./draw/motion.js";
-import { styleFunctions, type StyleFunctions } from "./draw/style.js";
-import { keySvg, stripSliceSvg, svgDataUrl } from "./draw/svg.js";
-import { textsOf } from "./draw/texts.js";
-import type { Node } from "./draw/tree.js";
+import { BEAT_MS, beatAtOrAfter, beatAtOrBefore, earliest, snapToBeat } from "./clock.js";
+import { controlSpec, type Key, type KeySpec, type Press } from "./controls.js";
 import { assertListedDue } from "./due-registration.js";
-import { DEVICE, deckSpec, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
+import { deckSpec, type Deck, type DeckSpec, type DialNumber } from "./layout.js";
+import { DeckDrawing, type ShownControl } from "./runtime-drawing.js";
 import { DeckLayout, type ClaimedAction, type ControlAt } from "./runtime-layout.js";
 import { newDeps, type Deps, type Tracked } from "./runtime-view.js";
 import { reactionDefinition, type ReactionSpec } from "./reaction.js";
@@ -95,11 +91,15 @@ import { diagnosticOf } from "./diagnostic-error.js";
 import { isRefusalError, logRefusal, prefixRefusal, refusal, refusalError, refusalForLog, refusalMessage, refusalText, refusalValue, thrownRefusal, type Refusal } from "./refusal.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type StateDefinition } from "./state.js";
-import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
+import { HOLD_MS, controlId, type Control, type Frame } from "./surface.js";
+import { sameValue } from "./same-value.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
 import { pendingUndo } from "./undo.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
+
+export type { ShownControl } from "./runtime-drawing.js";
+export { sameValue } from "./same-value.js";
 
 /**
  * How a deck is mounted.
@@ -338,23 +338,6 @@ export interface MountOptions {
    * learns of such changes only by calling `frame()` on its own schedule.
    */
   readonly changed?: () => void;
-}
-
-/**
- * What a control shows now.
- *
- * @public
- */
-export interface ShownControl {
-  /**
-   * Its tree after the style, with animations as declared; `null` is blank.
-   * A test compares a picture drawn by the parts with the part's own tree,
-   * whole, and passes a picture the parts do not draw to
-   * {@link projectTree}, which reduces it to a {@link TreeProjection}.
-   */
-  readonly shows: Node | null;
-  /** The words in its tree, in drawing order; empty for a blank control. */
-  readonly texts: readonly string[];
 }
 
 /**
@@ -795,17 +778,6 @@ export interface MountedDeck {
 
 // ================================================================ internals
 
-/**
- * How many controls may move and still be drawn on every frame. Past it the
- * moving trees are drawn on the beat instead. The device check measured the
- * rule: with 36 keys, or 42 controls, moving at 16 frames a second ("over
- * cap → beat") the deck sent 288 and 336 images a second, kept every control
- * moving at about 12 a second, and left no backlog (drain 267 to 302 ms
- * against about 180 to 270 ms for one key). See
- * `findings/08-device-checks.md`, check 2.
- */
-const MOVING_PER_FRAME = Math.floor(IMAGES_PER_SECOND / (1000 / FRAME_MS));
-
 /** A reaction's entry history and tracked reading, private to one mount. */
 interface ReactionEntry {
   readonly name: string;
@@ -1188,12 +1160,6 @@ interface Timer {
   readonly reject: (reason: unknown) => void;
 }
 
-/** The earlier of two optional moments; `undefined` when neither is set. */
-function earliest(a: number | undefined, b: number | undefined): number | undefined {
-  if (a === undefined) return b;
-  return b === undefined || a <= b ? a : b;
-}
-
 /** Whether two places hold the same control, as {@link ControlAt} says. */
 function sameControl(a: ControlAt, b: ControlAt): boolean {
   switch (a.kind) {
@@ -1244,27 +1210,6 @@ interface Down<Pressed extends KeyPressed | DialPressed> {
   pressed: Pressed | undefined;
 }
 
-/** A cached drawing of one control. */
-interface Drawing extends Tracked {
-  /** What `read` returned, compared by value before `show` is called again. */
-  readonly it: unknown;
-  readonly tree: Node | null;
-  readonly role: string | undefined;
-  /** The tree after the style, for the look it was styled with. */
-  styled: { readonly lookVersion: number; readonly tree: Node | null } | undefined;
-}
-
-/** The image a control was last given, and what it was made from. */
-interface Rendered {
-  readonly styled: Node | null;
-  readonly layer: Node | null;
-  /** The moment a moving tree was evaluated at, or `undefined` for a still tree. */
-  readonly at: number | undefined;
-  /** Where a still tree's animations rested at the clock; empty for a moving tree. */
-  readonly rest: string;
-  readonly image: string;
-}
-
 /** An effect `admit` has passed, with the expected changes its action's `expect` gave (none for an effect that is not an action). Kept as a pair so performing can only use what was checked for that effect. */
 interface AdmittedEffect {
   readonly effect: Do;
@@ -1273,32 +1218,6 @@ interface AdmittedEffect {
 
 /** An abort's reason as the error `after` rejects with. */
 const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
-
-/** The six dials, in order. */
-const DIALS: readonly DialNumber[] = [1, 2, 3, 4, 5, 6];
-
-/**
- * Whether two values are the same by value: primitives by `Object.is`,
- * dates by their time, arrays element by element, plain objects key by key,
- * and anything else (a function, a class instance) by identity. What `read`
- * returns is compared this way, so a key whose read came to the same thing
- * is not shown again. Kept-field take-back uses the same comparison to
- * distinguish the press's value from a later different value.
- */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((each, index) => sameValue(each, b[index]));
-  }
-  if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
-}
 
 /** An absent optional field has no value; an inherited property is never kept data. */
 function ownField(record: Readonly<Record<string, unknown>>, field: string): unknown {
@@ -1417,6 +1336,8 @@ class Running {
   private readonly changed: () => void;
   /** The placements, open showings, and page and action name checks for this mount. */
   private readonly layout: DeckLayout;
+  /** The drawing caches and surface output for this mount. */
+  private readonly drawing: DeckDrawing;
   private readonly sourceStates = new Map<Source<unknown>, SourceState>();
   /** The source or feed each name has been read as, so two with one name are refused. */
   private readonly sourceNames = new Map<string, Source<unknown>>();
@@ -1430,21 +1351,10 @@ class Running {
   /** Writes held behind a waiting press of their run's exclusive group, in the order they were made. */
   private readonly heldWrites: HeldWrite[] = [];
   private readonly timers = new Set<Timer>();
-  private readonly keyDrawings = new WeakMap<Key, Drawing>();
-  private readonly dialDrawings = new Map<DialNumber, Drawing>();
-  private layerDrawing: Drawing | undefined;
-  private look: (Tracked & { readonly value: unknown }) | undefined;
-  private lookVersion = 0;
   /** Each key that is down, by control id: made at its down, replacing any earlier one, and taken at its release. */
   private readonly keyDowns = new Map<string, Down<KeyPressed>>();
   /** Each dial that is down, by its number, as `keyDowns` keeps keys. */
   private readonly dialDowns = new Map<DialNumber, Down<DialPressed>>();
-  /** Controls out of view on the device, whose images frames leave out. */
-  private readonly hidden = new Set<string>();
-  /** Controls whose image goes in the next frame whether or not it changed. */
-  private readonly resend = new Set<string>();
-  /** What each control was last given, by control id. */
-  private readonly rendered = new Map<string, Rendered>();
   /**
    * Counts up whenever something a view could read changed (a source, a
    * state, the page, the beat), so work done once per state of the deck
@@ -1528,6 +1438,13 @@ class Running {
     if (startPage === undefined) throw new Error("A deck needs at least one page.");
     this.layout.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
+    this.drawing = new DeckDrawing(spec, this.layout, {
+      clock: () => this.clock,
+      beat: () => this.beat(),
+      page: () => this.page,
+      view: (deps) => this.view(deps),
+      fresh: (read) => this.fresh(read),
+    });
     this.checkDueSources();
     this.layout.checkPresses();
     const sink = logSink(options);
@@ -1539,7 +1456,7 @@ class Running {
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
-      this.drawEverything();
+      this.drawing.drawEverything();
       this.readReactions(true, true);
       this.fireDue();
       // A feed can report empty data synchronously as it connects. Finish
@@ -1600,21 +1517,6 @@ class Running {
         consider(state.nextPollAt);
         consider(state.nextConnectAt);
       }
-    }
-    return next;
-  }
-
-  /**
-   * The earliest moment after the exact clock at which an animation in the
-   * trees last drawn starts, leaves a rest or jumps between held ends. It reads those trees and runs no deck code, so
-   * asking when the surface should next draw never runs a `show` or a style.
-   */
-  private nextAnimationStart(): number | undefined {
-    const now = new Date(this.clock);
-    let next: number | undefined;
-    for (const { styled, layer } of this.rendered.values()) {
-      next = earliest(next, nextMotionStart(styled, now));
-      next = earliest(next, nextMotionStart(layer, now));
     }
     return next;
   }
@@ -2240,6 +2142,15 @@ class Running {
 
   // ------------------------------------------------------------ the view
 
+  /** Whether something computed from the view would read the same now. */
+  private fresh(read: Tracked): boolean {
+    if (read.deps.now && read.beat !== this.beat()) return false;
+    if (read.deps.page && read.page !== this.page) return false;
+    for (const [source, version] of read.deps.sources) if (this.sourceState(source).version !== version) return false;
+    for (const [definition, version] of read.deps.states) if ((this.stateVersions.get(definition) ?? 0) !== version) return false;
+    return true;
+  }
+
   /**
    * A view of the deck now. Given `deps`, it records what it touched: the
    * clock and the page through their getters, so only a read marks them.
@@ -2608,7 +2519,7 @@ class Running {
         state.nextConnectAt = this.clock;
       }
     }
-    for (const id of this.rendered.keys()) this.resend.add(id);
+    this.drawing.resendRendered();
     this.fireDue();
   }
 
@@ -4213,189 +4124,6 @@ class Running {
     return admitted;
   }
 
-  // ------------------------------------------------------------ drawing
-
-  /** The deck's style's functions, or `undefined` for a deck without a style. */
-  private get style(): StyleFunctions | undefined {
-    return this.spec.style === undefined ? undefined : styleFunctions(this.spec.style);
-  }
-
-  /** The style's look for this frame, computed again only when what it read changed, and counted as new only when its value is. */
-  private currentLook(): unknown {
-    const style = this.style;
-    if (style === undefined) return undefined;
-    if (this.look !== undefined && this.fresh(this.look)) return this.look.value;
-    const deps = newDeps();
-    const value = inPhase({ kind: "drawing", what: "the style's look" }, () => style.look(this.view(deps)));
-    if (this.look === undefined || !sameValue(this.look.value, value)) this.lookVersion += 1;
-    this.look = { deps, beat: this.beat(), page: this.page, value };
-    return value;
-  }
-
-  /** Whether something computed from the view would read the same now. */
-  private fresh(drawn: Tracked): boolean {
-    if (drawn.deps.now && drawn.beat !== this.beat()) return false;
-    if (drawn.deps.page && drawn.page !== this.page) return false;
-    for (const [source, version] of drawn.deps.sources) if (this.sourceState(source).version !== version) return false;
-    for (const [definition, version] of drawn.deps.states) if ((this.stateVersions.get(definition) ?? 0) !== version) return false;
-    return true;
-  }
-
-  /**
-   * Draw a control through its cache: `read` tracked, and `look` and `role`
-   * only when what `read` returned differs by value from last time.
-   */
-  private draw<It>(cached: Drawing | undefined, what: string, read: ((view: View) => It) | undefined, look: (it: It) => Node | null, role: (it: It) => string | undefined): Drawing {
-    if (cached !== undefined && this.fresh(cached)) return cached;
-    const deps = newDeps();
-    return inPhase({ kind: "drawing", what }, () => {
-      const it = read === undefined ? (undefined as It) : read(this.view(deps));
-      const same = cached !== undefined && sameValue(cached.it, it);
-      return {
-        deps,
-        beat: this.beat(),
-        page: this.page,
-        it,
-        tree: same ? cached.tree : look(it),
-        role: same ? cached.role : role(it),
-        styled: same ? cached.styled : undefined,
-      };
-    });
-  }
-
-  /** A drawing after the style, kept with the drawing for the look it was styled with. */
-  private styled(drawing: Drawing, apply: (style: StyleFunctions, tree: Node, role: string | undefined, look: unknown) => Node | null): Node | null {
-    const style = this.style;
-    const tree = drawing.tree;
-    if (tree === null || style === undefined) return tree;
-    const look = this.currentLook();
-    if (drawing.styled?.lookVersion === this.lookVersion) return drawing.styled.tree;
-    const result = inPhase({ kind: "drawing", what: "the style" }, () => apply(style, tree, drawing.role, look));
-    drawing.styled = { lookVersion: this.lookVersion, tree: result };
-    return result;
-  }
-
-  private shown(tree: Node | null): ShownControl {
-    return { shows: tree, texts: textsOf(tree) };
-  }
-
-  /** The styled tree of the key at a cell of a page, or `null` for an empty cell. */
-  private keyTree(page: string, row: number, column: number): Node | null {
-    this.layout.resolveContainers();
-    const found = this.layout.keyAt(page, row, column);
-    if (found === undefined) return null;
-    const spec: KeySpec<unknown> = controlSpec(found).spec;
-    const drawing = this.draw(
-      this.keyDrawings.get(found),
-      `the key at ${page} ${String(row)},${String(column)}`,
-      spec.read?.bind(spec),
-      (it) => spec.show(it),
-      (it) => (typeof spec.role === "function" ? spec.role(it) : spec.role)?.name,
-    );
-    this.keyDrawings.set(found, drawing);
-    return this.styled(drawing, (style, tree, role, look) => style.key(tree, role, look));
-  }
-
-  private dialSpec(number: DialNumber): DialSpec<unknown> | undefined {
-    const placed: Dial | undefined = this.spec.dials?.[number];
-    return placed === undefined ? undefined : controlSpec(placed).spec;
-  }
-
-  /** The styled tree of a dial's slice, or `null` for a dial not placed. */
-  private dialTree(number: DialNumber): Node | null {
-    this.layout.resolveContainers();
-    const spec = this.dialSpec(number);
-    if (spec === undefined) return null;
-    const drawing = this.draw(this.dialDrawings.get(number), `the dial ${String(number)}`, spec.read?.bind(spec), (it) => spec.show(it), () => spec.role?.name);
-    this.dialDrawings.set(number, drawing);
-    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
-  }
-
-  private layerSpec(): StripLayerSpec<unknown> | undefined {
-    return this.spec.strip === undefined ? undefined : controlSpec(this.spec.strip).spec;
-  }
-
-  /** The styled tree of the strip layer, or `null` while it draws nothing. */
-  private layerTree(): Node | null {
-    this.layout.resolveContainers();
-    const spec = this.layerSpec();
-    if (spec === undefined) return null;
-    const drawing = this.draw(this.layerDrawing, "the strip layer", spec.read?.bind(spec), (it) => spec.show(it), () => undefined);
-    this.layerDrawing = drawing;
-    return this.styled(drawing, (style, tree, role, look) => style.strip(tree, role, look));
-  }
-
-  /**
-   * Draw every control of every page once, so a refusal while drawing is
-   * reported when the deck starts, and every source a control reads is
-   * known, and fetched, from the start, whichever page it is on.
-   */
-  private drawEverything(): void {
-    for (const page of this.spec.pages) {
-      for (let row = 0; row < DEVICE.keys.rows; row += 1) {
-        for (let column = 0; column < DEVICE.keys.columns; column += 1) this.keyTree(page.name, row, column);
-      }
-    }
-    for (const number of DIALS) this.dialTree(number);
-    this.layerTree();
-  }
-
-  /** Whether the deck draws on the strip at all: a dial placed, or a strip layer. */
-  private hasStrip(): boolean {
-    return this.spec.strip !== undefined || DIALS.some((number) => this.spec.dials?.[number] !== undefined);
-  }
-
-  /** Every control in view, with the trees it is drawn from. */
-  private controlsInView(): { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] {
-    const controls: { readonly control: Control; readonly styled: Node | null; readonly layer: Node | null }[] = [];
-    for (let row = 0; row < DEVICE.keys.rows; row += 1) {
-      for (let column = 0; column < DEVICE.keys.columns; column += 1) {
-        controls.push({ control: { kind: "key", row, column }, styled: this.keyTree(this.page, row, column), layer: null });
-      }
-    }
-    if (this.hasStrip()) {
-      const layer = this.layerTree();
-      for (const dial of DIALS) controls.push({ control: { kind: "slice", dial }, styled: this.dialTree(dial), layer });
-    }
-    return controls;
-  }
-
-  /**
-   * The frame: every control in view whose image is not the one last given.
-   * Each still tree is serialized once; a moving tree at the clock, or on the
-   * beat when more trees move than the app takes at the frame rate.
-   */
-  private frame(): Frame {
-    const controls = this.controlsInView();
-    const now = new Date(this.clock);
-    const moving = controls.filter(({ styled, layer }) => isMoving(styled, now) || isMoving(layer, now));
-    const movingAt = moving.length > MOVING_PER_FRAME ? this.beat() : this.clock;
-    const changed: ControlImage[] = [];
-    for (const { control, styled, layer } of controls) {
-      const id = controlId(control);
-      const last = this.rendered.get(id);
-      const moves = isMoving(styled, now) || isMoving(layer, now);
-      const at = moves ? movingAt : undefined;
-      // A still tree is drawn where motion rests its animations at the clock (a finished
-      // one-shot at its second end); it is redrawn when they rest elsewhere than last time.
-      const rest = moves ? "" : poseSignature(styled, now) + "|" + poseSignature(layer, now);
-      let image: string;
-      if (last?.styled === styled && last.layer === layer && last.at === at && last.rest === rest) image = last.image;
-      else {
-        const moment = new Date(at ?? this.clock);
-        const svg = control.kind === "key" ? keySvg(styled, moment) : stripSliceSvg({ dial: styled, layer, slice: control.dial - 1, now: moment });
-        image = svgDataUrl(svg);
-        this.rendered.set(id, { styled, layer, at, rest, image });
-      }
-      if (this.hidden.has(id)) continue;
-      if (this.resend.has(id) || last?.image !== image) {
-        this.resend.delete(id);
-        changed.push({ control, image });
-      }
-    }
-    return { page: this.page, changed, moving: moving.length > 0 };
-  }
-
   // ------------------------------------------------------------ inputs
 
   private keyDown(row: number, column: number): void {
@@ -4450,7 +4178,7 @@ class Running {
     const down: Down<DialPressed> = { at: this.clock, pressed: undefined };
     this.dialDowns.set(number, down);
     this.layout.resolveContainers();
-    const spec = this.dialSpec(number);
+    const spec = this.layout.dialSpec(number);
     if (spec === undefined || nothingToPress([spec.press, spec.hold])) return;
     down.pressed = { it: this.readForPress(spec.read?.bind(spec), `the dial ${String(number)}`) };
   }
@@ -4460,7 +4188,7 @@ class Running {
     // The release belongs to the dial's down: one that found nothing to press, or whose read threw, performs nothing.
     if (down !== undefined && down.pressed === undefined) return;
     this.layout.resolveContainers();
-    const spec = this.dialSpec(number);
+    const spec = this.layout.dialSpec(number);
     if (spec === undefined) return;
     const release = down !== undefined && this.wasHeld(down) ? (spec.hold ?? spec.press) : spec.press;
     if (release === undefined) return;
@@ -4470,7 +4198,7 @@ class Running {
 
   private dialTurn(number: DialNumber, ticks: number): void {
     this.layout.resolveContainers();
-    const spec = this.dialSpec(number);
+    const spec = this.layout.dialSpec(number);
     const turn = spec?.turn?.bind(spec);
     if (spec === undefined || turn === undefined) return;
     this.press(spec.read?.bind(spec), (it: unknown, view: View) => turn(ticks, it, view), `the dial ${String(number)}`);
@@ -4478,12 +4206,12 @@ class Running {
 
   private touch(slice: DialNumber): void {
     this.layout.resolveContainers();
-    const layer = this.layerSpec();
-    if (layer !== undefined && this.layerTree() !== null) {
+    const layer = this.layout.layerSpec();
+    if (layer !== undefined && this.drawing.layerShows()) {
       this.press(layer.read?.bind(layer), layer.tap, "the strip layer");
       return;
     }
-    const spec = this.dialSpec(slice);
+    const spec = this.layout.dialSpec(slice);
     if (spec === undefined) return;
     this.press(spec.read?.bind(spec), spec.tap, `the dial ${String(slice)}`);
   }
@@ -4549,10 +4277,10 @@ class Running {
         for (const run of self.held) if (!run.settled) count += 1;
         return count;
       },
-      key: (row, column) => self.shown(self.keyTree(self.page, row, column)),
-      dial: (number) => self.shown(self.dialTree(number)),
+      key: (row, column) => self.drawing.key(row, column),
+      dial: (number) => self.drawing.dial(number),
       get stripLayer() {
-        return self.shown(self.layerTree());
+        return self.drawing.stripLayer;
       },
       keyDown: (row, column) => { self.event(() => { self.keyDown(row, column); }); },
       keyUp: (row, column) => { self.event(() => { self.keyUp(row, column); }); },
@@ -4566,18 +4294,12 @@ class Running {
         return self.view(undefined).data(source);
       },
       perform: (effects) => { self.event(() => { self.performEffects(effectsOf(effects), "the mount's perform"); }); },
-      appeared: (control) => {
-        const id = controlId(control);
-        self.hidden.delete(id);
-        self.resend.add(id);
-      },
-      disappeared: (control) => {
-        self.hidden.add(controlId(control));
-      },
+      appeared: (control) => { self.drawing.appeared(control); },
+      disappeared: (control) => { self.drawing.disappeared(control); },
       replugged: () => { self.event(() => { self.replugged(); }); },
       advanceTo: (moment) => { self.event(() => { self.advanceTo(moment); }, undefined, false); },
       nextDue: () => {
-        const next = earliest(self.nextDue(), self.nextAnimationStart());
+        const next = earliest(self.nextDue(), self.drawing.nextAnimationStart());
         // Dates store whole milliseconds. Round fractional wake-ups upward
         // and keep the result strictly after the clock even when epoch-scale
         // floating-point precision has erased a positive remainder.
@@ -4587,7 +4309,7 @@ class Running {
         const next = self.stopped ? undefined : self.sourceStates.get(source)?.nextPollAt;
         return next === undefined ? undefined : new Date(next);
       },
-      frame: () => self.frame(),
+      frame: () => self.drawing.frame(),
       stop: () => { self.stop(); },
     };
   }
