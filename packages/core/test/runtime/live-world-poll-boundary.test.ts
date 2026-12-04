@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 
 import { expect, it, vi } from "vitest";
 
-import { defineSource, key, liveWorld, mountDeck, noSecrets, type Source, type World } from "../../src/index.js";
+import { defineSource, key, liveWorld, MissingSecretError, mountDeck, noSecrets, type Source, type World } from "../../src/index.js";
 import { MONDAY, flush, later, oneKey, storeWith } from "./helpers.js";
 
 /** Observe a counter through the same public reading and log a host uses. */
@@ -147,7 +147,7 @@ it("waits until the public world result to assimilate a changing thenable", asyn
   }
 });
 
-it("settles a failed poll whose rejection cannot be converted to text", async () => {
+it("keeps a fresh reading when a live rejection cannot be converted to text", async () => {
   const unreadable = { toString(): never { throw new Error("cannot describe rejection"); } };
   const hostile = new Error();
   Object.defineProperty(hostile, "message", {
@@ -161,23 +161,28 @@ it("settles a failed poll whose rejection cannot be converted to text", async ()
     .mockResolvedValueOnce({ n: 7 })
     .mockRejectedValueOnce(hostile);
   const source = defineSource({ name: "counter", shape: { n: "integer" }, cadenceMs: 1_000, fetch });
-  const { deck, lines } = mountCounter(source, liveWorld({ secrets: noSecrets }));
+  const changed = vi.fn();
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { deck, lines } = mountCounter(source, liveWorld({ secrets: noSecrets }), changed);
   try {
     await flush();
     deck.advanceTo(later(1_000));
+    changed.mockClear();
     await flush();
-    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true });
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: false, missingSecret: undefined });
     expect(deck.nextFetch(source)).toEqual(later(2_000));
+    expect(changed).toHaveBeenCalledOnce();
     deck.advanceTo(later(2_000));
     await flush();
     expect(deck.read(source)).toMatchObject({ value: { n: 8 }, stale: false });
-    expect(lines).toEqual(["counter: <unprintable value>", "counter: recovered"]);
+    expect(lines).toEqual([]);
   } finally {
     deck.stop();
+    consoleError.mockRestore();
   }
 });
 
-it("notifies and schedules after an unprintable rejection and a name that throws a secret", async () => {
+it("notifies after unreadable failures while keeping the last data and missing-secret status", async () => {
   const token = 'fixture-name-token"\\value';
   const name = {
     [Symbol.toPrimitive](): never { throw new Error(`cannot print source ${token}`); },
@@ -188,8 +193,10 @@ it("notifies and schedules after an unprintable rejection and a name that throws
     secrets: ["unprintablePollNameToken"], fetch: () => Promise.resolve({ n: 7 }),
   });
   const live = liveWorld({ secrets: storeWith({ unprintablePollNameToken: token }) });
+  const missingSecret = { name: "otherToken", howToStore: "store the test token" };
   const fetch = vi.fn(() => Promise.resolve({ n: 8 }))
     .mockResolvedValueOnce({ n: 7 })
+    .mockRejectedValueOnce(new MissingSecretError("counter", missingSecret))
     .mockRejectedValueOnce(Object.create(null));
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const wakes: (Date | undefined)[] = [];
@@ -205,7 +212,7 @@ it("notifies and schedules after an unprintable rejection and a name that throws
     expect(deck.nextDue()).toBeUndefined();
     wakes.length = 0;
     await flush();
-    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true });
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true, missingSecret });
     expect(deck.nextFetch(source)).toEqual(later(2_000));
     expect(wakes).toEqual([later(2_000)]);
 
@@ -214,11 +221,63 @@ it("notifies and schedules after an unprintable rejection and a name that throws
     if (wake === undefined) throw new Error("the host did not receive a retry wake");
     deck.advanceTo(wake);
     await flush();
-    expect(deck.read(source)).toMatchObject({ value: { n: 8 }, stale: false });
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true, missingSecret });
+    expect(wakes.at(-1)).toEqual(later(3_000));
+
+    // Even the diagnostic about the failed recovery cannot format this name.
+    deck.advanceTo(later(3_000));
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true, missingSecret: undefined });
+    expect(wakes.at(-1)).toEqual(later(4_000));
     const output = `${lines.join("\n")}\n${consoleError.mock.calls.flat().join("\n")}`;
     expect(output).toContain("cannot print source [secret unprintablePollNameToken]");
     expect(output).not.toContain(token);
     expect(output).not.toContain(JSON.stringify(token).slice(1, -1));
+  } finally {
+    deck.stop();
+    consoleError.mockRestore();
+  }
+});
+
+it("drops a valid report when formatting its recovery throws", async () => {
+  let conversions = 0;
+  const name = {
+    [Symbol.toPrimitive](): string {
+      if (++conversions === 2) throw new Error("cannot print the recovery name");
+      return "counter";
+    },
+  };
+  const fetch = vi.fn(() => Promise.resolve({ n: 9 }))
+    .mockResolvedValueOnce({ n: 7 })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ n: 8 });
+  const source = defineSource({
+    // Mount uses the supplied name as a map key before the log needs text.
+    name: name as unknown as string, shape: { n: "integer" }, cadenceMs: 1_000, fetch,
+  });
+  const world = { ...liveWorld({ secrets: noSecrets }), fetch };
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { deck, lines } = mountCounter(source, world);
+  try {
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: false, missingSecret: undefined });
+
+    deck.advanceTo(later(1_000));
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true, missingSecret: undefined });
+    expect(conversions).toBe(1);
+
+    deck.advanceTo(later(2_000));
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 7 }, stale: true, missingSecret: undefined });
+    expect(conversions).toBe(3);
+    expect(lines).toEqual(["counter: offline", "counter: cannot print the recovery name"]);
+
+    deck.advanceTo(later(3_000));
+    await flush();
+    expect(deck.read(source)).toMatchObject({ value: { n: 9 }, stale: false, missingSecret: undefined });
+    expect(lines.at(-1)).toBe("counter: recovered");
+    expect(consoleError).not.toHaveBeenCalled();
   } finally {
     deck.stop();
     consoleError.mockRestore();

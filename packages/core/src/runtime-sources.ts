@@ -389,11 +389,6 @@ export class SourceHub<Kept, Report, Run extends OverlayRun<Run>> {
     state.openFetch = thisFetch;
     const startedAt = this.host.nextInOrder();
     const cadence = internals.definition.cadenceMs;
-    // Failure reporting may run authored conversions, including formatting
-    // the source name. A reporting error must not skip host notification.
-    const failed = (why: string | Diagnostic, missingSecret?: MissingSecret) => {
-      this.host.settleStep(() => { this.failSource(state, why, missingSecret); });
-    };
     this.world.fetch(state.source, { read: <Data>(source: KeptSource<Data>) => this.host.readKept(source) as Promise<Data> }).then(
       (data) => {
         if (this.host.stopped() || state.openFetch !== thisFetch) return;
@@ -403,15 +398,17 @@ export class SourceHub<Kept, Report, Run extends OverlayRun<Run>> {
           const schema = schemaFor(state.source.shape);
           const snapshot = snapshotDiagnostics(schema, data);
           const violations = snapshot.violations.length > 0 ? snapshot.violations : schemaDiagnostics(schema, snapshot.value);
-          if (violations.length > 0) failed(composeDiagnostic("fetched data outside its shape: ", joinDiagnostics(violations, "; ")));
+          if (violations.length > 0) this.failSource(state, composeDiagnostic("fetched data outside its shape: ", joinDiagnostics(violations, "; ")));
           else {
-            // Keep recovery logging ahead of report publication, while a
-            // formatting error cannot turn a valid report into a failure.
-            this.host.settleStep(() => { this.logRecovery(state); });
+            // A synchronous recovery log failure makes this poll fail before
+            // the report can replace the previous reading.
+            this.logRecovery(state);
             this.takeReport(state, snapshot.value, startedAt);
           }
         } catch (error: unknown) {
-          failed(thrownDiagnostic(error));
+          // Failure reporting can also throw. Keep that error from escaping
+          // the poll or skipping the host's notification.
+          this.host.settleStep(() => { this.failSource(state, thrownDiagnostic(error)); });
         }
         this.host.settleStep(() => { this.host.notify(); });
       },
@@ -419,17 +416,11 @@ export class SourceHub<Kept, Report, Run extends OverlayRun<Run>> {
         if (this.host.stopped() || state.openFetch !== thisFetch) return;
         state.openFetch = undefined;
         state.nextPollAt = this.host.clock() + cadence;
-        let why: string | Diagnostic;
-        let missingSecret: MissingSecret | undefined;
-        try {
-          why = diagnosticOf(error) ?? (error instanceof Error ? error.message : String(error));
-          missingSecret = missingSecretOf(error);
-        } catch {
-          // A rejection's own getters or conversion can throw again. The
-          // poll still owes its reading and notification a settled failure.
-          why = "<unprintable value>";
-        }
-        failed(why, missingSecret);
+        // Identify the failure before changing the reading. A rejection whose
+        // properties or conversion throw leaves data and health as they were.
+        this.host.settleStep(() => {
+          this.failSource(state, diagnosticOf(error) ?? (error instanceof Error ? error.message : String(error)), missingSecretOf(error));
+        });
         this.host.settleStep(() => { this.host.notify(); });
       },
     );
