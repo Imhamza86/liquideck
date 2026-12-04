@@ -1,8 +1,8 @@
-/** A protected press may affect the light only after its own undo is durably saved. */
+/** A protected effect starts only after durable preparation and stays owed until durable completion. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { action, defineActions, defineUndo, key, liveWorld, mountDeck, noSecrets, type KeptStore, type Source, type World } from "../../src/index.js";
+import { action, at, defineActions, defineDeck, defineKeptSource, defineUndo, key, liveWorld, mountDeck, noSecrets, page, STREAM_DECK_PLUS_XL, type KeptStore, type MountedDeck, type Source, type World } from "../../src/index.js";
 import { flush, label, later, MONDAY, oneKey, tap } from "./helpers.js";
 
 /** Each durable write can fail, become visible without a reply, or acknowledge publication. */
@@ -20,23 +20,44 @@ function fixture() {
       return reply.promise;
     },
   };
-  const light = { on: true, id: undefined as string | undefined, start: vi.fn<(record: { readonly id: string }) => void>(), undo: vi.fn<(record: { readonly id: string }) => Promise<void>>() };
+  const light = { on: true, id: undefined as string | undefined, signals: [] as AbortSignal[], start: vi.fn<(record: { readonly id: string }) => void>(), undo: vi.fn<(record: { readonly id: string }) => Promise<void>>() };
   light.undo.mockResolvedValue(undefined);
   const slot = defineUndo({
     name: "light",
     shape: { target: "string" },
     start: record => { light.start(record); light.on = true; light.id = record.id; },
-    undo: async record => { await light.undo(record); if (light.id === record.id) light.on = false; },
+    undo: async (record, { signal }) => { light.signals.push(signal); await light.undo(record); if (light.id === record.id) light.on = false; },
   });
   const lines: string[] = [];
   const deck = oneKey(key({
     read: view => view.data(slot.source),
-    show: reading => label(reading.expected ? "saving" : reading.stale ? "could not save" : reading.value?.pending === undefined ? "ready" : "undo owed"),
+    show: ({ value, expected, stale }) => label(
+      expected ? value === undefined || value.pending !== undefined ? "saving" : stale ? "undone, could not save" : "undone, saving"
+        : stale ? "could not save" : value?.pending === undefined ? "ready" : "undo owed",
+    ),
     tap: () => slot.start({ target: "desk" }, later(1_000)),
   }));
   const world = liveWorld({ secrets: noSecrets, kept: store });
-  const mount = (kept?: KeptStore) => mountDeck(deck, { at: MONDAY, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line) });
+  const mount = (kept?: KeptStore, at = MONDAY) => mountDeck(deck, { at, world: kept === undefined ? world : liveWorld({ secrets: noSecrets, kept }), log: line => lines.push(line) });
   return { mount, slot, store, light, writes, stored, lines };
+}
+
+/** Put an owed effect in storage as a previous mount would have left it. */
+function owe({ stored, light }: ReturnType<typeof fixture>, id = "previous", at = later(1_000)) {
+  const record = { id, at, data: { target: "desk" } };
+  stored.set("light.undo", JSON.stringify({ pending: record }));
+  light.on = true;
+  light.id = id;
+  return record;
+}
+
+/** Advance the fake clock by the mount's next scheduled wake. */
+async function wake(running: MountedDeck): Promise<void> {
+  const next = running.nextDue();
+  if (next === undefined) throw new Error("the undo must have a clock wake");
+  expect(next.getTime()).toBeGreaterThan(running.clock.getTime());
+  running.advanceTo(next);
+  await flush();
 }
 
 describe("protected undo", () => {
@@ -110,7 +131,7 @@ describe("protected undo", () => {
     } finally { first.stop(); second.stop(); }
   });
 
-  it("lets the service fence a late start and confirm undo while the start callback is still waiting", async () => {
+  it("lets the service fence a late start after automatic undo while the start callback is still waiting", async () => {
     const { store, writes, stored } = fixture();
     const ready = Promise.withResolvers<undefined>();
     const active = new Set<string>();
@@ -128,7 +149,7 @@ describe("protected undo", () => {
       await flush();
       const record = running.read(slot.source).value?.pending;
       if (record === undefined) throw new Error("the saved record must be readable");
-      running.perform(slot.undo(record.id));
+      running.advanceTo(later(1_000));
       await flush();
       expect(ended.has(record.id)).toBe(true);
       expect(writes).toHaveLength(2);
@@ -141,7 +162,7 @@ describe("protected undo", () => {
     } finally { ready.resolve(undefined); running.stop(); }
   });
 
-  it("keeps the confirmed record visible through an unacknowledged completion", async () => {
+  it("shows that the service has undone the effect while completion saves or awaits a retry", async () => {
     const { mount, writes, slot } = fixture();
     const running = mount();
     try {
@@ -153,10 +174,13 @@ describe("protected undo", () => {
       if (record === undefined) throw new Error("the saved record must be readable");
       running.perform(slot.undo(record.id));
       await flush();
-      expect(running.read(slot.source)).toMatchObject({ value: { pending: record }, expected: true });
+      expect(running.read(slot.source)).toMatchObject({ value: {}, expected: true, stale: false });
+      expect(running.read(slot.source).value?.pending).toBeUndefined();
+      expect(running.key(0, 0).texts).toEqual(["undone, saving"]);
       writes[1]?.fail();
       await flush();
-      expect(running.read(slot.source)).toMatchObject({ value: { pending: record }, expected: false, stale: true });
+      expect(running.read(slot.source)).toMatchObject({ value: {}, expected: true, stale: true });
+      expect(running.key(0, 0).texts).toEqual(["undone, could not save"]);
     } finally { running.stop(); }
   });
 
@@ -258,7 +282,7 @@ describe("protected undo", () => {
     expect(running.key(0, 0).texts).toEqual(["could not save"]);
   });
 
-  it("clears only after undo succeeds, and an older completion cannot clear a newer id", async () => {
+  it("ignores a timed-out reply even after a newer ID has been saved", async () => {
     const { mount, writes, light, slot } = fixture();
     const running = mount();
     tap(running, 0, 0);
@@ -281,16 +305,22 @@ describe("protected undo", () => {
     expect(writes).toHaveLength(1);
     running.perform(slot.undo(first.id));
     await flush();
+    expect(light.undo).toHaveBeenCalledTimes(2);
+    expect(writes).toHaveLength(1);
+    await wake(running);
+    expect(light.signals.at(-1)?.aborted).toBe(true);
+    expect(writes).toHaveLength(1);
+    await wake(running);
     expect(writes).toHaveLength(2);
     tap(running, 0, 0);
     await flush();
-    expect(running.key(0, 0).texts).toEqual(["saving"]);
+    expect(running.key(0, 0).texts).toEqual(["undone, saving"]);
     writes[1]?.acknowledge();
     await flush();
     expect(running.read(slot.source).value?.pending).toBeUndefined();
     expect(light.start).toHaveBeenCalledTimes(1);
 
-    tap(running, 0, 0);
+    running.perform(slot.start({ target: "desk" }, later(60_000)));
     await flush();
     writes[2]?.acknowledge();
     await flush();
@@ -353,6 +383,243 @@ describe("protected undo", () => {
   });
 });
 
+describe("automatic undo", () => {
+  it("loads a slot from a static start command on another page at mount", async () => {
+    const f = fixture();
+    const record = owe(f, "off-page", MONDAY);
+    const button = key({ show: () => label("light"), tap: f.slot.start({ target: "desk" }, later(1_000)) });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", []), page("light", [at(0, 0, button)])] });
+    const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }) });
+    try {
+      await flush();
+      expect(running.page).toBe("home");
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(f.writes).toHaveLength(1);
+      f.writes[0]?.acknowledge();
+      await flush();
+    } finally { running.stop(); }
+  });
+
+  it.each([false, true])("reverses a saved effect at the deadline or on an overdue remount (remount: %s)", async (restart) => {
+    const f = fixture();
+    const outgoing = f.mount();
+    tap(outgoing, 0, 0);
+    await flush();
+    f.writes[0]?.acknowledge();
+    await flush();
+    const record = outgoing.read(f.slot.source).value?.pending;
+    expect(record).toBeDefined();
+    if (restart) outgoing.stop();
+    const running = restart ? f.mount(undefined, later(2_000)) : outgoing;
+    try {
+      if (!restart) {
+        expect(running.nextDue()).toEqual(later(1_000));
+        running.advanceTo(later(999));
+        await flush();
+        expect(f.light.undo).not.toHaveBeenCalled();
+        running.advanceTo(later(1_000));
+      }
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledExactlyOnceWith(record);
+      expect(f.light.on).toBe(false);
+      expect(f.light.start).toHaveBeenCalledTimes(1);
+      expect(f.writes).toHaveLength(2);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
+      expect(running.key(0, 0).texts).toEqual(["ready"]);
+      expect(running.nextDue()).toBeUndefined();
+    } finally { running.stop(); }
+  });
+
+  it("retries a failed call, times out one unanswered call, and shares admission with an explicit undo", async () => {
+    const f = fixture();
+    const record = owe(f, "owed", MONDAY);
+    const hung = Promise.withResolvers<undefined>();
+    f.light.undo.mockRejectedValueOnce(new Error("light unreachable")).mockReturnValueOnce(hung.promise);
+    const running = f.mount();
+    try {
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.writes).toHaveLength(0);
+      const retry = running.nextDue();
+      if (retry === undefined) throw new Error("a failed undo must retry");
+      running.advanceTo(new Date(retry.getTime() - 1));
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      running.advanceTo(retry);
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(2);
+      running.perform(f.slot.undo(record.id));
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(2);
+      await wake(running);
+      expect(f.light.signals[1]?.aborted).toBe(true);
+      expect(f.light.undo).toHaveBeenCalledTimes(2);
+      expect(f.writes).toHaveLength(0);
+      await wake(running);
+      expect(f.light.undo.mock.calls).toEqual([[record], [record], [record]]);
+      expect(f.writes).toHaveLength(1);
+      f.writes[0]?.acknowledge();
+      await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
+    } finally { hung.resolve(undefined); running.stop(); }
+  });
+
+  it("runs while an exclusive key group and ordinary scheduled work are open", async () => {
+    const f = fixture();
+    owe(f);
+    const held = Promise.withResolvers<undefined>();
+    const keyBody = vi.fn(() => held.promise);
+    const dueBody = vi.fn(() => held.promise);
+    const blocked = vi.fn();
+    const group = defineActions({ exclusive: true }, { open: action(keyBody), blocked: action(blocked) });
+    const background = defineActions({ due: action(dueBody) });
+    const scheduled = defineKeptSource({ name: "scheduled", shape: {}, initial: {}, due: () => ({ at: later(500), perform: () => group.blocked() }) });
+    const timer = defineKeptSource({ name: "timer", shape: {}, initial: {}, due: () => ({ at: later(500), perform: () => background.due() }) });
+    const button = key({ read: view => view.data(f.slot.source), show: () => label("light"), tap: () => group.open() });
+    const deck = defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("p", [at(0, 0, button)])], dueSources: [timer, scheduled] });
+    const running = mountDeck(deck, { at: MONDAY, world: liveWorld({ secrets: noSecrets, kept: f.store }), log: () => undefined });
+    try {
+      tap(running, 0, 0);
+      await flush();
+      running.advanceTo(later(500));
+      await flush();
+      expect(keyBody).toHaveBeenCalledTimes(1);
+      expect(dueBody).toHaveBeenCalledTimes(1);
+      expect(blocked).not.toHaveBeenCalled();
+      expect(running.openRuns).toBe(2);
+      running.advanceTo(later(1_000));
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.writes).toHaveLength(1);
+      f.writes[0]?.acknowledge();
+      await flush();
+      expect(running.openRuns).toBe(2);
+    } finally { running.stop(); held.resolve(undefined); }
+  });
+
+  it.each([false, true])("retries only durability after confirmed reversal (first clear reached disk: %s)", async (published) => {
+    const f = fixture();
+    owe(f, "owed", MONDAY);
+    const running = f.mount();
+    try {
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.writes).toHaveLength(1);
+      if (published) f.writes[0]?.publish();
+      f.writes[0]?.fail();
+      await flush();
+      expect(running.key(0, 0).texts).toEqual(["undone, could not save"]);
+      tap(running, 0, 0);
+      await flush();
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(f.writes).toHaveLength(1);
+      await wake(running);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.writes).toHaveLength(2);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
+      expect(running.key(0, 0).texts).toEqual(["ready"]);
+    } finally { running.stop(); }
+  });
+
+  it("preserves a newer saved ID discovered during an older completion retry", async () => {
+    const f = fixture();
+    owe(f, "old", MONDAY);
+    const running = f.mount();
+    try {
+      await flush();
+      expect(f.writes).toHaveLength(1);
+      f.writes[0]?.fail();
+      await flush();
+      const newer = owe(f, "new", later(60_000));
+      await wake(running);
+      expect(f.writes).toHaveLength(1);
+      expect(f.stored.get("light.undo")).toBe(JSON.stringify({ pending: newer }));
+      expect(running.read(f.slot.source).value?.pending).toEqual(newer);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+    } finally { running.stop(); }
+  });
+
+  it("does not start after a lost save reply and recovers the same overdue ID on remount", async () => {
+    const f = fixture();
+    const outgoing = f.mount();
+    tap(outgoing, 0, 0);
+    await flush();
+    f.writes[0]?.publish();
+    f.writes[0]?.fail();
+    await flush();
+    expect(f.light.start).not.toHaveBeenCalled();
+    outgoing.stop();
+    const running = f.mount(undefined, later(2_000));
+    try {
+      await flush();
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(f.light.on).toBe(true);
+      expect(f.writes).toHaveLength(2);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
+    } finally { running.stop(); }
+  });
+
+  it("rereads an uncertain preparation without a press and undoes it without starting the effect", async () => {
+    const f = fixture();
+    const running = f.mount();
+    try {
+      tap(running, 0, 0);
+      await flush();
+      f.writes[0]?.publish();
+      f.writes[0]?.fail();
+      await flush();
+      expect(f.light.start).not.toHaveBeenCalled();
+      await wake(running);
+      if (f.light.undo.mock.calls.length === 0) await wake(running);
+      expect(f.light.undo).toHaveBeenCalledTimes(1);
+      expect(f.light.start).not.toHaveBeenCalled();
+      expect(f.light.on).toBe(true);
+      expect(f.writes).toHaveLength(2);
+      f.writes[1]?.acknowledge();
+      await flush();
+      expect(f.stored.get("light.undo")).toBe("{}");
+    } finally { running.stop(); }
+  });
+
+  it.each(["stop", "retire"] as const)("withdraws an in-flight undo and a parked save retry on %s", async (end) => {
+    const f = fixture();
+    const g = fixture();
+    owe(f, "active", MONDAY);
+    owe(g, "parked", MONDAY);
+    const hung = Promise.withResolvers<undefined>();
+    f.light.undo.mockReturnValueOnce(hung.promise);
+    const active = f.mount();
+    const parked = g.mount();
+    try {
+      await flush();
+      expect(f.light.signals).toHaveLength(1);
+      expect(g.writes).toHaveLength(1);
+      g.writes[0]?.fail();
+      await flush();
+      expect(active.nextDue()).toBeDefined();
+      expect(parked.nextDue()).toBeDefined();
+      active[end]();
+      parked[end]();
+      expect(f.light.signals[0]?.aborted).toBe(true);
+      expect(active.nextDue()).toBeUndefined();
+      expect(parked.nextDue()).toBeUndefined();
+      hung.resolve(undefined);
+      active.advanceTo(later(60_000));
+      parked.advanceTo(later(60_000));
+      await flush();
+      expect(f.writes).toHaveLength(0);
+      expect(g.writes).toHaveLength(1);
+    } finally { active.stop(); parked.stop(); }
+  });
+});
+
 describe("protected undo author contract", () => {
   const api = readFileSync(new URL("../../src/undo.ts", import.meta.url), "utf8").replaceAll(/\s+/g, " ");
   const release = readFileSync(new URL("../../../../.changeset/protected-undo-slot.md", import.meta.url), "utf8").replaceAll(/\s+/g, " ");
@@ -368,10 +635,11 @@ describe("protected undo author contract", () => {
     }
   });
 
-  it("states that a missing save reply can leave the key saving indefinitely and undo is explicit", () => {
+  it("explains automatic undo, the option to undo early and how a missing save reply appears", () => {
     for (const text of [api, release]) {
       expect(text).toMatch(/save.*saving indefinitely/i);
-      expect(text).toMatch(/explicit undo|issue undo explicitly/i);
+      expect(text).toMatch(/attempts? (?:an )?overdue undos?(?: on its clock| automatically)/i);
+      expect(text).toMatch(/explicit undo.*early/i);
     }
     expect(release).toMatch(/cross-process.*push.*transfer.*restart.*upgrade/i);
   });

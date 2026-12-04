@@ -45,8 +45,10 @@
  *   must be plain: a class initial value, patch or write is refused.
  *   A press whose change targets kept data not yet loaded starts its run
  *   once that data has loaded, or is not performed if it cannot be read.
- *   An undo slot reserves its write before loading and only exposes the new
- *   value after its exact save succeeds. Its start needs that same confirmation.
+ *   A protected undo slot reserves its exact save before loading. Its start
+ *   needs durable confirmation. Its overdue record runs on the same clock
+ *   independently of scheduled work and input holds. Service confirmation
+ *   is remembered until completion is saved.
  * - **Due work.** Explicitly registered kept sources describe one owed
  *   moment. Pure planning is refreshed at admission; unavailable prerequisites
  *   reserve no input order. Selected actions share ordinary dispatch,
@@ -71,7 +73,7 @@
  * from what it returned before.
  */
 import { keptReceiptOf, decodeKeptReceipt, type KeptReceipt, type RetirementReport, historyOf, decodeHistory, type SourceReport, type ReactionHistory, type ReactionHistoryUnavailableCause, type ReactionReading, type KeptRevision, type KeptRevisionReport } from "./reaction-history.js";
-import { doFollowOn, doPayload, doTarget, isNothing, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
+import { doFollowOn, doPayload, doTarget, isNothing, makeActionDo, type ActionTarget, type DoTarget, type GroupInternals, type Nothing, type RunContext } from "./actions.js";
 import { BEAT_MS, FRAME_MS, beatAtOrAfter, beatAtOrBefore, snapToBeat } from "./clock.js";
 import { controlSpec, type ContainerSpec, type Dial, type DialSpec, type Key, type KeySpec, type Press, type StripLayerSpec } from "./controls.js";
 import { isMoving, nextMotionStart, poseSignature } from "./draw/motion.js";
@@ -94,7 +96,7 @@ import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedCh
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
 import type { Do, Effects, Feed, KeptSource, MissingSecret, Reading, Source, StateRef, View } from "./types.js";
-import { pendingUndo } from "./undo.js";
+import { pendingUndo, undoActionFor } from "./undo.js";
 import type { World } from "./world.js";
 import { logSink } from "./log-sink.js";
 
@@ -478,6 +480,8 @@ export interface MountedDeck {
    * dropped with the detach reason. Obligations still future at retirement
    * emit no missed-work line, even if grace advances beyond their moment;
    * the successor derives them from its loaded record.
+   * Protected undo attempts and their retries stop at retirement. A save
+   * already issued can settle during the drain.
    * Already requested ordinary runs, their returned effects and `whenWorked`
    * follow-ons, and admitted presses keep settling until stop. Explicit input is still accepted,
    * so the surface must stop routing input here and call {@link MountedDeck.stop}
@@ -728,8 +732,9 @@ export interface MountedDeck {
    * the next beat for a reaction that read the clock, a polled source's
    * next fetch (see `nextFetch`), a reconnection, or when an animation
    * holding an end next travels or changes ends, or a registered kept
-   * obligation at a future moment. Asking this or `frame` never calls a
-   * due description's `perform`. Reaction beats wake a
+   * obligation at a future moment. A protected undo can wake the deck at
+   * its deadline, the service timeout or a scheduled retry. Asking this or
+   * `frame` never calls a due description's `perform`. Reaction beats wake a
    * surface without becoming steps of a clock walk. Every due moment stays
    * strictly after the clock. A periodic animation's remaining wait first
    * rounds up to a positive whole millisecond before it is added to the
@@ -967,6 +972,19 @@ interface KeptHold {
   queued: KeptSave | undefined;
   /** The protected slot is reserved from command admission through save settlement. */
   undoEditing: boolean;
+  /** The next recovery wake after a read, service or save failure. */
+  undoRetryAt: number | undefined;
+  /** Mount-local authority for the current undo ID and its known service outcome. */
+  undoWork: UndoWork | undefined;
+}
+
+/** The same ID can be attempted again only after the previous run loses authority. */
+interface UndoWork {
+  readonly id: string;
+  /** Service confirmation survives failed or uncertain completion saves in this mount. */
+  confirmed: boolean;
+  /** An explicit or automatic attempt occupies the same slot through its save. */
+  run: Run | undefined;
 }
 
 /** A covering save's observed result; fulfillment alone is not persistence evidence. */
@@ -1191,7 +1209,7 @@ interface StateEntry {
   expiresAt: number | undefined;
 }
 
-/** A timer on the deck clock, for `after`. */
+/** A wait on the deck clock, for an action's `after` or a protected undo's service deadline. */
 interface Timer {
   readonly at: number;
   readonly resolve: () => void;
@@ -1361,6 +1379,11 @@ const effectsOf = (effects: Effects | Nothing): readonly Do[] => (isNothing(effe
 
 /** An abort's reason as the error `after` rejects with. */
 const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error("The run was aborted."));
+
+/** Bound how long the deck counts an undo call as live, including secret lookup. */
+const UNDO_WAIT_MS = 10_000;
+/** Space recovery attempts while storage or the service is unavailable. */
+const UNDO_RETRY_MS = 1_000;
 
 const isMessage = (effect: Do) => doTarget(effect).kind === "message";
 
@@ -1623,7 +1646,7 @@ class Running {
     this.refuseUnknownPage(startPage, "The deck's start");
     this.page = startPage;
     this.checkDueSources();
-    this.checkPresses();
+    const undoSources = this.checkPresses();
     const sink = logSink(options);
     const secretReads = logSecretReads(options.world.secrets, sink);
     this.refreshLogSecrets = () => { secretReads.refresh(); };
@@ -1633,6 +1656,7 @@ class Running {
     this.mounted = this.face();
     try {
       for (const source of this.dueEntries.keys()) this.sourceState(source);
+      for (const source of undoSources) this.sourceState(source);
       this.drawEverything();
       this.readReactions(true, true);
       this.fireDue();
@@ -1772,11 +1796,13 @@ class Running {
    * names and each other's, but not claimed (see `checkFollowOns`).
    * A press that is a function cannot be read, so a key placed
    * twice may not have one: the refusal is decided here, at mount, never on
-   * the device at press time.
+   * the device at press time. Static protected commands also identify slots
+   * to load even if their keys never read them.
    */
-  private checkPresses(): void {
+  private checkPresses(): ReadonlySet<Source<unknown>> {
     // Follow-ons are checked once every value press has claimed its own names, so a follow-on meets them whichever control is read first; their own names are only seen, never claimed (see checkFollowOns).
     const followOns: { readonly effects: readonly Do[]; readonly who: string }[] = [];
+    const undoSources = new Set<Source<unknown>>();
     const check = (presses: readonly (Press<unknown> | undefined)[], who: string) => {
       for (const press of presses) {
         if (press === undefined || typeof press === "function") continue;
@@ -1787,6 +1813,10 @@ class Running {
           if (target.kind === "page") this.refuseUnknownPage(target.page, who);
         }
         followOns.push({ effects: effects.flatMap((effect) => doFollowOn(effect)), who: `a follow-on in ${who.charAt(0).toLowerCase()}${who.slice(1)}` });
+        for (const effect of withFollowOns(effects)) {
+          const target = doTarget(effect);
+          if (target.kind === "action" && target.undo !== undefined) undoSources.add(target.undo.source);
+        }
       }
     };
     for (const [placed, where] of this.places) {
@@ -1807,6 +1837,7 @@ class Running {
     if (this.spec.strip !== undefined) check([controlSpec(this.spec.strip).spec.tap], "The strip layer");
     const seen = new Map<string, ClaimedAction>();
     for (const { effects, who } of followOns) this.checkFollowOns(effects, who, seen);
+    return undoSources;
   }
 
   // ------------------------------------------------------------ the clock
@@ -1838,6 +1869,7 @@ class Running {
     for (const timer of this.timers) consider(timer.at);
     if (reactionWake && this.committed && !this.retired && !this.stopped) {
       for (const entry of this.dueEntries.values()) if (entry.piece?.begun !== true) consider(entry.description?.at);
+      for (const state of this.sourceStates.values()) consider(this.nextUndoAt(state));
     }
     // A stopped deck fetches and connects nothing, so no fetch or reconnection of it is due.
     if (!this.stopped) {
@@ -2108,6 +2140,7 @@ class Running {
     if (this.retiredHistory !== undefined) return this.retiredHistory;
     this.retiredAt = this.clock;
     this.retired = true;
+    this.cancelUndoWork("This build detached.");
     this.cancelDueAdmissions("detach");
     this.retiredHistory = historyOf({
       reactions: this.reactions.map(({ name, reading }) => ({ name, reading })),
@@ -2520,10 +2553,15 @@ class Running {
   private reading(state: SourceState): Reading<unknown> {
     const hold = state.kept;
     if (hold !== undefined) {
+      const pending = hold.internals.protected ? pendingUndo(state.value) : undefined;
+      const undone = hold.undoWork?.confirmed === true && (pending === undefined || pending.id === hold.undoWork.id);
+      const value = hold.internals.protected
+        ? undone ? {} : hold.undoEditing && pending === undefined ? undefined : structuredClone(state.value)
+        : hold.status === "loaded" ? state.value : undefined;
       return {
-        value: hold.internals.protected ? structuredClone(state.value) : hold.status === "loaded" ? state.value : undefined,
+        value,
         stale: hold.readFailure !== undefined || hold.saveFailure !== undefined,
-        expected: hold.undoEditing || hold.takeBacks.size > 0 || hold.pressesWaiting > 0,
+        expected: undone || hold.undoEditing || hold.takeBacks.size > 0 || hold.pressesWaiting > 0,
         missingSecret: undefined,
       };
     }
@@ -2580,7 +2618,7 @@ class Running {
         backoffMs: 1_000,
         kept:
           internals.kind === "kept"
-            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, savedDigest: undefined, loadedDigest: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined, undoEditing: false }
+            ? { internals, status: "loading", readFailure: undefined, saveFailure: undefined, writes: 0, current: undefined, saved: undefined, savedDigest: undefined, loadedDigest: undefined, loadedRevision: undefined, lineage: [this.owner], applied: [], reset: false, recovering: false, waiting: [], takeBacks: new Set(), pressesWaiting: 0, saving: false, queued: undefined, undoEditing: false, undoRetryAt: undefined, undoWork: undefined }
             : undefined,
       };
       state = created;
@@ -2841,7 +2879,7 @@ class Running {
       const internals = sourceInternals(state.source);
       if (state.kept !== undefined) {
         if (state.kept.status === "unreadable") this.load(state);
-        else if (state.kept.saveFailure !== undefined && state.kept.status === "loaded") void this.save(state);
+        else if (!state.kept.internals.protected && state.kept.saveFailure !== undefined && state.kept.status === "loaded") void this.save(state);
       } else if (internals.kind === "polled") {
         // Fetched again even with a fetch in flight, which the new fetch supersedes: one that hangs on the old connection would otherwise end polling for good.
         state.nextPollAt = this.clock;
@@ -3199,9 +3237,11 @@ class Running {
 
   /** Event-end admission uses only current data and the clock walk's endpoint. */
   private checkDueWork(): void {
-    if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.stopped || this.dueEntries.size === 0) return;
+    if (this.checkingDue || this.eventDepth > 0 || !this.committed || this.stopped) return;
     this.checkingDue = true;
     try {
+      if (!this.retired) this.checkUndoWork();
+      if (this.dueEntries.size === 0) return;
       do {
         this.dueCancelledInCheck = false;
         this.checkDueWorkOnce();
@@ -3616,15 +3656,17 @@ class Running {
       }
       hold.savedDigest = hold.loadedDigest;
       this.bindKept(state);
+      if (hold.undoWork?.confirmed !== true) hold.undoRetryAt = undefined;
       if (hold.readFailure !== undefined || (hold.internals.protected && hold.saveFailure !== undefined)) {
         hold.readFailure = undefined;
-        if (hold.internals.protected) hold.saveFailure = undefined;
+        if (hold.internals.protected && hold.undoWork?.confirmed !== true) hold.saveFailure = undefined;
         if (hold.saveFailure === undefined) this.logRecovery(state);
       }
     };
     const failed = (error: unknown) => {
       hold.status = "unreadable";
       if (!hold.internals.protected) state.value = undefined;
+      else hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
       hold.readFailure = error instanceof Error ? error.message : String(error);
       this.logFailure(state, `could not be read: ${hold.readFailure}`);
     };
@@ -3737,6 +3779,66 @@ class Running {
     if (this.stopped || this.retired || !this.committed) throw new Error("this deck cannot perform protected undo commands");
   }
 
+  /** A protected slot wakes for its deadline or the next failed step; an active run owns its own deadline. */
+  private nextUndoAt(state: SourceState): number | undefined {
+    const hold = state.kept;
+    if (hold?.internals.protected !== true || hold.undoEditing || hold.undoWork?.run !== undefined || hold.status === "loading") return undefined;
+    if (hold.undoRetryAt !== undefined) return hold.undoRetryAt;
+    return hold.status === "loaded" ? pendingUndo(state.value)?.at.getTime() : undefined;
+  }
+
+  /** Dispatch independently of ordinary input holds and the due planner's group and source waits. */
+  private checkUndoWork(): void {
+    for (const state of this.sourceStates.values()) {
+      const at = this.nextUndoAt(state);
+      if (at === undefined || at > this.clock) continue;
+      const hold = state.kept;
+      if (hold?.status === "unreadable" && hold.undoWork?.confirmed !== true) {
+        this.load(state);
+        continue;
+      }
+      const target = undoActionFor(state.source);
+      const id = hold?.undoWork?.id ?? pendingUndo(state.value)?.id;
+      if (target === undefined || id === undefined) continue;
+      const operation: Operation = { sources: new Set(), pending: 1, due: undefined };
+      this.operations.add(operation);
+      this.startLoadedRun(this.nextInOrder(), target, makeActionDo(target, id, true), [], operation);
+    }
+  }
+
+  /** Withdraw deadlines and the authority to save from a stopped or outgoing mount. */
+  private cancelUndoWork(why: string): void {
+    for (const { kept } of this.sourceStates.values()) {
+      if (kept?.internals.protected !== true) continue;
+      kept.undoRetryAt = undefined;
+      kept.undoWork?.run?.controller.abort(new Error(why));
+    }
+  }
+
+  /** Wait for the service on the deck clock. Abandoning this wait cannot recall a request already sent. */
+  private async waitForUndo(run: Run, begin: () => Promise<Effects | undefined>): Promise<Effects | undefined> {
+    const { signal } = run.controller;
+    this.ensureUndoActive(run);
+    const { promise, reject } = Promise.withResolvers<never>();
+    const timer: Timer = {
+      at: this.clock + UNDO_WAIT_MS,
+      resolve: () => { run.controller.abort(new Error("the undo service did not answer in time")); },
+      reject,
+    };
+    const aborted = () => {
+      this.timers.delete(timer);
+      reject(abortError(signal));
+    };
+    this.timers.add(timer);
+    signal.addEventListener("abort", aborted, { once: true });
+    try {
+      return await Promise.race([promise, begin()]);
+    } finally {
+      this.timers.delete(timer);
+      signal.removeEventListener("abort", aborted);
+    }
+  }
+
   /** Reserve the slot before any asynchronous work. One edit owns one exact, uncoalesced save. */
   private async editUndo(run: Run, state: SourceState, change: (before: unknown) => unknown): Promise<unknown> {
     const hold = state.kept;
@@ -3768,6 +3870,7 @@ class Running {
         hold.status = "unreadable";
         hold.saved = undefined;
         hold.savedDigest = undefined;
+        hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
         hold.saveFailure = error instanceof Error ? error.message : String(error);
         this.logFailure(state, `could not be kept: ${hold.saveFailure}`);
         throw new Error(`could not save the undo slot: ${hold.saveFailure}`, { cause: error });
@@ -3776,6 +3879,10 @@ class Running {
       hold.current = { lineage: hold.lineage, revision: hold.writes };
       hold.saved = this.keptRevision(hold.current);
       hold.savedDigest = digest;
+      if (hold.saveFailure !== undefined) {
+        hold.saveFailure = undefined;
+        this.logRecovery(state);
+      }
       state.value = canonical.data;
       return canonical.data;
     } finally {
@@ -3786,30 +3893,75 @@ class Running {
     }
   }
 
-  /** The world sees only callbacks authorized by the saved record, and a successful undo can clear only its own ID. */
+  /** The world sees only callbacks authorized by the slot's saved record. */
   private async performUndo(run: Run, command: NonNullable<ActionTarget["undo"]>, payload: unknown, dispatch: (record: unknown, guard: () => void) => Promise<Effects | undefined>): Promise<Effects | undefined> {
     this.ensureUndoActive(run);
     const state = this.keptState(command.source);
-    const record = command.kind === "start"
-      ? pendingUndo(await this.editUndo(run, state, before => {
-        if (pendingUndo(before) !== undefined) throw new Error("an undo is already owed");
-        if (!isPlainRecord(payload)) throw new TypeError("start requires undo data and a deadline");
-        return { pending: { id: globalThis.crypto.randomUUID(), at: payload["at"], data: payload["data"] } };
-      }))
-      : pendingUndo(await this.readKept(command.source, run.controller.signal));
-    if (record === undefined || (command.kind === "undo" && payload !== record.id)) throw new Error("no undo with that ID is owed");
-    const guard = () => {
-      this.ensureUndoActive(run);
-      if (state.kept?.status !== "loaded" || state.kept.undoEditing || pendingUndo(state.value)?.id !== record.id) {
-        throw new Error("the saved undo is no longer available for this command");
-      }
-    };
+    if (command.kind === "undo") return this.reverseUndo(run, state, payload, dispatch);
+    if (state.kept?.undoWork?.confirmed === true) throw new Error("the undo completion is still waiting to be saved");
+    const record = pendingUndo(await this.editUndo(run, state, before => {
+      if (state.kept?.undoWork?.confirmed === true || pendingUndo(before) !== undefined) throw new Error("an undo is already owed");
+      if (!isPlainRecord(payload)) throw new TypeError("start requires undo data and a deadline");
+      return { pending: { id: globalThis.crypto.randomUUID(), at: payload["at"], data: payload["data"] } };
+    }));
+    if (record === undefined) throw new Error("the undo record was not saved");
+    const guard = () => { this.guardUndoRecord(run, state, record.id); };
     guard();
-    const effects = await dispatch(structuredClone(record), guard);
-    if (command.kind === "undo") {
-      await this.editUndo(run, state, before => pendingUndo(before)?.id === record.id ? {} : before);
+    return dispatch(structuredClone(record), guard);
+  }
+
+  /** Check the saved authorization again at actual callback entry, after the world's asynchronous setup. */
+  private guardUndoRecord(run: Run, state: SourceState, id: string): void {
+    this.ensureUndoActive(run);
+    if (state.kept?.status !== "loaded" || state.kept.undoEditing || pendingUndo(state.value)?.id !== id) {
+      throw new Error("the saved undo is no longer available for this command");
     }
-    return effects;
+  }
+
+  /** One live attempt per ID. After service confirmation the only retry is the conditional durable save. */
+  private async reverseUndo(run: Run, state: SourceState, id: unknown, dispatch: (record: unknown, guard: () => void) => Promise<Effects | undefined>): Promise<Effects | undefined> {
+    const hold = state.kept;
+    if (hold?.internals.protected !== true || typeof id !== "string") throw new Error("no undo with that ID is owed");
+    if (hold.status !== "loaded" && hold.undoWork?.confirmed !== true) await this.readKept(state.source, run.controller.signal);
+    this.ensureUndoActive(run);
+    const record = pendingUndo(state.value);
+    const previous = hold.undoWork;
+    if (previous?.run !== undefined) throw new Error("this undo is already being attempted");
+    const work = previous?.id === id ? previous : { id, run: undefined, confirmed: false };
+    if (!work.confirmed && record?.id !== id) throw new Error("no undo with that ID is owed");
+    hold.undoWork = work;
+    work.run = run;
+    try {
+      let effects: Effects | undefined;
+      if (!work.confirmed && record?.id === id) {
+        const guard = () => { this.guardUndoRecord(run, state, id); };
+        effects = await this.waitForUndo(run, async () => {
+          guard();
+          return dispatch(structuredClone(record), guard);
+        });
+        this.ensureUndoActive(run);
+        work.confirmed = true;
+      }
+      await this.editUndo(run, state, before => {
+        const pending = pendingUndo(before);
+        // An empty slot after a lost reply still needs durable confirmation.
+        return pending === undefined || pending.id === id ? {} : before;
+      });
+      hold.undoWork = undefined;
+      hold.undoRetryAt = undefined;
+      if (hold.saveFailure !== undefined) {
+        hold.saveFailure = undefined;
+        this.logRecovery(state);
+      }
+      return effects;
+    } finally {
+      work.run = undefined;
+      if (hold.undoWork === work) {
+        if (!work.confirmed) hold.undoWork = undefined;
+        if (!this.stopped && !this.retired) hold.undoRetryAt = this.clock + UNDO_RETRY_MS;
+      }
+      this.bumpSource(state);
+    }
   }
 
   /**
@@ -4798,6 +4950,7 @@ class Running {
       this.dropDueEffects(run.operation.due, run.followOn, `the remaining work was cancelled after ${run.action}'s stop`);
     }
     this.stopped = true;
+    this.cancelUndoWork("The deck stopped.");
     for (const run of this.held) if (run.status === "open") run.controller.abort(new Error("The deck stopped."));
     for (const held of this.heldWrites.splice(0)) {
       const { signal } = held.run.controller;
