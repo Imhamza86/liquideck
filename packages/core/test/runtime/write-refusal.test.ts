@@ -39,6 +39,29 @@ function writeOutcome(writing: Promise<void>): Promise<unknown> {
 }
 
 describe("kept write refusals", () => {
+  it("takes back a due run without a separate take-back report when the failure has no message", async () => {
+    const moment = later(1000);
+    const { change } = defineActions({ change: action(() => undefined, { expect: () => clock.patch(() => ({ n: 1 })) }) });
+    const clock = defineKeptSource({ name: "clock", shape: { n: "integer" }, initial: { n: 0 }, due: (): DueWork => ({ at: moment, perform: () => change() }) });
+    const recording = recordingWorld();
+    const execution = Promise.withResolvers<undefined>();
+    const lines: string[] = [];
+    const running = mountDeck(defineDeck({ device: STREAM_DECK_PLUS_XL, pages: [page("home", [])], dueSources: [clock] }), {
+      at: MONDAY, world: { ...recording.world, perform: () => execution.promise }, log: line => lines.push(line),
+    });
+    try {
+      await flush();
+      running.advanceTo(moment);
+      expect(running.read(clock).value).toEqual({ n: 1 });
+      execution.reject(Object.defineProperty(new Error(), "message", { value: undefined }));
+      await flush();
+
+      expect(lines).toContain("change failed: undefined");
+      expect(lines.some(line => line.includes("take-back of clock"))).toBe(false);
+      expect(recording.saves).toEqual([{ source: "clock", data: { n: 1 } }, { source: "clock", data: { n: 0 } }]);
+    } finally { running.stop(); }
+  });
+
   it.each(["symbol", "throwing getter"] as const)("logs an attached diagnostic and persists take-back when its error has a %s message", async message => {
     const note = defineKeptSource({ name: "note", shape: { n: "integer" }, initial: { n: 0 } });
     const { change } = defineActions({ change: action(() => undefined, { expect: () => note.patch(() => ({ n: 1 })) }) });

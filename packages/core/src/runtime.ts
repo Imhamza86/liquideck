@@ -90,7 +90,7 @@ import { diagnostic as composeDiagnostic, joinDiagnostics, renderDiagnostic, typ
 import { MissingSecretError } from "./secret-store.js";
 import { logSecretReads } from "./log-secret-reads.js";
 import { diagnosticOf } from "./diagnostic-error.js";
-import { isRefusalError, logRefusal, prefixRefusal, refusal, refusalError, refusalForLog, refusalMessage, thrownRefusal, type Refusal } from "./refusal.js";
+import { isRefusalError, logRefusal, prefixRefusal, refusal, refusalError, refusalForLog, refusalMessage, refusalText, refusalValue, thrownRefusal, type Refusal } from "./refusal.js";
 import { expectedChangeInternals, sourceInternals, type DueWork, type ExpectedChangeInternals, type FeedInternals, type KeptInternals } from "./source.js";
 import { inPhase, stateDefinition, type ContentScope, type StateDefinition } from "./state.js";
 import { HOLD_MS, IMAGES_PER_SECOND, controlId, type Control, type ControlImage, type Frame } from "./surface.js";
@@ -932,7 +932,7 @@ interface SourceState {
 
 /** An unavailable kept source names the failed read, or the absence of a completed load. */
 function unreadable(state: SourceState): Refusal {
-  return refusal(`${state.source.name} could not be read: ${state.kept?.readFailure ?? "it has not loaded"}`);
+  return refusal(`${state.source.name} could not be read: ${refusalText(state.kept?.readFailure ?? "it has not loaded")}`);
 }
 
 /** What the deck holds of a kept source, beside its value in the source's state. */
@@ -957,8 +957,8 @@ interface KeptHold {
   recovering: boolean;
   /** Whether its data is loaded, is being read from the world, or could not be read. */
   status: "loading" | "loaded" | "unreadable";
-  /** Why the last read failed; `undefined` once a read worked. A kept source is stale while this is set. */
-  readFailure: string | undefined;
+  /** The last read's failure reason, before formatting. Only a defined reason contributes to stale status. */
+  readFailure: unknown;
   /** Why the last save failed; `undefined` once a save worked. A kept source is stale while this is set. */
   saveFailure: string | undefined;
   /** What waits for the read in progress to settle, in the order it began waiting. */
@@ -3136,7 +3136,7 @@ class Running {
       if (unavailable !== undefined) {
         // A read failure is recoverable data unavailability, not an invalid
         // plan. Keep its moment eligible while diagnosing each reason once.
-        const why = unavailable.refused;
+        const why = refusalText(unavailable.refused);
         const reported = part?.waits ?? piece.waits;
         if (!reported.has(why)) {
           reported.add(why);
@@ -3630,8 +3630,8 @@ class Running {
     const failed = (error: unknown) => {
       hold.status = "unreadable";
       if (!hold.internals.protected) state.value = undefined;
-      hold.readFailure = refusalMessage(error);
-      this.logFailure(state, `could not be read: ${hold.readFailure}`);
+      hold.readFailure = refusalValue(error);
+      this.logFailure(state, `could not be read: ${refusalText(hold.readFailure)}`);
     };
     const settled = (succeeded: boolean) => {
       this.bumpSource(state);
