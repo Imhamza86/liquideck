@@ -16,6 +16,18 @@ export type AppEvent = { [K in keyof AppListeners]: { readonly type: "event"; re
  * @internal
  */
 export type AppCommand = { [K in Exclude<keyof StreamDeckApp, "listen">]: { readonly type: "command"; readonly id: number; readonly method: K; readonly args: Parameters<StreamDeckApp[K]> } }[Exclude<keyof StreamDeckApp, "listen">];
+
+/** Identify output bound to a slot appearance and charged to the shared image budget.
+ *
+ * @param output - A worker or shell output command.
+ * @returns Whether the command paints a key or a touch-strip slice.
+ *
+ * @internal
+ */
+export function isImageCommand(output: AppCommand): output is Extract<AppCommand, { readonly method: "setKeyImage" | "setSliceImage" }> {
+  return output.method === "setKeyImage" || output.method === "setSliceImage";
+}
+
 /** Shell-to-worker messages, including the activation barrier and graceful stop.
  * An open-run query is ordered behind previously forwarded input on the same
  * port; its id identifies that fresh sample rather than a cached idle report.
